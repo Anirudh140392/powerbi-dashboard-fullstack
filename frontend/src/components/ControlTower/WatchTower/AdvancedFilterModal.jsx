@@ -17,13 +17,14 @@ import {
     Hash,
 } from 'lucide-react'
 import { cn } from '../../../lib/utils'
+import { isPrestigeAccount, isPrestigeHiddenKpi } from '../../../utils/tenantConfig'
 
 
 
 const kpiOptions = [
     { key: 'offtakes', label: 'Offtakes' },
-    // { key: 'spOfftake', label: 'SP Offtake' }, // Hidden on UI as per request
-    // { key: 'mrpOfftake', label: 'MRP Offtake' }, // Hidden on UI as per request
+    { key: 'spOfftake', label: 'SP Offtake' },
+    { key: 'mrpOfftake', label: 'MRP Offtake' },
     { key: 'quantitySold', label: 'Qty Sold' },
     { key: 'spend', label: 'Spend' },
     { key: 'inorgSales', label: 'Inorg Sales' },
@@ -314,7 +315,7 @@ function MultiSelectDropdown({ label, icon: Icon, options, selected = [], onChan
 
 // MAIN ADVANCED FILTER MODAL
 // ========================================
-export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply, currentDimension = 'platform', brands = null, categories = null, platforms = null, skus = null, grammages = null, kpiOptions: propKpiOptions = null }) {
+export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply, currentDimension = 'platform', brands = null, categories = null, platforms = null, skus = null, grammages = null, kpiOptions: propKpiOptions = null, platformScope }) {
     const isDrlUser = useMemo(() => {
         try {
             const u = JSON.parse(sessionStorage.getItem('user') || '{}');
@@ -333,8 +334,11 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         }
     }, []);
 
+    const isPrestige = useMemo(() => isPrestigeAccount(), []);
+
     // Filter out "Category size" (key: 'categorySize') when on SKU dimension
-    const baseKpiOptions = propKpiOptions || kpiOptions;
+    const rawKpiOptions = propKpiOptions || kpiOptions;
+    const baseKpiOptions = isPrestige ? rawKpiOptions.filter(k => !isPrestigeHiddenKpi(k.key)) : rawKpiOptions;
     const kpisToUse = currentDimension === 'sku'
         ? baseKpiOptions.filter(k => {
             if (k.key === 'categorySize') return false;
@@ -357,6 +361,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         dateTo: '',
         msl: '0',
         kpis: ['offtakes', 'spend', 'categorySize', 'availability', 'marketShare', 'conversion'].filter(k => {
+            if (isPrestige && isPrestigeHiddenKpi(k)) return false;
             if (currentDimension === 'sku') {
                 if (k === 'categorySize' || k === 'shareOfVolume' || k === 'ad_sov' || k === 'organic_sov' || k === 'overall_sov') return false;
                 if (isBoatUser && (k === 'spend' || k === 'conversion')) return false;
@@ -710,7 +715,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                 ? filters.brands
                 : normalizeArr(selectedBrand);
 
-            const platforms = (filters?.platforms && filters.platforms.length > 0)
+            const platforms = (filters?.platforms && (platformScope || filters.platforms.length > 0))
                 ? filters.platforms
                 : normalizeArr(globalPlatform);
 
@@ -737,7 +742,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                 sapCodes,
             };
         });
-    }, [isOpen, filters, selectedCategory, selectedBrand, globalPlatform, selectedMsl]);
+    }, [isOpen, filters, selectedCategory, selectedBrand, globalPlatform, selectedMsl, platformScope]);
 
     const updateFilter = (key, value) => {
         setLocalFilters(prev => ({ ...prev, [key]: value }))
@@ -767,6 +772,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
             dateTo: '',
             msl: '0',
             kpis: ['offtakes', 'spend', 'categorySize', 'availability', 'marketShare', 'conversion'].filter(k => {
+                if (isPrestige && isPrestigeHiddenKpi(k)) return false;
                 if (currentDimension === 'sku') {
                     if (k === 'categorySize' || k === 'shareOfVolume' || k === 'ad_sov' || k === 'organic_sov' || k === 'overall_sov') return false;
                     if (isBoatUser && (k === 'spend' || k === 'conversion')) return false;
@@ -918,7 +924,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                             <MultiSelectDropdown
                                                 label="Platform"
                                                 icon={Monitor}
-                                                options={dynamicPlatforms}
+                                                options={platformScope ? dynamicPlatforms.filter(option => platformScope.some(p => p.toLowerCase() === String(option.name).toLowerCase())) : dynamicPlatforms}
                                                 selected={localFilters.platforms}
                                                 onChange={(val) => updateFilter('platforms', val)}
                                                 placeholder="All Platforms"
