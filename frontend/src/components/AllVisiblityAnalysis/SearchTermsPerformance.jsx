@@ -18,18 +18,15 @@ const ALL_KPIS = [
 ];
 
 const DEFAULT_VISIBLE_KPIS = {
-  searchVolume: false,
+  searchVolume: true,
   leadingBrand: true,
   overallSOS: true,
-  overallSOV: false,
+  overallSOV: true,
   organicSOS: true,
-  organicSOV: false,
+  organicSOV: true,
   paidSOS: true,
-  adSOV: false,
+  adSOV: true,
 };
-
-// KPIs removed from both the table AND the Custom KPI Columns modal per business request
-const HIDDEN_KPIS = { searchVolume: true, overallSOV: true, organicSOV: true, adSOV: true };
 
 
 const sosColor = (val) => {
@@ -548,19 +545,18 @@ export default function SearchTermsPerformance() {
   const [optionsLoading, setOptionsLoading] = useState({ platforms: false, categories: false, brands: false });
 
   // Custom KPI Column Visibility State
-  // Force-hide the columns the business requested off the UI (Search Volume, Overall SOV, Organic SOV, Ad SOV)
-  // so they stay hidden even when a saved localStorage preference would re-enable them.
-  const FORCE_HIDDEN_KPIS = { searchVolume: false, overallSOV: false, organicSOV: false, adSOV: false };
+  const VISIBLE_KPIS_STORAGE_KEY = "top_search_terms_visible_kpis_v2";
   const [visibleKpis, setVisibleKpis] = useState(() => {
     try {
-      const saved = localStorage.getItem("top_search_terms_visible_kpis");
+      localStorage.removeItem("top_search_terms_visible_kpis");
+      const saved = localStorage.getItem(VISIBLE_KPIS_STORAGE_KEY);
       if (saved) {
-        return { ...DEFAULT_VISIBLE_KPIS, ...JSON.parse(saved), ...FORCE_HIDDEN_KPIS };
+        return { ...DEFAULT_VISIBLE_KPIS, ...JSON.parse(saved) };
       }
     } catch (e) {
       // ignore
     }
-    return { ...DEFAULT_VISIBLE_KPIS, ...FORCE_HIDDEN_KPIS };
+    return DEFAULT_VISIBLE_KPIS;
   });
   const [isKpiModalOpen, setIsKpiModalOpen] = useState(false);
   const [tempVisibleKpis, setTempVisibleKpis] = useState(visibleKpis);
@@ -568,7 +564,7 @@ export default function SearchTermsPerformance() {
   const updateVisibleKpis = (newKpis) => {
     setVisibleKpis(newKpis);
     try {
-      localStorage.setItem("top_search_terms_visible_kpis", JSON.stringify(newKpis));
+      localStorage.setItem(VISIBLE_KPIS_STORAGE_KEY, JSON.stringify(newKpis));
     } catch (e) {
       // ignore
     }
@@ -628,7 +624,6 @@ export default function SearchTermsPerformance() {
     return ALL_KPIS.filter(kpi => {
       if (activeView !== "keyword" && kpi.keywordOnly) return false;
       if (kpi.hideIfSugar && isSugarUser) return false;
-      if (HIDDEN_KPIS[kpi.id]) return false;
       return true;
     });
   }, [activeView, isSugarUser]);
