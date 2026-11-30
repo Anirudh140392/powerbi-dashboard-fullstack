@@ -1362,8 +1362,8 @@ const SnapshotOverview = ({
                     </div>
 
                     <div className="p-6 space-y-8">
-                        {/* Top Row: Squarish Grid (5 columns) */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-5">
+                        {/* Top Row: Squarish Grid (5 or 6 columns) */}
+                        <div className={cn("grid grid-cols-1 sm:grid-cols-2 gap-5", topKpis.length >= 6 ? "lg:grid-cols-6" : "lg:grid-cols-5")}>
                             {loading ? (
                                 [1, 2, 3, 4, 5].map((i) => <ComparisonCard key={i} loading={true} />)
                             ) : (
