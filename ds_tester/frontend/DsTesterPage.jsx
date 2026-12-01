@@ -269,18 +269,21 @@ export default function DsTesterPage({ isEmbedded = false }) {
     }
   }, [sentinelTargetClient, selectedClient, selectedModule]);
 
-  const handleClearAnomalies = async (clientToClear = selectedClient) => {
+  const handleClearAnomalies = async (clientToClear = selectedClient, includeAssigned = true) => {
     const isAll = !clientToClear || clientToClear === "all";
     const clientName = isAll ? "ALL Brands" : (clients.find((c) => c.id === clientToClear)?.label || clientToClear);
     const msg = isAll
-      ? "Are you sure you want to clear unassigned anomalies for ALL brands? Assigned issues will be preserved."
-      : `Are you sure you want to clear detected anomalies for ${clientName}? This will reset the anomaly matrix for this brand.`;
+      ? "Are you sure you want to clear ALL detected anomalies from the store (including assigned issues)?"
+      : `Are you sure you want to clear all detected anomalies for ${clientName} (including assigned issues)? This will reset the anomaly matrix for this brand.`;
 
     if (!window.confirm(msg)) return;
 
     try {
       await axios.post(`${DS_TESTER_API}/anomaly/clear`, null, {
-        params: { client: isAll ? "all" : clientToClear },
+        params: {
+          client: isAll ? "all" : clientToClear,
+          force_all: includeAssigned,
+        },
       });
       await fetchSentinelAnomalies();
       await fetchSentinelStatus();
