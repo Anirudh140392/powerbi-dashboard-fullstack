@@ -18,13 +18,7 @@ const buildProductCategorySql = (categoryCol, brandCol, productCol) => `if(${cat
             'Others')
 )`;
 
-const buildCityNormSql = (locationCol) => `multiIf(
-    lower(${locationCol}) = 'bangalore', 'bengaluru',
-    lower(${locationCol}) = 'gurgaon', 'gurugram',
-    lower(${locationCol}) = 'ahemdabad', 'ahmedabad',
-    lower(${locationCol}) = 'ahmedabad', 'ahmedabad',
-    ${locationCol}
-)`;
+const buildCityNormSql = (locationCol) => locationCol;
 
 // Keep static versions for backward compatibility in functions that haven't been migrated
 const PRODUCT_CATEGORY_SQL = buildProductCategorySql('Category', 'Brand', 'Product');
@@ -213,17 +207,12 @@ const parseSkuFilter = (value) => {
 };
 
 /**
- * Normalizes city names from frontend to match database values
+ * Passes through location filter values as present in the database without aliasing/converting
  */
 const normalizeLocations = (locations) => {
     if (!locations) return null;
-    return locations.map(l => {
-        const lower = l.trim().toLowerCase();
-        if (lower === "bengaluru" || lower === "bangalore") return "Bangalore";
-        if (lower === "gurugram" || lower === "gurgaon") return "Gurgaon";
-        if (lower === "ahmedabad" || lower === "ahemdabad") return "Ahmedabad";
-        return l;
-    });
+    const cleaned = locations.map(l => String(l).trim()).filter(Boolean);
+    return cleaned.length > 0 ? cleaned : null;
 };
 
 /**
