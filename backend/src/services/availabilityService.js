@@ -907,10 +907,16 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
+            const invalidLocationCond = vMode === 'city' ? "AND Location != '0'" : "";
+            const dateRangeCond = (startDate && endDate) 
+                ? `AND DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'` 
+                : '';
             const distinctQuery = `
                 SELECT DISTINCT ${groupColumn} as value
                 FROM rb_pdp_olap
                 WHERE ${groupColumn} IS NOT NULL AND ${groupColumn} != ''
+                ${dateRangeCond}
+                ${invalidLocationCond}
                 ${baseFilter}
                 ${additionalCategoryFilter}
                 ORDER BY value
@@ -1612,10 +1618,16 @@ const getStandaloneOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
+            const invalidLocationCond = vMode === 'city' ? "AND Location != '0'" : "";
+            const dateRangeCond = (startDate && endDate) 
+                ? `AND DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'` 
+                : '';
             const distinctQuery = `
                 SELECT DISTINCT ${groupColumn} as value
                 FROM rb_pdp_olap
                 WHERE ${groupColumn} IS NOT NULL AND ${groupColumn} != ''
+                ${dateRangeCond}
+                ${invalidLocationCond}
                 ${baseFilter}
                 ${additionalCategoryFilter}
                 ORDER BY value
