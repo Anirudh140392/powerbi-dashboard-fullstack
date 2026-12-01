@@ -1092,6 +1092,15 @@ function MatrixVariant({ dynamicKey, data, title, titleAction, showPagination = 
 
       {/* ------------------ BODY ------------------ */}
       <CardContent className="pt-0">
+        {visibleColumns.length === 0 ? (
+          <div className="flex flex-col items-center justify-center p-12 text-center rounded-xl border border-dashed border-slate-200 bg-slate-50/50">
+            <Layers className="h-10 w-10 text-slate-300 mb-2" />
+            <p className="text-sm font-semibold text-slate-700">No {title} data available</p>
+            <p className="text-xs text-slate-400 mt-1 max-w-sm">
+              There is no crawled {title.toLowerCase()} data for the selected platform and date range.
+            </p>
+          </div>
+        ) : (
         <ScrollArea className="w-full rounded-xl border border-slate-100 bg-slate-50/60 transition-all hover:bg-slate-50/80">
           <div className="w-max min-w-full">
 
@@ -1215,6 +1224,7 @@ function MatrixVariant({ dynamicKey, data, title, titleAction, showPagination = 
             </table>
           </div>
         </ScrollArea>
+        )}
 
         {/* ------------------ PAGINATION FOOTER ------------------ */}
         <PaginationFooter
