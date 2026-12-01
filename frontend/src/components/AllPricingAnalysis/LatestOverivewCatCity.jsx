@@ -68,7 +68,7 @@ const formatKpiValue = (value, kpiKey) => {
     }
 
     if (kpiKey === 'discount') return `${num.toFixed(1)}%`;
-    if (kpiKey === 'pricePerUnit' || kpiKey === 'asp' || kpiKey === 'mrp') return `${currency}${num.toFixed(2)}`;
+    if (kpiKey === 'pricePerUnit' || kpiKey === 'ppu' || kpiKey === 'ppg' || kpiKey === 'asp' || kpiKey === 'mrp') return `${currency}${num.toFixed(2)}`;
     if (kpiKey === 'rpi') return `${num.toFixed(1)}`;
     if (kpiKey === 'offtake') return formatNumber(num, 1);
     
@@ -77,9 +77,11 @@ const formatKpiValue = (value, kpiKey) => {
 
 const kpiLabels = {
     discount: 'Discount %',
-    pricePerUnit: 'Wt. Price per Unit',
+    ppu: 'PPU (Price Per Unit)',
+    ppg: 'PPG (Price Per Gram)',
     asp: 'Average Selling Price',
     mrp: 'MRP',
+    pricePerUnit: 'PPU (Price Per Unit)',
 };
 
 
@@ -93,7 +95,8 @@ const LatestOverivewCatCity = ({
     const { openHelpWithMenu } = useHelp();
     const kpis = useMemo(() => propKpis.length > 0 ? propKpis : [
         { key: 'discount', label: 'Discount %' },
-        { key: 'pricePerUnit', label: 'Wt. Price per Unit', infoTooltip: 'Wt. PPU represents the average price per unit across a category, with each SKU weighted based on its sales.' },
+        { key: 'ppu', label: 'PPU (Price Per Unit)', infoTooltip: 'PPU = Offtakes Sales / Quantity Sold' },
+        { key: 'ppg', label: 'PPG (Price Per Gram)', infoTooltip: 'PPG = Price / Weight (gram or ml)' },
         { key: 'asp', label: 'Average Selling Price' },
         { key: 'mrp', label: 'MRP' },
     ], [propKpis]);
@@ -119,7 +122,7 @@ const LatestOverivewCatCity = ({
 
     // ✅ Dimension + Tier State
     const [dimension, setDimension] = useState('platform')
-    const [glanceKpis, setGlanceKpis] = useState(['discount', 'pricePerUnit', 'asp', 'mrp'])
+    const [glanceKpis, setGlanceKpis] = useState(['discount', 'ppu', 'ppg', 'asp', 'mrp'])
     const [isFilterModalOpen, setIsFilterModalOpen] = useState(false)
 
     const [advancedFilters, setAdvancedFilters] = useState({
@@ -128,9 +131,10 @@ const LatestOverivewCatCity = ({
         platforms: [],
         skus: [],
         sapCodes: [],
+        grammages: [],
         dateFrom: '',
         dateTo: '',
-        kpis: ['discount', 'pricePerUnit', 'asp', 'mrp'],
+        kpis: ['discount', 'ppu', 'ppg', 'asp', 'mrp'],
         filterLogic: 'OR',
     })
 
@@ -148,9 +152,10 @@ const LatestOverivewCatCity = ({
                 platforms: [],
                 skus: [],
                 sapCodes: [],
+                grammages: [],
                 dateFrom: '',
                 dateTo: '',
-                kpis: ['discount', 'pricePerUnit', 'asp'],
+                kpis: ['discount', 'ppu', 'ppg', 'asp', 'mrp'],
                 filterLogic: 'OR',
             });
         }
@@ -264,11 +269,9 @@ const LatestOverivewCatCity = ({
                 const sap = toParam(advancedFilters.sapCodes?.length > 0 ? advancedFilters.sapCodes : (advancedFilters.sapCode?.length > 0 ? advancedFilters.sapCode : null));
                 if (sap) params.append('sapCode', sap);
 
-                // Grammage filter only applies to SKU dimension
-                if (dimension === 'sku') {
-                    const gr = toParam(advancedFilters.grammages?.length > 0 ? advancedFilters.grammages : null);
-                    if (gr) params.append('grammage', gr);
-                }
+                // Grammage filter applies across dimensions
+                const gr = toParam(advancedFilters.grammages?.length > 0 ? advancedFilters.grammages : null);
+                if (gr) params.append('grammage', gr);
 
                 // MSL filter (global takes priority, fallback to advanced filters)
                 const hasMslFilter = (val) => {
@@ -363,6 +366,9 @@ const LatestOverivewCatCity = ({
             const sap = toParam(advancedFilters.sapCodes?.length > 0 ? advancedFilters.sapCodes : (advancedFilters.sapCode?.length > 0 ? advancedFilters.sapCode : null));
             if (sap) params.append('sapCode', sap);
 
+            const gr = toParam(advancedFilters.grammages?.length > 0 ? advancedFilters.grammages : null);
+            if (gr) params.append('grammage', gr);
+
             // MSL filter (global takes priority, fallback to advanced filters)
             const hasMslFilter = (val) => {
                 if (!val) return false;
@@ -437,6 +443,7 @@ const LatestOverivewCatCity = ({
         advancedFilters.platforms?.length > 0,
         advancedFilters.skus?.length > 0,
         advancedFilters.sapCodes?.length > 0,
+        advancedFilters.grammages?.length > 0,
         advancedFilters.dateFrom !== '',
         advancedFilters.dateTo !== '',
         advancedFilters.msl === '1',

@@ -13,6 +13,7 @@ import {
   FilterAlt as FilterAltIcon,
   CheckBoxOutlineBlank as CheckBoxOutlineBlankIcon,
   CheckBox as CheckBoxIcon,
+  InfoOutlined as InfoOutlinedIcon,
 } from "@mui/icons-material";
 import { DatePicker } from "@mui/x-date-pickers/DatePicker";
 import CommonContainer from "../../components/CommonLayout/CommonContainer";
@@ -112,17 +113,19 @@ export default function DownloadReport() {
   const [showPromoPreview, setShowPromoPreview] = useState(false);
   const [isDownloadingPromo, setIsDownloadingPromo] = useState(false);
   const [promoKamName, setPromoKamName] = useState("Girish");
+  const [promoPincodeDayDiscounts, setPromoPincodeDayDiscounts] = useState({});
 
   // ── PRICE VIOLATION TAB STATE ──
   const [pvSelectedPlatforms, setPvSelectedPlatforms] = useState([]);
   const [pvSelectedLocations, setPvSelectedLocations] = useState([]);
+  const [pvSelectedPincodes, setPvSelectedPincodes] = useState([]);
   const [pvSelectedSkus, setPvSelectedSkus] = useState([]);
   const [pvSelectedWebPids, setPvSelectedWebPids] = useState([]);
   const [pvStartDate, setPvStartDate] = useState(null);
   const [pvEndDate, setPvEndDate] = useState(null);
 
   const [pvFilterOptions, setPvFilterOptions] = useState({
-    platforms: [], locations: [], skus: [], webPids: [], minDate: null, maxDate: null
+    platforms: [], locations: [], pincodes: [], skus: [], webPids: [], minDate: null, maxDate: null
   });
   const [loadingPvFilters, setLoadingPvFilters] = useState(false);
   const initialPvFiltersRef = useRef(null);
@@ -182,6 +185,7 @@ export default function DownloadReport() {
     const params = {};
     if (pvSelectedPlatforms.length > 0) params.platform = pvSelectedPlatforms.join(",");
     if (pvSelectedLocations.length > 0) params.location = pvSelectedLocations.join(",");
+    if (pvSelectedPincodes.length > 0) params.pincode = pvSelectedPincodes.join(",");
     if (pvSelectedSkus.length > 0) params.sku = pvSelectedSkus.join(",");
     if (pvSelectedWebPids.length > 0) params.webPid = pvSelectedWebPids.join(",");
     if (pvStartDate) {
@@ -193,7 +197,7 @@ export default function DownloadReport() {
       params.endDate = e.format("YYYY-MM-DD");
     }
     return params;
-  }, [pvSelectedPlatforms, pvSelectedLocations, pvSelectedSkus, pvSelectedWebPids, pvStartDate, pvEndDate, isQcUserMode, clientMaxAllowedDate]);
+  }, [pvSelectedPlatforms, pvSelectedLocations, pvSelectedPincodes, pvSelectedSkus, pvSelectedWebPids, pvStartDate, pvEndDate, isQcUserMode, clientMaxAllowedDate]);
 
   const loadPvFilters = useCallback(async (customParams = null) => {
     setLoadingPvFilters(true);
@@ -202,6 +206,7 @@ export default function DownloadReport() {
       if (customParams === null) {
         if (pvSelectedPlatforms.length > 0) p.platform = pvSelectedPlatforms.join(",");
         if (pvSelectedLocations.length > 0) p.location = pvSelectedLocations.join(",");
+        if (pvSelectedPincodes.length > 0) p.pincode = pvSelectedPincodes.join(",");
         if (pvSelectedSkus.length > 0) p.sku = pvSelectedSkus.join(",");
         if (pvSelectedWebPids.length > 0) p.webPid = pvSelectedWebPids.join(",");
       }
@@ -209,6 +214,7 @@ export default function DownloadReport() {
       const newOptions = {
         platforms: data.platforms || [],
         locations: data.locations || [],
+        pincodes: data.pincodes || [],
         skus: data.skus || [],
         webPids: data.webPids || [],
         minDate: data.minDate || null,
@@ -226,7 +232,7 @@ export default function DownloadReport() {
     } finally {
       setLoadingPvFilters(false);
     }
-  }, [pvSelectedPlatforms, pvSelectedLocations, pvSelectedSkus, pvSelectedWebPids]);
+  }, [pvSelectedPlatforms, pvSelectedLocations, pvSelectedPincodes, pvSelectedSkus, pvSelectedWebPids]);
 
   useEffect(() => {
     if (isEmamiDb && activeTab === "price_violation") {
@@ -243,6 +249,7 @@ export default function DownloadReport() {
   const handleResetPv = () => {
     setPvSelectedPlatforms([]);
     setPvSelectedLocations([]);
+    setPvSelectedPincodes([]);
     setPvSelectedSkus([]);
     setPvSelectedWebPids([]);
     setPvStartDate(null);
@@ -386,6 +393,7 @@ export default function DownloadReport() {
     setPromoSelectedPlatforms([]); setPromoSelectedSkus([]);
     setPromoStartDate(null); setPromoEndDate(null);
     setShowPromoPreview(false); setPromoRows([]); setPromoTotal(0); setPromoPage(0);
+    setPromoPincodeDayDiscounts({});
     if (initialPromoFiltersRef.current) {
       setPromoFilterOptions(initialPromoFiltersRef.current);
     }
@@ -420,6 +428,7 @@ export default function DownloadReport() {
       setPromoTotal(data.totalCount || 0);
       setPromoPage(page);
       setPromoKamName(data.kamName || (promoSelectedKams.length > 0 ? promoSelectedKams[0] : "All KAMs"));
+      setPromoPincodeDayDiscounts(data.pincodeDayDiscounts || {});
       setShowPromoPreview(true);
     } catch (err) {
       console.error("[DownloadReport] Promo preview failed:", err);
@@ -1115,6 +1124,16 @@ export default function DownloadReport() {
                             {promoLocationsList.map((loc) => {
                               const pinStr = row.pincodeStrings?.[loc] || "";
                               const pinList = pinStr ? pinStr.split(", ").filter(Boolean) : [];
+
+                              // Get daily discounts for this row+location (per-row data takes priority, fallback to global)
+                              const rowDiscounts = (row.pincodeDayDiscounts?.[loc] || promoPincodeDayDiscounts?.[loc] || {});
+
+                              // Helper to extract pincode from item like "12345 - 2024/01/15" or "12345 - 2024/01/15 to 2024/01/20"
+                              const extractPincode = (item) => {
+                                const match = item.match(/^(\d+)\s*[-–]/);
+                                return match ? match[1] : null;
+                              };
+
                               return (
                                 <React.Fragment key={`city-vals-${loc}`}>
                                   <TableCell align="center" sx={{ fontSize: "0.78rem", fontWeight: 600, color: "#1e293b", borderBottom: "1px solid #f1f5f9", borderRight: "1px solid #f1f5f9", py: 1 }}>
@@ -1125,25 +1144,80 @@ export default function DownloadReport() {
                                       "—"
                                     ) : (
                                       <Box sx={{ display: "flex", flexDirection: "column", gap: 0.6, alignItems: "center", justifyContent: "center" }}>
-                                        {pinList.map((item, pIdx) => (
-                                          <Chip
-                                            key={pIdx}
-                                            label={item}
-                                            size="small"
-                                            sx={{
-                                              fontSize: "0.73rem",
-                                              height: "22px",
-                                              backgroundColor: "#eff6ff",
-                                              color: "#1d4ed8",
-                                              fontWeight: 600,
-                                              border: "1px solid #bfdbfe",
-                                              borderRadius: "6px",
-                                              whiteSpace: "nowrap",
-                                              fontFamily: "'Inter', sans-serif",
-                                              "& .MuiChip-label": { px: 1, py: 0.2 }
-                                            }}
-                                          />
-                                        ))}
+                                        {pinList.map((item, pIdx) => {
+                                          const pincode = extractPincode(item);
+                                          const dateDiscounts = pincode ? (rowDiscounts[pincode] || {}) : {};
+                                          const hasDiscountData = Object.keys(dateDiscounts).length > 0;
+
+                                          // Sort dates for display
+                                          const sortedDates = Object.keys(dateDiscounts).sort();
+
+                                          return (
+                                            <Box key={pIdx} sx={{ position: "relative", display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+                                              <Chip
+                                                label={item}
+                                                size="small"
+                                                sx={{
+                                                  fontSize: "0.73rem",
+                                                  height: "22px",
+                                                  backgroundColor: "#eff6ff",
+                                                  color: "#1d4ed8",
+                                                  fontWeight: 600,
+                                                  border: "1px solid #bfdbfe",
+                                                  borderRadius: "6px",
+                                                  whiteSpace: "nowrap",
+                                                  fontFamily: "'Inter', sans-serif",
+                                                  "& .MuiChip-label": { px: 1, py: 0.2 }
+                                                }}
+                                              />
+                                              {hasDiscountData && (
+                                                <Tooltip
+                                                  title={
+                                                    <Box sx={{ p: 1.5, minWidth: 220, fontFamily: "'Inter', sans-serif", backgroundColor: "#ffffff", borderRadius: 1 }}>
+                                                      <Typography variant="caption" sx={{ fontWeight: 700, color: "#1e293b", mb: 1, display: "block" }}>
+                                                        Pincode: {pincode} | Location: {loc.charAt(0).toUpperCase() + loc.slice(1)}
+                                                      </Typography>
+                                                      <Table size="small" sx={{ fontSize: "0.7rem", backgroundColor: "#ffffff" }}>
+                                                        <TableHead>
+                                                          <TableRow>
+                                                            <TableCell sx={{ fontWeight: 700, color: "#475569", py: 0.5, px: 1, backgroundColor: "#ffffff" }}>Date</TableCell>
+                                                            <TableCell sx={{ fontWeight: 700, color: "#475569", py: 0.5, px: 1, textAlign: "right", backgroundColor: "#ffffff" }}>Discount Operated (%)</TableCell>
+                                                          </TableRow>
+                                                        </TableHead>
+                                                        <TableBody>
+                                                          {sortedDates.map((date, dIdx) => (
+                                                            <TableRow key={dIdx} sx={{ "&:nth-of-type(even)": { backgroundColor: "#f8fafc" } }}>
+                                                              <TableCell sx={{ py: 0.4, px: 1, color: "#334155", fontFamily: "monospace", fontSize: "0.7rem", backgroundColor: "#ffffff" }}>{date}</TableCell>
+                                                              <TableCell sx={{ py: 0.4, px: 1, color: "#c2410c", fontWeight: 600, textAlign: "right", fontSize: "0.7rem", backgroundColor: "#ffffff" }}>{dateDiscounts[date]}%</TableCell>
+                                                            </TableRow>
+                                                          ))}
+                                                        </TableBody>
+                                                      </Table>
+                                                    </Box>
+                                                  }
+                                                  arrow
+                                                  placement="top"
+                                                  leaveDelay={100}
+                                                  enterDelay={100}
+                                                >
+                                                  <IconButton
+                                                    size="small"
+                                                    sx={{
+                                                      p: 0,
+                                                      minWidth: 18,
+                                                      minHeight: 18,
+                                                      color: "#1d4ed8",
+                                                      "&:hover": { backgroundColor: "rgba(29, 78, 216, 0.1)", borderRadius: "50%" }
+                                                    }}
+                                                    aria-label={`View daily discount for pincode ${pincode}`}
+                                                  >
+                                                    <InfoOutlinedIcon fontSize="small" />
+                                                  </IconButton>
+                                                </Tooltip>
+                                              )}
+                                            </Box>
+                                          );
+                                        })}
                                       </Box>
                                     )}
                                   </TableCell>
@@ -1228,6 +1302,21 @@ export default function DownloadReport() {
                     renderOption={renderCheckboxOption}
                     renderInput={(p) => (
                       <TextField {...p} label="Location" placeholder="All Locations" variant="outlined" InputLabelProps={{ shrink: true }} />
+                    )}
+                    sx={acSx}
+                  />
+                </Grid>
+                <Grid item xs={12} sm={6} md={3}>
+                  <Autocomplete
+                    multiple
+                    options={pvFilterOptions.pincodes?.length > 0 ? pvFilterOptions.pincodes.map(String) : (initialPvFiltersRef.current?.pincodes?.map(String) || [])}
+                    value={pvSelectedPincodes}
+                    onChange={(e, v) => setPvSelectedPincodes(v)}
+                    limitTags={1}
+                    disableCloseOnSelect
+                    renderOption={renderCheckboxOption}
+                    renderInput={(p) => (
+                      <TextField {...p} label="Pincode" placeholder="All Pincodes" variant="outlined" InputLabelProps={{ shrink: true }} />
                     )}
                     sx={acSx}
                   />
@@ -1409,6 +1498,9 @@ export default function DownloadReport() {
                         <TableCell sx={{ backgroundColor: "#f8fafc", color: "#475569", fontWeight: 700, fontSize: "0.8rem", borderBottom: "1px solid #e2e8f0", py: 1.2 }}>
                           Location
                         </TableCell>
+                        <TableCell sx={{ backgroundColor: "#f8fafc", color: "#475569", fontWeight: 700, fontSize: "0.8rem", borderBottom: "1px solid #e2e8f0", py: 1.2 }}>
+                          Pincode
+                        </TableCell>
                         <TableCell align="center" sx={{ backgroundColor: "#f8fafc", color: "#475569", fontWeight: 700, fontSize: "0.8rem", borderBottom: "1px solid #e2e8f0", py: 1.2 }}>
                           Date
                         </TableCell>
@@ -1429,7 +1521,7 @@ export default function DownloadReport() {
                     <TableBody>
                       {pvRows.length === 0 && !pvLoading ? (
                         <TableRow>
-                          <TableCell colSpan={9} align="center" sx={{ py: 6, color: "#94a3b8" }}>
+                          <TableCell colSpan={10} align="center" sx={{ py: 6, color: "#94a3b8" }}>
                             No price violations found for selected filters.
                           </TableCell>
                         </TableRow>
@@ -1447,6 +1539,9 @@ export default function DownloadReport() {
                             </TableCell>
                             <TableCell sx={{ fontSize: "0.78rem", color: "#475569", borderBottom: "1px solid #f1f5f9", py: 1, textTransform: "capitalize" }}>
                               {row.location}
+                            </TableCell>
+                            <TableCell sx={{ fontSize: "0.78rem", color: "#475569", borderBottom: "1px solid #f1f5f9", py: 1 }}>
+                              {row.pincode && row.pincode !== "0" ? row.pincode : "-"}
                             </TableCell>
                             <TableCell align="center" sx={{ fontSize: "0.78rem", color: "#64748b", borderBottom: "1px solid #f1f5f9", py: 1 }}>
                               {row.date}

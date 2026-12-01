@@ -2482,7 +2482,7 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
     const whereClause = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
 
     const query = `
-        SELECT 
+        SELECT
             k.kam AS kam,
             k.asm AS asm,
             lower(trim(p.platform_name)) AS platform_name,
@@ -2511,6 +2511,8 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
 
     const groups = new Map();
     const allLocationsSet = new Set();
+    // New: pincodeDayDiscounts structure: { location: { pincode: { date: discountPercentage } } }
+    const pincodeDayDiscounts = {};
 
     for (const row of rawRows) {
         const plat = row.platform_name || '';
@@ -2527,6 +2529,8 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
                 rpList: [],
                 spList: [],
                 guardrailList: [],
+                // New: store daily discount data per location per pincode per date
+                dailyDiscounts: new Map(), // { location: { pincode: { date: discount } } }
             });
         }
 
@@ -2543,6 +2547,45 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
                 if (row.date_str) {
                     pinMap.get(row.pincode).add(row.date_str);
                 }
+
+                // Calculate daily discount for this pincode/date
+                if (row.price_rp > 0 && row.price_sp > 0) {
+                    const dailyDiscount = ((Number(row.price_rp) - Number(row.price_sp)) / Number(row.price_rp)) * 100;
+
+                    // Store in item's dailyDiscounts for later aggregation
+                    if (!item.dailyDiscounts.has(loc)) {
+                        item.dailyDiscounts.set(loc, new Map());
+                    }
+                    const locMap = item.dailyDiscounts.get(loc);
+                    if (!locMap.has(row.pincode)) {
+                        locMap.set(row.pincode, new Map());
+                    }
+                    // If multiple rows for same pincode/date, average them
+                    const dateKey = row.date_str;
+                    const pinDateMap = locMap.get(row.pincode);
+                    if (!pinDateMap.has(dateKey)) {
+                        pinDateMap.set(dateKey, { sum: dailyDiscount, count: 1 });
+                    } else {
+                        const existing = pinDateMap.get(dateKey);
+                        existing.sum += dailyDiscount;
+                        existing.count += 1;
+                    }
+
+                    // Also store in global pincodeDayDiscounts for the preview response
+                    if (!pincodeDayDiscounts[loc]) {
+                        pincodeDayDiscounts[loc] = {};
+                    }
+                    if (!pincodeDayDiscounts[loc][row.pincode]) {
+                        pincodeDayDiscounts[loc][row.pincode] = {};
+                    }
+                    if (!pincodeDayDiscounts[loc][row.pincode][dateKey]) {
+                        pincodeDayDiscounts[loc][row.pincode][dateKey] = { sum: dailyDiscount, count: 1 };
+                    } else {
+                        const existing = pincodeDayDiscounts[loc][row.pincode][dateKey];
+                        existing.sum += dailyDiscount;
+                        existing.count += 1;
+                    }
+                }
             }
         }
 
@@ -2553,6 +2596,18 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
     }
 
     const locationsList = Array.from(allLocationsSet).sort();
+
+    // Convert pincodeDayDiscounts to final format with averages
+    const finalPincodeDayDiscounts = {};
+    for (const [loc, pinMap] of Object.entries(pincodeDayDiscounts)) {
+        finalPincodeDayDiscounts[loc] = {};
+        for (const [pin, dateMap] of Object.entries(pinMap)) {
+            finalPincodeDayDiscounts[loc][pin] = {};
+            for (const [date, val] of Object.entries(dateMap)) {
+                finalPincodeDayDiscounts[loc][pin][date] = Math.round((val.sum / val.count) * 100) / 100;
+            }
+        }
+    }
 
     const finalTableRows = [];
     for (const item of groups.values()) {
@@ -2576,6 +2631,8 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
 
         const pincodeCounts = {};
         const pincodeStrings = {};
+        // New: per-row pincodeDayDiscounts for this specific platform+sku
+        const rowPincodeDayDiscounts = {};
 
         for (const loc of locationsList) {
             if (item.locationsMap.has(loc)) {
@@ -2598,6 +2655,20 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
                 pincodeCounts[loc] = '';
                 pincodeStrings[loc] = '';
             }
+
+            // Build row-level daily discounts for this location
+            if (item.dailyDiscounts.has(loc)) {
+                const locDiscounts = item.dailyDiscounts.get(loc);
+                rowPincodeDayDiscounts[loc] = {};
+                for (const [pin, dateMap] of locDiscounts.entries()) {
+                    rowPincodeDayDiscounts[loc][pin] = {};
+                    for (const [date, val] of dateMap.entries()) {
+                        rowPincodeDayDiscounts[loc][pin][date] = Math.round((val.sum / val.count) * 100) / 100;
+                    }
+                }
+            } else {
+                rowPincodeDayDiscounts[loc] = {};
+            }
         }
 
         finalTableRows.push({
@@ -2605,6 +2676,7 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
             sku_name: item.sku_name,
             pincodeCounts,
             pincodeStrings,
+            pincodeDayDiscounts: rowPincodeDayDiscounts, // New: per-row daily discounts
             mrp: Math.round(avgMRP * 100) / 100,
             sp: Math.round(avgSP * 100) / 100,
             guardrail: Math.round(guardrail * 100) / 100,
@@ -2614,7 +2686,7 @@ async function fetchAndProcessPromoViolationData(reqQuery, req) {
     }
 
     const breachedRows = finalTableRows.filter(r => r.isBreached);
-    return { locationsList, breachedRows, allRows: finalTableRows };
+    return { locationsList, breachedRows, allRows: finalTableRows, pincodeDayDiscounts: finalPincodeDayDiscounts };
 }
 
 /**
@@ -2745,7 +2817,7 @@ export const previewPromoViolationReport = async (req, res) => {
         const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
         const offset = (page - 1) * limit;
 
-        const { locationsList, breachedRows } = await fetchAndProcessPromoViolationData(req.query, req);
+        const { locationsList, breachedRows, pincodeDayDiscounts } = await fetchAndProcessPromoViolationData(req.query, req);
 
         const totalCount = breachedRows.length;
         const paginatedRows = breachedRows.slice(offset, offset + limit);
@@ -2759,7 +2831,8 @@ export const previewPromoViolationReport = async (req, res) => {
             page,
             limit,
             totalPages: Math.ceil(totalCount / limit),
-            kamName: kamSelected
+            kamName: kamSelected,
+            pincodeDayDiscounts
         });
     } catch (error) {
         console.error('[previewPromoViolationReport] Error:', error);
@@ -2775,7 +2848,7 @@ export const downloadPromoViolationReport = async (req, res) => {
     if (proxied) return;
 
     try {
-        const { locationsList, breachedRows } = await fetchAndProcessPromoViolationData(req.query, req);
+        const { locationsList, breachedRows, pincodeDayDiscounts } = await fetchAndProcessPromoViolationData(req.query, req);
         const kamSelected = req.query.kam ? req.query.kam.split(',')[0] : 'All KAMs';
 
         const headerRow1 = [
@@ -2838,8 +2911,61 @@ export const downloadPromoViolationReport = async (req, res) => {
 
         worksheet['!merges'] = merges;
 
+        // Create a second sheet for daily discount percentages
+        const detailHeaders = [
+            "Platform Name",
+            "SKU Name",
+            "Location",
+            "Pincode",
+            "Date",
+            "Discount Operated (%)"
+        ];
+
+        const detailRows = [];
+        for (const row of breachedRows) {
+            const rowDiscounts = row.pincodeDayDiscounts || {};
+            for (const loc of locationsList) {
+                const locDiscounts = rowDiscounts[loc] || {};
+                for (const [pin, dateMap] of Object.entries(locDiscounts)) {
+                    for (const [date, discount] of Object.entries(dateMap)) {
+                        detailRows.push([
+                            row.platform_name,
+                            row.sku_name,
+                            loc,
+                            pin,
+                            date,
+                            discount
+                        ]);
+                    }
+                }
+            }
+        }
+
+        // Also include global pincodeDayDiscounts (aggregated across all SKUs)
+        if (Object.keys(pincodeDayDiscounts).length > 0) {
+            for (const loc of locationsList) {
+                const locDiscounts = pincodeDayDiscounts[loc] || {};
+                for (const [pin, dateMap] of Object.entries(locDiscounts)) {
+                    for (const [date, discount] of Object.entries(dateMap)) {
+                        detailRows.push([
+                            "ALL SKUS (Aggregated)",
+                            "",
+                            loc,
+                            pin,
+                            date,
+                            discount
+                        ]);
+                    }
+                }
+            }
+        }
+
+        const detailSheetData = [detailHeaders, ...detailRows];
+        const detailWorksheet = XLSX.utils.aoa_to_sheet(detailSheetData);
+
         const workbook = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(workbook, worksheet, "Promo Violation Report");
+        XLSX.utils.book_append_sheet(workbook, detailWorksheet, "Daily Discount Details");
 
         const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
         const fileName = `Promo_Violation_Report_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
@@ -2879,11 +3005,11 @@ async function resolvePriceViolationTables(req) {
         return { pdpTable: null, mrpTable: null, currentDb };
     }
 
-    const pdpTable = (await checkTableExists(`${currentDb}.rb_pdp_olap`))
-        ? `${currentDb}.rb_pdp_olap`
-        : (await checkTableExists('rb_pdp_olap'))
-            ? 'rb_pdp_olap'
-            : 'emami.rb_pdp_olap';
+    const pdpTable = (await checkTableExists(`${currentDb}.rb_pdp`))
+        ? `${currentDb}.rb_pdp`
+        : (await checkTableExists('rb_pdp'))
+            ? 'rb_pdp'
+            : 'emami.rb_pdp';
 
     const mrpTable = (await checkTableExists(`${currentDb}.emami_mrp_master`))
         ? `${currentDb}.emami_mrp_master`
@@ -2918,20 +3044,21 @@ async function getCachedOrFetchPriceViolationRows(req) {
         )
         SELECT 
             m.sku AS sku,
-            toString(p.Web_Pid) AS web_pid,
-            p.Location AS location,
+            toString(p.web_pid) AS web_pid,
+            p.location_name AS location,
+            multiIf(isNull(p.pincode) OR p.pincode = 0, '', toString(p.pincode)) AS pincode,
             round(toFloat64(m.Mrp_master), 2) AS Mrp_master,
-            round(toFloat64(p.MRP), 2) AS current_mrp,
-            round(toFloat64(p.Selling_Price), 2) AS selling_price,
-            p.Platform AS platform,
-            formatDateTime(p.DATE, '%Y-%m-%d') AS date,
-            round(toFloat64(p.MRP) - toFloat64(m.Mrp_master), 2) AS price_violation
+            round(toFloat64(p.price_rp), 2) AS current_mrp,
+            round(toFloat64(p.price_sp), 2) AS selling_price,
+            p.platform_name AS platform,
+            formatDateTime(p.created_on, '%Y-%m-%d') AS date,
+            round(toFloat64(p.price_rp) - toFloat64(m.Mrp_master), 2) AS price_violation
         FROM ${pdpTable} AS p
         INNER JOIN latest_mrp AS m 
-            ON toString(p.Web_Pid) = m.mrp_web_pid
-            AND lower(trim(p.Platform)) = m.mrp_platform
-        WHERE p.MRP > m.Mrp_master
-        ORDER BY p.DATE DESC, price_violation DESC
+            ON toString(p.web_pid) = m.mrp_web_pid
+            AND lower(trim(p.platform_name)) = m.mrp_platform
+        WHERE p.price_rp > m.Mrp_master
+        ORDER BY date DESC, price_violation DESC
     `;
 
     const fullRows = await queryClickHouse(query);
@@ -2945,7 +3072,7 @@ async function fetchAndProcessPriceViolationData(reqQuery, req) {
         return [];
     }
 
-    const { platform, location, sku, web_pid, webPid, startDate, endDate } = reqQuery || {};
+    const { platform, location, sku, web_pid, webPid, pincode, startDate, endDate } = reqQuery || {};
     const selPlatforms = platform && platform !== 'All' && !platform.startsWith('All ')
         ? platform.toLowerCase().split(',').map(s => s.trim()).filter(Boolean) : [];
     const selLocations = location && location !== 'All' && !location.startsWith('All ')
@@ -2955,6 +3082,8 @@ async function fetchAndProcessPriceViolationData(reqQuery, req) {
     const pidVal = web_pid || webPid;
     const selWebPids = pidVal && pidVal !== 'All' && !pidVal.startsWith('All ')
         ? pidVal.split(',').map(s => s.trim()).filter(Boolean) : [];
+    const selPincodes = pincode && pincode !== 'All' && !pincode.startsWith('All ')
+        ? pincode.split(',').map(s => s.trim()).filter(Boolean) : [];
 
     return allBreaches.filter(r => {
         if (selPlatforms.length > 0 && !selPlatforms.includes(String(r.platform || '').toLowerCase().trim())) {
@@ -2969,6 +3098,9 @@ async function fetchAndProcessPriceViolationData(reqQuery, req) {
         if (selWebPids.length > 0 && !selWebPids.includes(String(r.web_pid || '').trim())) {
             return false;
         }
+        if (selPincodes.length > 0 && !selPincodes.includes(String(r.pincode || '').trim())) {
+            return false;
+        }
         if (startDate && r.date && r.date < startDate) return false;
         if (endDate && r.date && r.date > endDate) return false;
         return true;
@@ -2979,10 +3111,10 @@ export const getPriceViolationFilterOptions = async (req, res) => {
     try {
         const allRows = await getCachedOrFetchPriceViolationRows(req);
         if (!allRows || allRows.length === 0) {
-            return res.json({ platforms: [], locations: [], skus: [], webPids: [], minDate: null, maxDate: null });
+            return res.json({ platforms: [], locations: [], pincodes: [], skus: [], webPids: [], minDate: null, maxDate: null });
         }
 
-        const { platform, location, sku, web_pid, webPid, startDate, endDate } = req.query;
+        const { platform, location, sku, web_pid, webPid, pincode, startDate, endDate } = req.query;
         const selPlatforms = platform && platform !== 'All' && !platform.startsWith('All ')
             ? platform.toLowerCase().split(',').map(s => s.trim()).filter(Boolean) : [];
         const selLocations = location && location !== 'All' && !location.startsWith('All ')
@@ -2992,6 +3124,8 @@ export const getPriceViolationFilterOptions = async (req, res) => {
         const pidVal = web_pid || webPid;
         const selWebPids = pidVal && pidVal !== 'All' && !pidVal.startsWith('All ')
             ? pidVal.split(',').map(s => s.trim()).filter(Boolean) : [];
+        const selPincodes = pincode && pincode !== 'All' && !pincode.startsWith('All ')
+            ? pincode.split(',').map(s => s.trim()).filter(Boolean) : [];
 
         // Cascading filter: for each dimension, filter by all OTHER selected dimensions
         const filterRowsExcluding = (excludeField) => {
@@ -3008,6 +3142,9 @@ export const getPriceViolationFilterOptions = async (req, res) => {
                 if (excludeField !== 'web_pid' && selWebPids.length > 0 && !selWebPids.includes(String(r.web_pid || '').trim())) {
                     return false;
                 }
+                if (excludeField !== 'pincode' && selPincodes.length > 0 && !selPincodes.includes(String(r.pincode || '').trim())) {
+                    return false;
+                }
                 if (startDate && r.date && r.date < startDate) return false;
                 if (endDate && r.date && r.date > endDate) return false;
                 return true;
@@ -3016,6 +3153,7 @@ export const getPriceViolationFilterOptions = async (req, res) => {
 
         const platforms = [...new Set(filterRowsExcluding('platform').map(r => r.platform).filter(Boolean))].sort();
         const locations = [...new Set(filterRowsExcluding('location').map(r => r.location).filter(Boolean))].sort();
+        const pincodes = [...new Set(filterRowsExcluding('pincode').map(r => r.pincode).filter(p => p && p !== '0'))].sort();
         const skus = [...new Set(filterRowsExcluding('sku').map(r => r.sku).filter(Boolean))].sort();
         const webPids = [...new Set(filterRowsExcluding('web_pid').map(r => r.web_pid).filter(Boolean))].sort();
 
@@ -3023,7 +3161,7 @@ export const getPriceViolationFilterOptions = async (req, res) => {
         const minDate = dates[0] || null;
         const maxDate = dates[dates.length - 1] || null;
 
-        res.json({ platforms, locations, skus, webPids, minDate, maxDate });
+        res.json({ platforms, locations, pincodes, skus, webPids, minDate, maxDate });
     } catch (error) {
         console.error('[getPriceViolationFilterOptions] Error:', error);
         res.status(500).json({ error: 'Internal Server Error' });
@@ -3076,6 +3214,7 @@ export const downloadPriceViolationReport = async (req, res) => {
             "Web PID",
             "Platform",
             "Location",
+            "Pincode",
             "Date",
             "MRP Master",
             "Current MRP",
@@ -3088,6 +3227,7 @@ export const downloadPriceViolationReport = async (req, res) => {
             row.web_pid || "",
             row.platform || "",
             row.location || "",
+            row.pincode || "",
             row.date || "",
             row.Mrp_master !== undefined ? row.Mrp_master : "",
             row.current_mrp !== undefined ? row.current_mrp : "",

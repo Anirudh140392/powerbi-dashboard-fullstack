@@ -3,6 +3,14 @@ import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn } from '../utils/schemaHelper.js';
 import { buildDynamicSkuUrl } from './pricingAnalysisService.js';
+import { getTier1Cities } from './availabilityService.js';
+
+function cityTierKey(city) {
+    const name = String(city ?? '').trim().toLowerCase();
+    if (name === 'bangalore') return 'bengaluru';
+    if (name === 'gurgaon') return 'gurugram';
+    return name;
+}
 
 const escapeCH = (str) => str ? str.replace(/'/g, "''") : '';
 const EXCLUDED_PLATFORMS = ['BigBasket', 'Amazon', 'Flipkart'];
@@ -42,38 +50,6 @@ export const isAllValue = (val) => {
     );
 };
 
-function buildCHCondition(value, column, options = {}) {
-    let { isBrand = false, isCategory = false, isKeywordType = false, isPlatform = false, isDimension = false, noSplit = false } = options;
-    if (column === 'keyword_search_product' || column === 'Product' || column === 'item_name') {
-        noSplit = true;
-    }
-
-    const isAll = isAllValue;
-
-    const isOurBrand = (val) => {
-        if (!val) return false;
-        const lower = String(val).toLowerCase();
-        // Standardize own-brand recognition across all dashboards
-        return lower === 'mamaearth' || lower === 'honasa' || lower.includes('mamaearth') ||
-            lower.includes('derma co') || lower.includes('aqualogica') || lower.includes('dr. sheth') ||
-            lower.includes('dr sheth');
-    };
-
-    // If "All" brands or our main brand is selected, we want our brand's data (flag=1)
-    if (isBrand && (isAll(value) || isOurBrand(value))) return "flag = 1";
-    if (isAll(value)) return "1=1";
-
-    const list = (Array.isArray(value) ? value : (typeof value === 'string' && value.includes(',') && !noSplit ? value.split(',').map(v => v.trim()) : [value])).filter(v => !isAll(v));
-
-    if (list.length === 0) return isBrand ? "flag = 1" : "1=1";
-
-    if (isCategory || isKeywordType || isPlatform || isDimension ||
-        ['platform_name', 'keyword', 'keyword_search_product', 'location_name', 'brand'].includes(column)) {
-        return `LOWER(${column}) IN (${list.map(v => `'${escapeCH(String(v).toLowerCase())}'`).join(', ')})`;
-    }
-    return `${column} IN (${list.map(v => `'${escapeCH(v)}'`).join(', ')})`;
-}
-
 /**
  * Shared helper to map keyword types (e.g., Competitor -> [competitor, competition])
  * Returns lowercase values to be used with LOWER() in SQL for case-insensitive matching.
@@ -91,6 +67,93 @@ const processKeywordType = (val) => {
     if (lower === 'competitor' || lower === 'competition') return ['competitor', 'competition'];
     return lower;
 };
+
+function buildCHCondition(value, column, options = {}) {
+    let { isBrand = false, isCategory = false, isKeywordType = false, isPlatform = false, isDimension = false, noSplit = false } = options;
+    if (column === 'keyword_search_product' || column === 'Product' || column === 'item_name') {
+        noSplit = true;
+    }
+
+    if (column === 'keyword_type' || column.endsWith('.keyword_type') || isKeywordType) {
+        isKeywordType = true;
+        value = processKeywordType(value);
+    }
+
+    const isAll = isAllValue;
+
+    const isOurBrand = (val) => {
+        if (!val) return false;
+        const lower = String(val).toLowerCase();
+        // Standardize own-brand recognition across all dashboards
+        return lower === 'mamaearth' || lower === 'honasa' || lower.includes('mamaearth') ||
+            lower.includes('derma co') || lower.includes('aqualogica') || lower.includes('dr. sheth') ||
+            lower.includes('dr sheth');
+    };
+
+    // If "All" brands or our main brand is selected, we want our brand's data (flag=1 or own brand names from rb_pdp_olap)
+    if (isBrand && (isAll(value) || isOurBrand(value))) {
+        const targetDb = getCurrentDbName();
+        const ownBrandSubquery = `SELECT DISTINCT lower(Brand) FROM ${targetDb}.rb_pdp_olap WHERE toInt32(Comp_flag) = 0 AND Brand IS NOT NULL AND Brand != ''`;
+        return `(toInt32(flag) = 1 OR lower(${column}) IN (${ownBrandSubquery}))`;
+    }
+    if (isAll(value)) return "1=1";
+
+    const list = (Array.isArray(value) ? value : (typeof value === 'string' && value.includes(',') && !noSplit ? value.split(',').map(v => v.trim()) : [value])).filter(v => !isAll(v));
+
+    if (list.length === 0) {
+        if (isBrand) {
+            const targetDb = getCurrentDbName();
+            const ownBrandSubquery = `SELECT DISTINCT lower(Brand) FROM ${targetDb}.rb_pdp_olap WHERE toInt32(Comp_flag) = 0 AND Brand IS NOT NULL AND Brand != ''`;
+            return `(toInt32(flag) = 1 OR lower(${column}) IN (${ownBrandSubquery}))`;
+        }
+        return "1=1";
+    }
+
+    if (isCategory || isKeywordType || isPlatform || isDimension ||
+        ['platform_name', 'keyword', 'keyword_type', 'keyword_search_product', 'location_name', 'brand'].includes(column) ||
+        column.endsWith('.platform_name') || column.endsWith('.keyword') || column.endsWith('.keyword_type') || column.endsWith('.brand')) {
+        return `LOWER(${column}) IN (${list.map(v => `'${escapeCH(String(v).toLowerCase())}'`).join(', ')})`;
+    }
+    return `${column} IN (${list.map(v => `'${escapeCH(v)}'`).join(', ')})`;
+}
+
+// Match each search listing once so repeated keyword appearances cannot multiply PDP observations.
+async function getKeywordSkuWeightedMetrics({ skuSearchWhere, dateFrom, dateTo, location, brand }) {
+    const columns = await getTableColumns('rb_pdp_olap');
+    const col = name => resolveColumn(columns, name);
+    const numeric = name => {
+        const field = col(name);
+        return columns.has(field.toLowerCase()) ? `toFloat64OrNull(toString(p.${field}))` : 'CAST(NULL AS Nullable(Float64))';
+    };
+    const validOsa = 'available >= 0 AND observed > 0 AND listing BETWEEN 0 AND 100';
+    const validPrice = 'mrp_value > 0 AND selling_price_value >= 0 AND sales_value > 0';
+    return queryClickHouse(`
+        WITH listings AS (
+            SELECT DISTINCT keyword_search_product AS name,
+                   lower(platform_name) AS pf, lower(toString(web_pid)) AS pid
+            FROM rb_kw_olap
+            WHERE ${skuSearchWhere} AND toInt32(flag) = 1 AND notEmpty(toString(web_pid))
+        ), observations AS (
+            SELECT lower(p.${col('Platform')}) AS pf, lower(toString(p.${col('Web_Pid')})) AS pid,
+                   lower(trim(p.${col('Location')})) AS city,
+                   ${numeric('neno_osa')} AS available, ${numeric('deno_osa')} AS observed,
+                   ${numeric('listing_percent')} AS listing, ${numeric('MRP')} AS mrp_value,
+                   ${numeric('Selling_Price')} AS selling_price_value, ${numeric('Sales')} AS sales_value
+            FROM rb_pdp_olap AS p
+            WHERE toDate(p.${col('DATE')}) BETWEEN '${dateFrom}' AND '${dateTo}'
+              AND toInt32(p.${col('Comp_flag')}) = 0
+              AND ${buildCHCondition(location, `p.${col('Location')}`, { isDimension: true })}
+              AND ${buildCHCondition(brand, `p.${col('Brand')}`, { isDimension: true })}
+        )
+        SELECT name, city, GROUPING(city) AS is_total,
+               round(sumIf(available, ${validOsa}) / nullIf(sumIf(observed, ${validOsa}), 0)
+                     * avgIf(listing, ${validOsa}), 2) AS weighted_osa,
+               round(100 * sumIf((mrp_value - selling_price_value) / nullIf(mrp_value, 0) * sales_value, ${validPrice})
+                     / nullIf(sumIf(sales_value, ${validPrice}), 0), 2) AS weighted_discount
+        FROM observations INNER JOIN listings USING (pf, pid)
+        GROUP BY GROUPING SETS ((name), (name, city))
+    `);
+}
 
 /**
  * Shared helper to build platform condition based on channel
@@ -164,7 +227,37 @@ async function buildChannelCondition(channel, columnName = 'platform_name', plat
 
 
 
-async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, location = null, keyword = null, keywordType = null, category = null, channel = null, rank = null) {
+/**
+ * Shared helper to resolve whether to use rb_kw_olap_sow or rb_kw_olap
+ * and whether weighted_impressions is available for Share of Voice (SOV)
+ */
+async function resolveKwTableForSov(dateFrom, dateTo) {
+    const targetDb = getCurrentDbName();
+    let kwTable = 'rb_kw_olap';
+    let hasWeightedImp = false;
+    try {
+        const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
+        if (checkTblRes && checkTblRes.length > 0) {
+            const dateClause = (dateFrom && dateTo) ? `WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'` : '';
+            const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow ${dateClause}`);
+            if (Number(sowCountRes[0]?.cnt) > 0) {
+                kwTable = 'rb_kw_olap_sow';
+                hasWeightedImp = true;
+            }
+        }
+        if (!hasWeightedImp) {
+            const checkKwCols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap' AND name = 'weighted_impressions'`);
+            if (checkKwCols && checkKwCols.length > 0) {
+                hasWeightedImp = true;
+            }
+        }
+    } catch (e) {
+        console.warn('[VisibilityService] Error checking sow table:', e.message);
+    }
+    return { kwTable, hasWeightedImp };
+}
+
+async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, location = null, keyword = null, keywordType = null, category = null, channel = null, rank = null, sovTableInfo = null) {
     try {
         const platformCondition = buildCHCondition(platform, 'platform_name');
         // Skip channel condition when a specific platform is selected (platform takes precedence)
@@ -191,12 +284,20 @@ async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, 
 
         console.log(`[calculateAllSOS] Rank: ${rank}, RankCondition: ${rankCondition}, Platform: ${platform}, IsSpecific: ${isSpecificPlatform}`);
 
+        const { kwTable, hasWeightedImp } = sovTableInfo || await resolveKwTableForSov(dateFrom, dateTo);
+
+        const sovSelect = hasWeightedImp
+            ? `ROUND(sumIf(toFloat64OrZero(toString(weighted_impressions)), ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(toFloat64OrZero(toString(weighted_impressions)), 1=1${rankCondition}), 0), 2) AS overall_sov,`
+            : `null AS overall_sov,`;
+
         const query = `
             SELECT 
                 ROUND(sumIf(overall, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(overall, 1=1${rankCondition}), 0), 2) AS overall_sos,
+                ${sovSelect}
                 ROUND(sumIf(spons, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(spons, 1=1${rankCondition}), 0), 2) AS sponsored_sos,
-                ROUND(sumIf(organic, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(organic, 1=1${rankCondition}), 0), 2) AS organic_sos
-            FROM rb_kw_olap
+                ROUND(sumIf(organic, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(organic, 1=1${rankCondition}), 0), 2) AS organic_sos,
+                sum(overall) as total_overall_count
+            FROM ${kwTable}
             WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
               AND ${platformCondition}
               AND ${channelCondition}
@@ -208,27 +309,69 @@ async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, 
         `;
 
         console.log(`[calculateAllSOS] Final Query:\n${query}`);
-        const result = await queryClickHouse(query);
+        let result = await queryClickHouse(query);
+
+        const totalOverallCount = Number(result[0]?.total_overall_count) || 0;
+        if (kwTable !== 'rb_kw_olap' && totalOverallCount === 0) {
+            console.log(`[calculateAllSOS] ${kwTable} returned 0 rows for ${dateFrom} to ${dateTo}, falling back to rb_kw_olap`);
+            const targetDb = getCurrentDbName();
+            let fallbackHasWeightedImp = false;
+            try {
+                const checkKwCols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap' AND name = 'weighted_impressions'`);
+                if (checkKwCols && checkKwCols.length > 0) {
+                    fallbackHasWeightedImp = true;
+                }
+            } catch (e) {
+                console.warn('[calculateAllSOS] Error checking rb_kw_olap columns:', e.message);
+            }
+
+            const fallbackSovSelect = fallbackHasWeightedImp
+                ? `ROUND(sumIf(toFloat64OrZero(toString(weighted_impressions)), ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(toFloat64OrZero(toString(weighted_impressions)), 1=1${rankCondition}), 0), 2) AS overall_sov,`
+                : `null AS overall_sov,`;
+
+            const fallbackQuery = `
+                SELECT 
+                    ROUND(sumIf(overall, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(overall, 1=1${rankCondition}), 0), 2) AS overall_sos,
+                    ${fallbackSovSelect}
+                    ROUND(sumIf(spons, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(spons, 1=1${rankCondition}), 0), 2) AS sponsored_sos,
+                    ROUND(sumIf(organic, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(organic, 1=1${rankCondition}), 0), 2) AS organic_sos,
+                    sum(overall) as total_overall_count
+                FROM rb_kw_olap
+                WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                  AND ${platformCondition}
+                  AND ${channelCondition}
+                  AND ${locationCondition}
+                  AND ${keywordCondition}
+                  AND ${keywordTypeCondition}
+                  AND ${excludeCondition}
+                  AND ${categoryCondition}
+            `;
+            result = await queryClickHouse(fallbackQuery);
+        }
+
+        const rawSov = result[0]?.overall_sov;
+        const parsedSov = rawSov != null && rawSov !== '' && rawSov !== 'null' && !isNaN(Number(rawSov)) ? Number(rawSov) : null;
 
         return {
             overall: Number(result[0]?.overall_sos) || 0,
+            sov: parsedSov,
             sponsored: Number(result[0]?.sponsored_sos) || 0,
             organic: Number(result[0]?.organic_sos) || 0
         };
     } catch (error) {
         console.error('Error calculating all SOS (ClickHouse):', error);
-        return { overall: 0, sponsored: 0, organic: 0 };
+        return { overall: 0, sov: null, sponsored: 0, organic: 0 };
     }
 }
 
 /**
  * OPTIMIZED: Get ALL SOS trends in a SINGLE query
- * Returns daily trends for overall, sponsored, and organic SOS
+ * Returns daily trends for overall, SOV, sponsored, and organic SOS
  * @param {number} days - Number of days to include
  * @param {string|null} platform - Platform filter
- * @returns {Promise<{overall: {dates: string[], values: number[]}, sponsored: {dates: string[], values: number[]}, organic: {dates: string[], values: number[]}}>}
+ * @returns {Promise<{overall: {dates: string[], values: number[]}, sov: {dates: string[], values: number[]}, sponsored: {dates: string[], values: number[]}, organic: {dates: string[], values: number[]}}>}
  */
-async function getAllSOSTrends(days = 7, platform = null, brand = null, location = null, customStartDate = null, customEndDate = null, keyword = null, keywordType = null, category = null, channel = null, rank = null) {
+async function getAllSOSTrends(days = 7, platform = null, brand = null, location = null, customStartDate = null, customEndDate = null, keyword = null, keywordType = null, category = null, channel = null, rank = null, sovTableInfo = null) {
     try {
         let startDate, endDate;
         if (customStartDate && customEndDate) {
@@ -267,13 +410,20 @@ async function getAllSOSTrends(days = 7, platform = null, brand = null, location
         const excludeCondition = isSpecificPlatform ? '1=1' : `platform_name NOT IN (${excludedList})`;
         console.log(`[getAllSOSTrends] Rank: ${rank}, RankCondition: ${rankCondition}, Platform: ${platform}, IsSpecific: ${isSpecificPlatform}`);
 
+        const { kwTable, hasWeightedImp } = sovTableInfo || await resolveKwTableForSov(dateFrom, dateTo);
+
+        const sovSelect = hasWeightedImp
+            ? `ROUND(sumIf(toFloat64OrZero(toString(weighted_impressions)), ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(toFloat64OrZero(toString(weighted_impressions)), 1=1${rankCondition}), 0), 2) AS overall_sov,`
+            : `null AS overall_sov,`;
+
         const query = `
             SELECT 
                 DATE as crawl_date,
                 ROUND(sumIf(overall, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(overall, 1=1${rankCondition}), 0), 2) AS overall_sos,
+                ${sovSelect}
                 ROUND(sumIf(spons, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(spons, 1=1${rankCondition}), 0), 2) AS sponsored_sos,
                 ROUND(sumIf(organic, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(organic, 1=1${rankCondition}), 0), 2) AS organic_sos
-            FROM rb_kw_olap
+            FROM ${kwTable}
             WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
               AND ${platformCondition}
               AND ${channelCondition}
@@ -286,9 +436,49 @@ async function getAllSOSTrends(days = 7, platform = null, brand = null, location
             ORDER BY crawl_date ASC
         `;
 
-        const results = await queryClickHouse(query);
+        let results = await queryClickHouse(query);
+
+        if (kwTable !== 'rb_kw_olap' && (!results || results.length === 0)) {
+            console.log(`[getAllSOSTrends] ${kwTable} returned 0 rows for ${dateFrom} to ${dateTo}, falling back to rb_kw_olap`);
+            const targetDb = getCurrentDbName();
+            let fallbackHasWeightedImp = false;
+            try {
+                const checkKwCols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap' AND name = 'weighted_impressions'`);
+                if (checkKwCols && checkKwCols.length > 0) {
+                    fallbackHasWeightedImp = true;
+                }
+            } catch (e) {
+                console.warn('[getAllSOSTrends] Error checking rb_kw_olap columns:', e.message);
+            }
+
+            const fallbackSovSelect = fallbackHasWeightedImp
+                ? `ROUND(sumIf(toFloat64OrZero(toString(weighted_impressions)), ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(toFloat64OrZero(toString(weighted_impressions)), 1=1${rankCondition}), 0), 2) AS overall_sov,`
+                : `null AS overall_sov,`;
+
+            const fallbackQuery = `
+                SELECT 
+                    DATE as crawl_date,
+                    ROUND(sumIf(overall, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(overall, 1=1${rankCondition}), 0), 2) AS overall_sos,
+                    ${fallbackSovSelect}
+                    ROUND(sumIf(spons, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(spons, 1=1${rankCondition}), 0), 2) AS sponsored_sos,
+                    ROUND(sumIf(organic, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(organic, 1=1${rankCondition}), 0), 2) AS organic_sos
+                FROM rb_kw_olap
+                WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                  AND ${platformCondition}
+                  AND ${channelCondition}
+                  AND ${locationCondition}
+                  AND ${keywordCondition}
+                  AND ${keywordTypeCondition}
+                  AND ${excludeCondition}
+                  AND ${categoryCondition}
+                GROUP BY crawl_date
+                ORDER BY crawl_date ASC
+            `;
+            results = await queryClickHouse(fallbackQuery);
+        }
 
         const overall = { dates: [], values: [] };
+        const sov = { dates: [], values: [] };
         const sponsored = { dates: [], values: [] };
         const organic = { dates: [], values: [] };
 
@@ -299,6 +489,11 @@ async function getAllSOSTrends(days = 7, platform = null, brand = null, location
             overall.dates.push(dateStr);
             overall.values.push(Number(row.overall_sos) || 0);
 
+            sov.dates.push(dateStr);
+            const rawSov = row.overall_sov;
+            const parsedSov = rawSov != null && rawSov !== '' && rawSov !== 'null' && !isNaN(Number(rawSov)) ? Number(rawSov) : 0;
+            sov.values.push(parsedSov);
+
             sponsored.dates.push(dateStr);
             sponsored.values.push(Number(row.sponsored_sos) || 0);
 
@@ -306,11 +501,12 @@ async function getAllSOSTrends(days = 7, platform = null, brand = null, location
             organic.values.push(Number(row.organic_sos) || 0);
         });
 
-        return { overall, sponsored, organic };
+        return { overall, sov, sponsored, organic };
     } catch (error) {
         console.error('Error getting all SOS trends (ClickHouse):', error);
         return {
             overall: { dates: [], values: [] },
+            sov: { dates: [], values: [] },
             sponsored: { dates: [], values: [] },
             organic: { dates: [], values: [] }
         };
@@ -355,6 +551,9 @@ function getDateRanges() {
  * Format PP change string
  */
 function formatPPChange(currentValue, previousValue) {
+    if (currentValue == null || previousValue == null) {
+        return { text: "—", color: "gray" };
+    }
     // Ensure we have valid numbers
     const current = Number(currentValue) || 0;
     const previous = Number(previousValue) || 0;
@@ -420,35 +619,43 @@ async function getVisibilityOverviewData(filters = {}) {
         console.log('[VisibilityService] Calculating SOS with date ranges:', dateRanges);
         console.log('[VisibilityService] Using filters:', { platform: filters.platform, category: filters.category, startDate: filters.startDate, endDate: filters.endDate });
 
+        // Resolve table info for current and previous ranges independently
+        const [currentSovInfo, prevSovInfo] = await Promise.all([
+            resolveKwTableForSov(dateRanges.current.start, dateRanges.current.end),
+            resolveKwTableForSov(dateRanges.previous.start, dateRanges.previous.end)
+        ]);
+
         // OPTIMIZED: Only 3 database queries instead of 9
-        // 1. Current period SOS (all 3 types in 1 query)
-        // 2. Previous period SOS (all 3 types in 1 query)
-        // 3. Sparkline trends (all 3 types in 1 query)
+        // 1. Current period SOS (all 4 types in 1 query)
+        // 2. Previous period SOS (all 4 types in 1 query)
+        // 3. Sparkline trends (all 4 types in 1 query)
         // Fetch trend data for the SELECTED range to display weekly points
         const [currentSOS, prevSOS, trends] = await Promise.all([
-            calculateAllSOS(dateRanges.current.start, dateRanges.current.end, platform, filters.brand, filters.location, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank),
-            calculateAllSOS(dateRanges.previous.start, dateRanges.previous.end, platform, filters.brand, filters.location, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank),
-            getAllSOSTrends(null, platform, filters.brand, filters.location, dateRanges.current.start, dateRanges.current.end, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank)
+            calculateAllSOS(dateRanges.current.start, dateRanges.current.end, platform, filters.brand, filters.location, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank, currentSovInfo),
+            calculateAllSOS(dateRanges.previous.start, dateRanges.previous.end, platform, filters.brand, filters.location, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank, prevSovInfo),
+            getAllSOSTrends(null, platform, filters.brand, filters.location, dateRanges.current.start, dateRanges.current.end, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank, currentSovInfo)
         ]);
 
         // Use daily trends directly for the sparkline graphs
         const dailyTrends = {
             overall: trends.overall || { dates: [], values: [] },
+            sov: trends.sov || { dates: [], values: [] },
             sponsored: trends.sponsored || { dates: [], values: [] },
             organic: trends.organic || { dates: [], values: [] }
         };
 
-        console.log(`[VisibilityService] Calculated SOS Metrics: Overall=${currentSOS.overall.toFixed(1)}%, Sponsored=${currentSOS.sponsored.toFixed(1)}%, Organic=${currentSOS.organic.toFixed(1)}%`);
+        console.log(`[VisibilityService] Calculated SOS Metrics: Overall=${currentSOS.overall.toFixed(1)}%, SOV=${currentSOS.sov != null ? currentSOS.sov.toFixed(1) : 'null'}%, Sponsored=${currentSOS.sponsored.toFixed(1)}%, Organic=${currentSOS.organic.toFixed(1)}%`);
         console.log('[VisibilityService] Trends Received:', !!trends);
 
         const overallChange = formatPPChange(currentSOS.overall, prevSOS.overall);
+        const sovChange = (currentSOS.sov != null && prevSOS.sov != null)
+            ? formatPPChange(currentSOS.sov, prevSOS.sov)
+            : { text: "—", color: "gray" };
         const sponsoredChange = formatPPChange(currentSOS.sponsored, prevSOS.sponsored);
         const organicChange = formatPPChange(currentSOS.organic, prevSOS.organic);
 
-        return {
-            startDate: dateRanges.current.start,
-            endDate: dateRanges.current.end,
-            cards: [
+        const isPrestige = typeof targetDb === 'string' && targetDb.toLowerCase().includes('prestige');
+        const cards = [
                 {
                     title: "Overall SOS",
                     value: `${currentSOS.overall.toFixed(1)}%`,
@@ -464,6 +671,22 @@ async function getVisibilityOverviewData(filters = {}) {
                     startDate: dateRanges.current.start,
                     endDate: dateRanges.current.end,
                     sparklineData: dailyTrends.overall.values
+                },
+                {
+                    title: "Overall SOV",
+                    value: currentSOS.sov != null ? `${currentSOS.sov.toFixed(1)}%` : "—",
+                    sub: "Share of voice weighted by search position",
+                    change: sovChange.text,
+                    changeColor: sovChange.color,
+                    prevText: "vs Previous Period",
+                    extra: "",
+                    extraChange: "",
+                    extraChangeColor: "green",
+                    months: dailyTrends.sov.dates,
+                    dates: dailyTrends.sov.dates,
+                    startDate: dateRanges.current.start,
+                    endDate: dateRanges.current.end,
+                    sparklineData: currentSOS.sov != null ? dailyTrends.sov.values : []
                 },
                 {
                     title: "Sponsored SOS",
@@ -497,7 +720,12 @@ async function getVisibilityOverviewData(filters = {}) {
                     endDate: dateRanges.current.end,
                     sparklineData: dailyTrends.organic.values
                 }
-            ]
+            ];
+
+        return {
+            startDate: dateRanges.current.start,
+            endDate: dateRanges.current.end,
+            cards: isPrestige ? cards.filter(c => c.title !== 'Overall SOV') : cards
         };
     } catch (error) {
         console.error('[VisibilityService] Error getting visibility overview:', error);
@@ -506,8 +734,9 @@ async function getVisibilityOverviewData(filters = {}) {
 }
 
 // Mock data fallback for Visibility Overview cards
-const getVisibilityOverviewMockData = () => ({
-    cards: [
+const getVisibilityOverviewMockData = () => {
+    const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+    const cards = [
         {
             title: "Overall SOS",
             value: "19.6%",
@@ -517,6 +746,17 @@ const getVisibilityOverviewMockData = () => ({
             prevText: "vs Previous Period",
             extra: "New launches contributing: 7 SKUs",
             extraChange: "▲12.5%",
+            extraChangeColor: "green",
+        },
+        {
+            title: "Overall SOV",
+            value: "18.4%",
+            sub: "Share of voice weighted by search position",
+            change: "▲3.1 pts (from 15.3%)",
+            changeColor: "green",
+            prevText: "vs Previous Period",
+            extra: "",
+            extraChange: "",
             extraChangeColor: "green",
         },
         {
@@ -541,8 +781,9 @@ const getVisibilityOverviewMockData = () => ({
             extraChange: "Slightly above benchmark",
             extraChangeColor: "orange",
         },
-    ]
-});
+    ];
+    return { cards: isPrestige ? cards.filter(c => c.title !== 'Overall SOV') : cards };
+};
 
 // Mock data for Platform KPI Matrix (matching current frontend static data)
 const getPlatformKpiMatrixMockData = () => ({
@@ -774,6 +1015,9 @@ class VisibilityService {
     async getPlatformKpiMatrix(filters) {
         console.log('[VisibilityService] getPlatformKpiMatrix called with filters:', filters);
 
+        const comparisonColumn = filters.viewMode === 'CategoryCrossPlatform' ? 'keyword_category'
+            : filters.viewMode === 'CityCrossPlatform' ? 'location_name' : null;
+
         try {
             // Build WHERE clause based on date filters
             let startDate = filters.startDate;
@@ -785,66 +1029,7 @@ class VisibilityService {
                 startDate = dayjs(endDate).subtract(30, 'day').format('YYYY-MM-DD');
             }
 
-            const replacements = { startDate, endDate };
-
-            // Base WHERE clause for rb_kw_olap
-            let baseWhere = `DATE BETWEEN '${startDate}' AND '${endDate}'`;
-
-            if (filters.channel && filters.channel !== 'All' && filters.channel !== 'all') {
-                const channelCond = await buildChannelCondition(filters.channel, 'platform_name', filters.platform);
-                if (channelCond !== '1=1') baseWhere += ` AND ${channelCond}`;
-            }
-
-            // Apply platform filter if provided
-            if (filters.platform && filters.platform !== 'All') {
-                const platCond = buildCHCondition(filters.platform, 'platform_name');
-                baseWhere += ` AND ${platCond}`;
-            } else {
-                // Always exclude specific platforms from the matrix
-                const excludedList = EXCLUDED_PLATFORMS.map(p => `'${escapeCH(p)}'`).join(',');
-                baseWhere += ` AND platform_name NOT IN (${excludedList})`;
-            }
-
-            // Apply location filter if provided
-            if (filters.location && filters.location !== 'All') {
-                const locCond = buildCHCondition(filters.location, 'location_name');
-                baseWhere += ` AND ${locCond}`;
-            }
-
-            // Apply keyword filter if provided
-            if (filters.keyword && filters.keyword !== 'All') {
-                baseWhere += ` AND ${buildCHCondition(filters.keyword, 'keyword')}`;
-            }
-
-            if (filters.keywordType && filters.keywordType !== 'All') {
-                baseWhere += ` AND ${buildCHCondition(filters.keywordType, 'keyword_type')}`;
-            }
-
-            // Apply format (category) filter if provided
-            const categoryValue = filters.category || filters.format;
-            if (categoryValue && String(categoryValue).toLowerCase() !== 'all') {
-                const formatCond = buildCHCondition(categoryValue, 'keyword_category', { isCategory: true });
-                baseWhere += ` AND ${formatCond}`;
-            }
-
-            // Apply pincode filter if provided
-            if (filters.pincode && filters.pincode !== 'All') {
-                const pins = Array.isArray(filters.pincode) ? filters.pincode : [filters.pincode];
-                const filteredPins = pins.filter(p => p && p !== 'all' && p !== 'All');
-                if (filteredPins.length > 0) {
-                    const pinList = filteredPins.map(p => `'${escapeCH(p)}'`).join(',');
-                    baseWhere += ` AND toString(pincode) IN (${pinList})`;
-                }
-            }
-
-            // Apply rank filter if provided
-            if (filters.rank && filters.rank !== 'All') {
-                const ranksArray = Array.isArray(filters.rank) ? filters.rank : [filters.rank];
-                const maxRank = Math.max(...ranksArray.map(r => Number(String(r).replace(/\D/g, ''))));
-                if (!isNaN(maxRank) && maxRank > 0) {
-                    baseWhere += ` AND POSITION <= ${maxRank} AND POSITION > 0`;
-                }
-            }
+            let regionCondition = '';
 
             // Handle Zone/MetroFlag filters: fetch cities first to ensure reliable filtering
             if ((filters.zone && filters.zone !== 'All') || (filters.metroFlag && filters.metroFlag !== 'All')) {
@@ -869,10 +1054,9 @@ class VisibilityService {
                     const cityResults = await queryClickHouse(cityQuery);
                     if (cityResults && cityResults.length > 0) {
                         const cityList = cityResults.map(r => `'${escapeCH(r.location_name)}'`).join(',');
-                        baseWhere += ` AND location_name IN (${cityList})`;
+                        regionCondition = ` AND location_name IN (${cityList})`;
                     } else {
-                        // If no cities found for zone/metro, force empty result
-                        baseWhere += " AND 1=0";
+                        regionCondition = ' AND 1=0';
                     }
                 }
             }
@@ -892,42 +1076,11 @@ class VisibilityService {
                 prevEnd = start.subtract(1, 'day').format('YYYY-MM-DD');
             }
 
-            // Apply same filters to previous period
-            let prevBaseWhere = `DATE BETWEEN '${prevStart}' AND '${prevEnd}'`;
-            if (filters.channel && filters.channel !== 'All' && filters.channel !== 'all') {
-                const channelCond = await buildChannelCondition(filters.channel, 'platform_name', filters.platform);
-                if (channelCond !== '1=1') prevBaseWhere += ` AND ${channelCond}`;
-            }
-            if (filters.platform && filters.platform !== 'All') {
-                prevBaseWhere += ` AND ${buildCHCondition(filters.platform, 'platform_name')}`;
-            } else {
-                const excludedList = EXCLUDED_PLATFORMS.map(p => `'${escapeCH(p)}'`).join(',');
-                prevBaseWhere += ` AND platform_name NOT IN (${excludedList})`;
-            }
-            if (filters.location && filters.location !== 'All') {
-                prevBaseWhere += ` AND ${buildCHCondition(filters.location, 'location_name')}`;
-            }
-            if (filters.pincode && filters.pincode !== 'All') {
-                const pins = Array.isArray(filters.pincode) ? filters.pincode : [filters.pincode];
-                const filteredPins = pins.filter(p => p && p !== 'all' && p !== 'All');
-                if (filteredPins.length > 0) {
-                    const pinList = filteredPins.map(p => `'${escapeCH(p)}'`).join(',');
-                    prevBaseWhere += ` AND toString(pincode) IN (${pinList})`;
-                }
-            }
-            // Re-apply city list filter to previous where if needed
-            if (baseWhere.includes('location_name IN')) {
-                const cityListMatch = baseWhere.match(/location_name IN \(([^)]+)\)/);
-                if (cityListMatch) {
-                    prevBaseWhere += ` AND location_name IN (${cityListMatch[1]})`;
-                }
-            }
-
             // Query builder helper for current/prev/sparkline
             const getMatrixQueries = async (dimColumn, dimAlias, filtersToExclude = []) => {
                 // Build filtered where clauses for this specific matrix
-                let currentWhere = `DATE BETWEEN '${startDate}' AND '${endDate}'`;
-                let prevWhere = `DATE BETWEEN '${prevStart}' AND '${prevEnd}'`;
+                let currentWhere = `DATE BETWEEN '${startDate}' AND '${endDate}'${regionCondition}`;
+                let prevWhere = `DATE BETWEEN '${prevStart}' AND '${prevEnd}'${regionCondition}`;
 
                 let rankCondition = '';
                 if (filters.rank && filters.rank !== 'All') {
@@ -947,7 +1100,7 @@ class VisibilityService {
                     // This allows the user to drill down into a specific city/category in the matrix view
                     if (val && val !== 'All' && val !== 'all') {
                         const isCat = col === 'keyword_category';
-                        const cond = buildCHCondition(val, col, { isCategory: isCat });
+                        const cond = buildCHCondition(val, col, { isCategory: isCat, noSplit: col === comparisonColumn });
                         currentWhere += ` AND ${cond}`;
                         prevWhere += ` AND ${cond}`;
                     }
@@ -980,15 +1133,6 @@ class VisibilityService {
                     }
                 }
 
-                // Re-apply city list filter if zones/metroFlags were used
-                if (baseWhere.includes('location_name IN (')) {
-                    const cityListMatch = baseWhere.match(/location_name IN \(([^)]+)\)/);
-                    if (cityListMatch) {
-                        currentWhere += ` AND location_name IN (${cityListMatch[1]})`;
-                        currentWhere += ` AND location_name IN (${cityListMatch[1]})`;
-                    }
-                }
-
                 const current = `
                     SELECT 
                         ${dimColumn} as ${dimAlias},
@@ -999,7 +1143,7 @@ class VisibilityService {
                     WHERE ${currentWhere} AND ${dimColumn} IS NOT NULL AND ${dimColumn} != ''
                     GROUP BY ${dimColumn}
                     ORDER BY count() DESC
-                    LIMIT 15
+                    ${comparisonColumn ? '' : 'LIMIT 15'}
                 `;
 
                 const previous = `
@@ -1028,17 +1172,6 @@ class VisibilityService {
 
                 return { current, previous, sparkline };
             };
-
-            // Execute all queries in parallel for efficiency
-            const platQueries = await getMatrixQueries('platform_name', 'platform', ['platform_name', 'platform']);
-            const formQueries = await getMatrixQueries('keyword_category', 'format');
-            const cityQueries = await getMatrixQueries('location_name', 'city');
-
-            const [platRes, platPrev, platSpark, formRes, formPrev, formSpark, cityRes, cityPrev, citySpark] = await Promise.all([
-                queryClickHouse(platQueries.current), queryClickHouse(platQueries.previous), queryClickHouse(platQueries.sparkline),
-                queryClickHouse(formQueries.current), queryClickHouse(formQueries.previous), queryClickHouse(formQueries.sparkline),
-                queryClickHouse(cityQueries.current), queryClickHouse(cityQueries.previous), queryClickHouse(cityQueries.sparkline)
-            ]);
 
             // Helper to process results into UI format
             const processResults = (current, previous, sparkline) => {
@@ -1079,11 +1212,13 @@ class VisibilityService {
                         const currData = current.find(c => (c.platform || c.format || c.city) === dimName);
                         const prevData = prevMap[dimName];
 
+                        const missingValue = comparisonColumn && currData?.[kpi.key] == null;
+                        const missingPrevious = comparisonColumn && prevData?.[kpi.key] == null;
                         const val = Number(currData?.[kpi.key]) || 0;
                         const prevVal = Number(prevData?.[kpi.key]) || 0;
 
-                        row[dimName] = val;
-                        trend[dimName] = Number((val - prevVal).toFixed(1));
+                        row[dimName] = missingValue ? null : val;
+                        trend[dimName] = missingValue || missingPrevious ? null : Number((val - prevVal).toFixed(1));
                         series[dimName] = sparkMap[dimName]?.[kpi.sparkKey] || [val];
                     });
 
@@ -1095,14 +1230,48 @@ class VisibilityService {
                 return { columns, rows };
             };
 
+            // Execute all queries in parallel for efficiency
+            const platQueries = await getMatrixQueries('platform_name', 'platform', ['platform_name', 'platform']);
+            if (comparisonColumn) {
+                const period = { startDate, endDate, compareStartDate: prevStart, compareEndDate: prevEnd };
+                if (filters.viewMode === 'CityCrossPlatform') {
+                    const cities = await getTier1Cities();
+                    if (!cities.some(city => cityTierKey(city) === cityTierKey(filters.location))) {
+                        return { platformData: { columns: ['kpi'], rows: [] }, period };
+                    }
+                }
+                const [current, previous] = await Promise.all([
+                    queryClickHouse(platQueries.current), queryClickHouse(platQueries.previous)
+                ]);
+                return {
+                    platformData: processResults(current, previous, []),
+                    period
+                };
+            }
+
+            const formQueries = await getMatrixQueries('keyword_category', 'format');
+            const cityQueries = await getMatrixQueries('location_name', 'city');
+
+            const [platRes, platPrev, platSpark, formRes, formPrev, formSpark, cityRes, cityPrev, citySpark, tier1Cities] = await Promise.all([
+                queryClickHouse(platQueries.current), queryClickHouse(platQueries.previous), queryClickHouse(platQueries.sparkline),
+                queryClickHouse(formQueries.current), queryClickHouse(formQueries.previous), queryClickHouse(formQueries.sparkline),
+                queryClickHouse(cityQueries.current), queryClickHouse(cityQueries.previous), queryClickHouse(cityQueries.sparkline),
+                getTier1Cities()
+            ]);
+            const tier1Keys = new Set(tier1Cities.map(cityTierKey));
+            // The daily series covers cities beyond the main matrix's top 15.
+            const availableCities = new Set(citySpark.map(row => row.city));
+            const comparisonCities = [...availableCities].filter(city => tier1Keys.has(cityTierKey(city))).sort();
+
             return {
                 platformData: processResults(platRes, platPrev, platSpark),
                 formatData: processResults(formRes, formPrev, formSpark),
-                cityData: processResults(cityRes, cityPrev, citySpark)
+                cityData: { ...processResults(cityRes, cityPrev, citySpark), comparisonCities }
             };
 
         } catch (error) {
             console.error('[VisibilityService] Error in getPlatformKpiMatrix:', error);
+            if (comparisonColumn) throw error;
             return {
                 platformData: { columns: ["kpi"], rows: [] },
                 formatData: { columns: ["kpi"], rows: [] },
@@ -3945,16 +4114,50 @@ class VisibilityService {
                 : ((brand && brand !== 'All') || viewMode === 'brand' || viewMode === 'sku') ? '1=1' : `lower(t1.brand) IN (${ownBrandSubquery})`;
 
             const targetDb = filters.dbName || getCurrentDbName();
-            const colsRes = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap'`);
-            const hasSearchVolPct = colsRes.some((c) => c.name === 'search_volume_percentage');
-            const searchVolumeSelect = hasSearchVolPct
-                ? `ROUND(AVG(toFloat64OrZero(toString(search_volume_percentage))), 2)`
-                : `0`;
+            let kwTable = 'rb_kw_olap';
+            let hasWeightedImp = false;
+            if (viewMode === 'keyword') {
+                try {
+                    const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
+                    if (checkTblRes.length > 0) {
+                        const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'`);
+                        if (Number(sowCountRes[0]?.cnt) > 0) {
+                            kwTable = 'rb_kw_olap_sow';
+                            hasWeightedImp = true;
+                        }
+                    }
+                    if (!hasWeightedImp) {
+                        const checkKwCols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap' AND name = 'weighted_impressions'`);
+                        if (checkKwCols.length > 0) {
+                            hasWeightedImp = true;
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[VisibilityService] Error checking sow table:', e.message);
+                }
+            }
+
+            const colsRes = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = '${kwTable}'`);
+            const colNames = colsRes.map((c) => c.name);
+            const hasVolSearch = colNames.includes('volume_search');
+            const hasVolDist = colNames.includes('volume_search_distribution');
+            const hasSearchVolPct = colNames.includes('search_volume_percentage');
+
+            let searchVolumeSelect = '0';
+            if (hasVolSearch) {
+                if (location && location !== 'All' && hasVolDist) {
+                    searchVolumeSelect = `ROUND(coalesce(nullIf(AVG(toFloat64OrZero(toString(volume_search_distribution))), 0), nullIf(AVG(toFloat64OrZero(toString(volume_search))), 0), 0), 0)`;
+                } else {
+                    searchVolumeSelect = `ROUND(any(toFloat64OrZero(toString(volume_search))), 0)`;
+                }
+            } else if (hasSearchVolPct) {
+                searchVolumeSelect = `ROUND(AVG(toFloat64OrZero(toString(search_volume_percentage))), 2)`;
+            }
 
             // Calculate total landscape volume for relative share (ignoring local segment filters)
             const landscapeVolQuery = `
                     SELECT sum(toInt32(overall)) as total_vol
-                    FROM rb_kw_olap
+                    FROM ${kwTable}
                     WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
                       AND ${platformCondition}
                       AND ${channelCondition}
@@ -3981,6 +4184,17 @@ class VisibilityService {
             }
             const skuOuterWhere = skuOuterFilters.length > 0 ? `WHERE ${skuOuterFilters.join(' AND ')}` : '';
 
+            const skuSearchWhere = `DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                          AND ${platformCondition}
+                          AND ${channelCondition}
+                          AND ${locationCondition}
+                          AND ${categoryCondition}
+                          AND ${globalKeywordTypeCondition}
+                          AND ${localKeywordTypeCondition}
+                          AND ${keywordCondition}
+                          ${rankCondition}
+                          AND keyword_search_product IS NOT NULL AND keyword_search_product != ''`;
+
             const mainQuery = viewMode === 'sku' ? `
                     WITH product_counts AS (
                         SELECT
@@ -3993,20 +4207,14 @@ class VisibilityService {
                             COUNTIf(toInt32(spons) = 0) AS organic_rows,
                             count(*) as impressions,
                             ${searchVolumeSelect} as search_volume,
+                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) as top_5_days,
+                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) as top_10_days,
+                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) as top_20_days,
                             arrayElement(topKIf(1)(toInt32(POSITION), toInt32(spons) = 1), 1) AS ad_position,
                             arrayElement(topKIf(1)(toInt32(POSITION), toInt32(organic) = 1), 1) AS organic_position,
                             max(toInt32(flag)) as is_own_sku
                         FROM rb_kw_olap
-                        WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                          AND ${platformCondition}
-                          AND ${channelCondition}
-                          AND ${locationCondition}
-                          AND ${categoryCondition}
-                          AND ${globalKeywordTypeCondition}
-                          AND ${localKeywordTypeCondition}
-                          AND ${keywordCondition}
-                          ${rankCondition}
-                          AND keyword_search_product IS NOT NULL AND keyword_search_product != ''
+                        WHERE ${skuSearchWhere}
                         GROUP BY platform_name, keyword_search_product
                     )
                     SELECT
@@ -4027,6 +4235,9 @@ class VisibilityService {
                         
                         sum(impressions) as impressions,
                         any(search_volume) as search_volume,
+                        max(top_5_days) as top_5_days,
+                        max(top_10_days) as top_10_days,
+                        max(top_20_days) as top_20_days,
                         ROUND(sum(product_rows) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
                         arrayElement(topK(1)(ad_position), 1) as ad_position,
                         arrayElement(topK(1)(organic_position), 1) as organic_position
@@ -4051,6 +4262,9 @@ class VisibilityService {
                             SUM(organic) AS brand_organic,
                             count(*) as impressions,
                             ${searchVolumeSelect} as search_volume,
+                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) as top_5_days,
+                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) as top_10_days,
+                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) as top_20_days,
                             arrayElement(topKIf(1)(toInt32(POSITION), toInt32(spons) = 1), 1) AS ad_position,
                             arrayElement(topKIf(1)(toInt32(POSITION), toInt32(organic) = 1), 1) AS organic_position
                         FROM rb_kw_olap
@@ -4086,6 +4300,9 @@ class VisibilityService {
                         
                         sum(impressions) as impressions,
                         any(search_volume) as search_volume,
+                        max(top_5_days) as top_5_days,
+                        max(top_10_days) as top_10_days,
+                        max(top_20_days) as top_20_days,
                         ROUND(sum(brand_overall) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
                         arrayElement(topK(1)(ad_position), 1) as ad_position,
                         arrayElement(topK(1)(organic_position), 1) as organic_position
@@ -4108,6 +4325,24 @@ class VisibilityService {
                         sum(den_keyword) as den_overall,
                         ROUND(num_overall * 100.0 / nullIf(den_overall, 0), 2) AS overall_sos,
                         
+                        ${hasWeightedImp ? `
+                        sum(num_sov_keyword) as num_sov,
+                        sum(den_sov_keyword) as den_sov,
+                        ROUND(coalesce(num_sov, 0) * 100.0 / nullIf(den_sov, 0), 2) AS overall_sov,
+
+                        sum(num_ad_sov_keyword) as num_ad_sov,
+                        sum(den_ad_sov_keyword) as den_ad_sov,
+                        ROUND(coalesce(num_ad_sov, 0) * 100.0 / nullIf(den_ad_sov, 0), 2) AS ad_sov,
+
+                        sum(num_organic_sov_keyword) as num_organic_sov,
+                        sum(den_organic_sov_keyword) as den_organic_sov,
+                        ROUND(coalesce(num_organic_sov, 0) * 100.0 / nullIf(den_organic_sov, 0), 2) AS organic_sov,
+                        ` : `
+                        null as overall_sov,
+                        null as ad_sov,
+                        null as organic_sov,
+                        `}
+
                         sum(num_organic_keyword) as num_organic,
                         sum(den_organic_keyword) as den_organic,
                         ROUND(num_organic * 100.0 / nullIf(den_organic, 0), 2) AS organic_sos,
@@ -4118,6 +4353,9 @@ class VisibilityService {
                         
                         sum(impressions_keyword) as impressions,
                         any(search_volume) as search_volume,
+                        max(top_5_days) as top_5_days,
+                        max(top_10_days) as top_10_days,
+                        max(top_20_days) as top_20_days,
                         ROUND(sum(num_keyword) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
                         arrayElement(topK(1)(ad_position_keyword), 1) as ad_position,
                         arrayElement(topK(1)(organic_position_keyword), 1) as organic_position
@@ -4136,17 +4374,36 @@ class VisibilityService {
                             COUNTIf((${numeratorCondition}) AND toInt32(t1.spons) = 1) as num_spons_keyword,
                             any(t2.total_spons) as den_spons_keyword,
                             
+                            ${hasWeightedImp ? `
+                            COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), ${numeratorCondition}), 0) as num_sov_keyword,
+                            any(t2.total_sov) as den_sov_keyword,
+
+                            COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), (${numeratorCondition}) AND toInt32(t1.spons) = 1), 0) as num_ad_sov_keyword,
+                            any(t2.total_ad_sov) as den_ad_sov_keyword,
+
+                            COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), (${numeratorCondition}) AND toInt32(t1.spons) = 0), 0) as num_organic_sov_keyword,
+                            any(t2.total_organic_sov) as den_organic_sov_keyword,
+                            ` : ''}
+
                             count(*) as impressions_keyword,
-                            ${searchVolumeSelect.replace(/search_volume/g, 't1.search_volume')} as search_volume,
+                            ${searchVolumeSelect.replace(/volume_search_distribution/g, 't1.volume_search_distribution').replace(/volume_search/g, 't1.volume_search').replace(/search_volume_percentage/g, 't1.search_volume_percentage')} as search_volume,
+                            COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 5, t1.DATE, NULL)) as top_5_days,
+                            COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 10, t1.DATE, NULL)) as top_10_days,
+                            COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 20, t1.DATE, NULL)) as top_20_days,
                             arrayElement(topKIf(1)(toInt32(t1.POSITION), toInt32(t1.spons) = 1 AND ${numeratorCondition}), 1) AS ad_position_keyword,
                             arrayElement(topKIf(1)(toInt32(t1.POSITION), toInt32(t1.organic) = 1 AND ${numeratorCondition}), 1) AS organic_position_keyword
-                        FROM rb_kw_olap t1
+                        FROM ${kwTable} t1
                         LEFT JOIN (
                             SELECT keyword, 
                                    COUNT(*) as total_overall,
                                    COUNTIf(toInt32(spons) = 0) as total_organic,
                                    COUNTIf(toInt32(spons) = 1) as total_spons
-                            FROM rb_kw_olap
+                                   ${hasWeightedImp ? `
+                                   , SUM(toFloat64OrZero(toString(weighted_impressions))) as total_sov
+                                   , SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) as total_ad_sov
+                                   , SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) as total_organic_sov
+                                   ` : ''}
+                            FROM ${kwTable}
                             WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
                               AND ${platformCondition}
                               AND ${channelCondition}
@@ -4189,19 +4446,44 @@ class VisibilityService {
                     leadingBrand: row.brand_name || 'Other',
                     web_pid: row.web_pid,
                     overallSOS: Number(row.overall_sos) || 0,
+                    overallSOV: row.overall_sov != null ? Number(row.overall_sov) : null,
+                    adSOV: row.ad_sov != null ? Number(row.ad_sov) : null,
+                    organicSOV: row.organic_sov != null ? Number(row.organic_sov) : null,
                     organicSOS: Number(row.organic_sos) || 0,
                     paidSOS: Number(row.paid_sos) || 0,
                     volShare: Number(row.max_vol_share) || 0,
                     searchVolume: Number(row.search_volume) || 0,
+                    top5Days: Number(row.top_5_days) || 0,
+                    top10Days: Number(row.top_10_days) || 0,
+                    top20Days: Number(row.top_20_days) || 0,
                     impressions: Number(row.impressions),
                     adPosition: Number(row.ad_position) || null,
                     organicPosition: Number(row.organic_position) || null,
-                    imageUrl: null
+                    imageUrl: null,
+                    offtakeShare: null,
+                    sales: 0
                 };
             });
 
-            // Fetch SKU images and page_url from rb_sku_platform only when in SKU view mode
+            // Fetch SKU images, page_url from rb_sku_platform and calculate Offtake Share from rb_pdp_olap
             if (viewMode === 'sku') {
+                if (filters.includeWeightedMetrics && ownBrandsOnly && results.length) {
+                    try {
+                        const metrics = await getKeywordSkuWeightedMetrics({ skuSearchWhere, dateFrom, dateTo, location, brand });
+                        for (const row of metrics) {
+                            const item = itemsMap[row.name];
+                            if (!item) continue;
+                            const values = { weightedOsa: row.weighted_osa, weightedDiscount: row.weighted_discount };
+                            if (Number(row.is_total)) Object.assign(item, values);
+                            else {
+                                item.weightedByCity ??= Object.create(null);
+                                item.weightedByCity[row.city] = values;
+                            }
+                        }
+                    } catch (error) {
+                        console.error('[VisibilityService] Failed to load weighted SKU metrics:', error);
+                    }
+                }
                 const webPids = Object.values(itemsMap).map(i => i.web_pid).filter(Boolean);
                 if (webPids.length > 0) {
                     try {
@@ -4252,6 +4534,66 @@ class VisibilityService {
                     } catch (imgError) {
                         console.error('[VisibilityService] Failed to fetch SKU images from rb_sku_platform:', imgError);
                     }
+                }
+
+                // Calculate Offtake Share based on Sales in rb_pdp_olap (matching OSA % detail view logic)
+                try {
+                    const pdpPlatformCondition = buildCHCondition(platform, 'Platform');
+                    const pdpLocationCondition = buildCHCondition(location, 'Location');
+                    const pdpCategoryCondition = buildCHCondition(category, 'Category', { isCategory: true });
+                    const pdpBrandCondition = buildCHCondition(brand, 'Brand');
+
+                    const salesQuery = `
+                        SELECT 
+                            lower(Web_Pid) as w_pid,
+                            lowerUTF8(Product) as prod_name,
+                            SUM(ifNull(toFloat64OrZero(toString(Sales)), 0)) as sku_sales
+                        FROM rb_pdp_olap
+                        WHERE toDate(DATE) BETWEEN '${dateFrom}' AND '${dateTo}'
+                          AND ${pdpPlatformCondition}
+                          AND ${pdpLocationCondition}
+                          AND ${pdpCategoryCondition}
+                          AND ${pdpBrandCondition}
+                          AND toInt32(Comp_flag) = 0
+                        GROUP BY w_pid, prod_name
+                    `;
+                    const salesData = await queryClickHouse(salesQuery);
+
+                    // Total sales across all own SKUs under current filters (matching OSA % detail view calculation)
+                    const totalBrandSales = salesData.reduce((sum, row) => sum + (Number(row.sku_sales) || 0), 0);
+
+                    const salesByWebPid = new Map();
+                    const salesByProdName = new Map();
+
+                    salesData.forEach(row => {
+                        const s = Number(row.sku_sales) || 0;
+                        if (row.w_pid) {
+                            const pKey = String(row.w_pid).trim().toLowerCase();
+                            salesByWebPid.set(pKey, (salesByWebPid.get(pKey) || 0) + s);
+                        }
+                        if (row.prod_name) {
+                            const nKey = String(row.prod_name).trim().toLowerCase();
+                            salesByProdName.set(nKey, (salesByProdName.get(nKey) || 0) + s);
+                        }
+                    });
+
+                    Object.values(itemsMap).forEach(item => {
+                        const pidKey = item.web_pid ? String(item.web_pid).trim().toLowerCase() : null;
+                        const nameKey = item.name ? String(item.name).trim().toLowerCase() : null;
+
+                        const skuSales = (pidKey && salesByWebPid.has(pidKey))
+                            ? salesByWebPid.get(pidKey)
+                            : (nameKey && salesByProdName.has(nameKey) ? salesByProdName.get(nameKey) : 0);
+
+                        item.sales = skuSales;
+                        // Offtake share: (skuSales / totalBrandSales) * 100, exactly as in OSA % detail view
+                        item.offtakeShare = (skuSales > 0 && totalBrandSales > 0)
+                            ? Number(((skuSales / totalBrandSales) * 100).toFixed(2))
+                            : null;
+                    });
+                    console.log(`[VisibilityService] Computed offtake share for ${Object.keys(itemsMap).length} SKUs, totalBrandSales: ${totalBrandSales}`);
+                } catch (pdpErr) {
+                    console.error('[VisibilityService] Failed to calculate offtake share from rb_pdp_olap:', pdpErr);
                 }
             }
 
@@ -4307,6 +4649,24 @@ class VisibilityService {
                                 COUNT(*) as den_overall,
                                 ROUND(num_overall * 100.0 / nullIf(den_overall, 0), 2) AS overall_sos,
 
+                                ${hasWeightedImp ? `
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery})), 0) as num_sov,
+                                SUM(toFloat64OrZero(toString(weighted_impressions))) as den_sov,
+                                ROUND(coalesce(num_sov, 0) * 100.0 / nullIf(den_sov, 0), 2) AS overall_sov,
+
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 1), 0) as num_ad_sov,
+                                SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) as den_ad_sov,
+                                ROUND(coalesce(num_ad_sov, 0) * 100.0 / nullIf(den_ad_sov, 0), 2) AS ad_sov,
+
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 0), 0) as num_organic_sov,
+                                SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) as den_organic_sov,
+                                ROUND(coalesce(num_organic_sov, 0) * 100.0 / nullIf(den_organic_sov, 0), 2) AS organic_sov,
+                                ` : `
+                                null as overall_sov,
+                                null as ad_sov,
+                                null as organic_sov,
+                                `}
+
                                 COUNTIf(lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 0) as num_organic,
                                 COUNTIf(toInt32(spons) = 0) as den_organic,
                                 ROUND(num_organic * 100.0 / nullIf(den_organic, 0), 2) AS organic_sos,
@@ -4314,7 +4674,7 @@ class VisibilityService {
                                 COUNTIf(lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 1) as num_spons,
                                 COUNTIf(toInt32(spons) = 1) as den_spons,
                                 ROUND(num_spons * 100.0 / nullIf(den_spons, 0), 2) AS paid_sos
-                            FROM rb_kw_olap
+                            FROM ${kwTable}
                             WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
                               AND ${platformCondition}
                               AND ${channelCondition}
@@ -4334,9 +4694,28 @@ class VisibilityService {
                     const summaryLocQuery = `
                             SELECT
                                 location_name as city,
+                                ${hasVolDist ? `ROUND(AVG(toFloat64OrZero(toString(volume_search_distribution))), 0) AS search_volume,` : (hasVolSearch ? `ROUND(AVG(toFloat64OrZero(toString(volume_search))), 0) AS search_volume,` : `null AS search_volume,`)}
                                 COUNTIf(lower(brand) IN (${ownBrandSubquery})) as num_overall,
                                 COUNT(*) as den_overall,
                                 ROUND(num_overall * 100.0 / nullIf(den_overall, 0), 2) AS overall_sos,
+
+                                ${hasWeightedImp ? `
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery})), 0) as num_sov,
+                                SUM(toFloat64OrZero(toString(weighted_impressions))) as den_sov,
+                                ROUND(coalesce(num_sov, 0) * 100.0 / nullIf(den_sov, 0), 2) AS overall_sov,
+
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 1), 0) as num_ad_sov,
+                                SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) as den_ad_sov,
+                                ROUND(coalesce(num_ad_sov, 0) * 100.0 / nullIf(den_ad_sov, 0), 2) AS ad_sov,
+
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 0), 0) as num_organic_sov,
+                                SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) as den_organic_sov,
+                                ROUND(coalesce(num_organic_sov, 0) * 100.0 / nullIf(den_organic_sov, 0), 2) AS organic_sov,
+                                ` : `
+                                null as overall_sov,
+                                null as ad_sov,
+                                null as organic_sov,
+                                `}
 
                                 COUNTIf(lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 0) as num_organic,
                                 COUNTIf(toInt32(spons) = 0) as den_organic,
@@ -4345,7 +4724,7 @@ class VisibilityService {
                                 COUNTIf(lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 1) as num_spons,
                                 COUNTIf(toInt32(spons) = 1) as den_spons,
                                 ROUND(num_spons * 100.0 / nullIf(den_spons, 0), 2) AS paid_sos
-                            FROM rb_kw_olap
+                            FROM ${kwTable}
                             WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
                               AND ${platformCondition}
                               AND ${channelCondition}
@@ -4375,7 +4754,11 @@ class VisibilityService {
                             .filter(l => l.city && l.city.toLowerCase() !== 'other' && l.city.toLowerCase() !== 'others')
                             .map(l => ({
                                 city: l.city,
+                                searchVolume: l.search_volume != null ? Number(l.search_volume) : null,
                                 overallSOS: Number(l.overall_sos) || 0,
+                                overallSOV: l.overall_sov != null ? Number(l.overall_sov) : null,
+                                adSOV: l.ad_sov != null ? Number(l.ad_sov) : null,
+                                organicSOV: l.organic_sov != null ? Number(l.organic_sov) : null,
                                 organicSOS: Number(l.organic_sos) || 0,
                                 paidSOS: Number(l.paid_sos) || 0
                             }));
@@ -4383,6 +4766,9 @@ class VisibilityService {
                         summary = {
                             leadingBrand: sRow.leading_brand || 'Other',
                             overallSOS: Number(sRow.overall_sos) || 0,
+                            overallSOV: sRow.overall_sov != null ? Number(sRow.overall_sov) : null,
+                            adSOV: sRow.ad_sov != null ? Number(sRow.ad_sov) : null,
+                            organicSOV: sRow.organic_sov != null ? Number(sRow.organic_sov) : null,
                             organicSOS: Number(sRow.organic_sos) || 0,
                             paidSOS: Number(sRow.paid_sos) || 0,
                             totalKeywords: Number(sRow.total_keywords) || 0,
@@ -4391,7 +4777,7 @@ class VisibilityService {
                             locations
                         };
                     }
-                    console.log('[VisibilityService] Summary computed:', summary ? `Overall SOS: ${summary.overallSOS}%, Keywords: ${summary.totalKeywords}` : 'null');
+                    console.log('[VisibilityService] Summary computed:', summary ? `Overall SOS: ${summary.overallSOS}%, Overall SOV: ${summary.overallSOV}%, Keywords: ${summary.totalKeywords}` : 'null');
                 } catch (sumErr) {
                     console.error('[VisibilityService] Error computing summary row:', sumErr);
                     // Non-critical — continue without summary
@@ -4485,9 +4871,49 @@ class VisibilityService {
                 numCondition = `lower(brand) IN (${ownBrandSubquery})`;
             }
 
+            const targetDb = filters.dbName || getCurrentDbName();
+            let kwTable = 'rb_kw_olap';
+            let hasWeightedImp = false;
+            if (viewMode === 'keyword' || keyword) {
+                try {
+                    const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
+                    if (checkTblRes.length > 0) {
+                        const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'`);
+                        if (Number(sowCountRes[0]?.cnt) > 0) {
+                            kwTable = 'rb_kw_olap_sow';
+                            hasWeightedImp = true;
+                        }
+                    }
+                    if (!hasWeightedImp) {
+                        const checkKwCols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap' AND name = 'weighted_impressions'`);
+                        if (checkKwCols.length > 0) {
+                            hasWeightedImp = true;
+                        }
+                    }
+                } catch (e) {
+                    console.warn('[VisibilityService] Error checking sow table:', e.message);
+                }
+            }
+
+            let volColSelect = 'null AS search_volume';
+            try {
+                const volColsRes = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = '${kwTable}' AND name IN ('volume_search_distribution', 'volume_search', 'search_volume_percentage')`);
+                const colNames = volColsRes.map(c => c.name);
+                if (colNames.includes('volume_search_distribution')) {
+                    volColSelect = `ROUND(coalesce(nullIf(AVG(toFloat64OrZero(toString(volume_search_distribution))), 0), nullIf(AVG(toFloat64OrZero(toString(volume_search))), 0), 0), 0) AS search_volume`;
+                } else if (colNames.includes('volume_search')) {
+                    volColSelect = `ROUND(AVG(toFloat64OrZero(toString(volume_search))), 0) AS search_volume`;
+                } else if (colNames.includes('search_volume_percentage')) {
+                    volColSelect = `ROUND(AVG(toFloat64OrZero(toString(search_volume_percentage))), 2) AS search_volume`;
+                }
+            } catch (e) {
+                console.warn('[VisibilityService] Error checking volume columns in drilldown:', e.message);
+            }
+
             const query = `
                 SELECT
                     location_name AS city,
+                    ${volColSelect},
                     COUNTIf(${numCondition}) AS num_overall,
                     COUNTIf(${numCondition} AND toInt32(spons) = 0) AS num_organic,
                     COUNTIf(${numCondition} AND toInt32(spons) = 1) AS num_spons,
@@ -4495,12 +4921,32 @@ class VisibilityService {
                     COUNTIf(toInt32(spons) = 0) AS den_organic,
                     COUNTIf(toInt32(spons) = 1) AS den_spons,
                     ROUND(num_overall * 100.0 / NULLIF(den_overall, 0), 2) AS overall_sos,
+                    ${hasWeightedImp ? `
+                    COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition}), 0) AS num_sov,
+                    SUM(toFloat64OrZero(toString(weighted_impressions))) AS den_sov,
+                    ROUND(coalesce(num_sov, 0) * 100.0 / NULLIF(den_sov, 0), 2) AS overall_sov,
+
+                    COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition} AND toInt32(spons) = 1), 0) AS num_ad_sov,
+                    SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) AS den_ad_sov,
+                    ROUND(coalesce(num_ad_sov, 0) * 100.0 / NULLIF(den_ad_sov, 0), 2) AS ad_sov,
+
+                    COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition} AND toInt32(spons) = 0), 0) AS num_organic_sov,
+                    SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) AS den_organic_sov,
+                    ROUND(coalesce(num_organic_sov, 0) * 100.0 / NULLIF(den_organic_sov, 0), 2) AS organic_sov,
+                    ` : `
+                    null AS overall_sov,
+                    null AS ad_sov,
+                    null AS organic_sov,
+                    `}
                     ROUND(num_organic * 100.0 / NULLIF(den_organic, 0), 2) AS organic_sos,
                     ROUND(num_spons * 100.0 / NULLIF(den_spons, 0), 2) AS paid_sos,
                     ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(POSITION) > 0), 1) AS overallRank,
                     ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(spons) = 1 AND toInt32(POSITION) > 0), 1) AS paidRank,
-                    ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(spons) = 0 AND toInt32(POSITION) > 0), 1) AS organicRank
-                FROM rb_kw_olap
+                    ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(spons) = 0 AND toInt32(POSITION) > 0), 1) AS organicRank,
+                    COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) AS top_5_days,
+                    COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) AS top_10_days,
+                    COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) AS top_20_days
+                FROM ${kwTable}
                 WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
                   AND ${platformCondition}
                   AND ${channelCondition}
@@ -4518,15 +4964,62 @@ class VisibilityService {
 
             const results = await queryClickHouse(query);
 
+            if (viewMode === 'sku' && sku && sku !== 'All') {
+                try {
+                    const pdpPlatformCondition = buildCHCondition(platform, 'Platform');
+                    const pdpCategoryCondition = buildCHCondition(category, 'Category', { isCategory: true });
+                    const pdpBrandCondition = buildCHCondition(brand, 'Brand');
+                    const pdpSkuCondition = `(lowerUTF8(Product) = lowerUTF8('${escapeCH(sku)}') OR lower(Web_Pid) = lower('${escapeCH(sku)}'))`;
+
+                    const citySalesQuery = `
+                        SELECT 
+                            lower(Location) as city,
+                            SUM(ifNull(toFloat64OrZero(toString(Sales)), 0)) as city_sales
+                        FROM rb_pdp_olap
+                        WHERE toDate(DATE) BETWEEN '${dateFrom}' AND '${dateTo}'
+                          AND ${pdpPlatformCondition}
+                          AND ${pdpCategoryCondition}
+                          AND ${pdpBrandCondition}
+                          AND ${pdpSkuCondition}
+                          AND toInt32(Comp_flag) = 0
+                        GROUP BY city
+                    `;
+                    const citySalesData = await queryClickHouse(citySalesQuery);
+                    const totalSkuSales = citySalesData.reduce((acc, r) => acc + (Number(r.city_sales) || 0), 0);
+                    const citySalesMap = new Map();
+                    citySalesData.forEach(r => {
+                        citySalesMap.set(String(r.city).toLowerCase(), Number(r.city_sales) || 0);
+                    });
+
+                    results.forEach(loc => {
+                        const cKey = String(loc.city).toLowerCase();
+                        const cSales = citySalesMap.get(cKey) || 0;
+                        loc.offtake_share = (cSales > 0 && totalSkuSales > 0)
+                            ? Number(((cSales / totalSkuSales) * 100).toFixed(2))
+                            : null;
+                    });
+                } catch (e) {
+                    console.warn('[VisibilityService] Error computing city offtake share:', e.message);
+                }
+            }
+
             return {
                 locations: results.map(row => ({
                     city: row.city,
+                    searchVolume: row.search_volume != null ? Number(row.search_volume) : null,
                     overallSOS: Number(row.overall_sos) || 0,
+                    overallSOV: row.overall_sov != null ? Number(row.overall_sov) : null,
+                    adSOV: row.ad_sov != null ? Number(row.ad_sov) : null,
+                    organicSOV: row.organic_sov != null ? Number(row.organic_sov) : null,
                     organicSOS: Number(row.organic_sos) || 0,
                     paidSOS: Number(row.paid_sos) || 0,
                     overallRank: Number(row.overallRank) || 0,
                     paidRank: Number(row.paidRank) || 0,
-                    organicRank: Number(row.organicRank) || 0
+                    organicRank: Number(row.organicRank) || 0,
+                    top5Days: Number(row.top_5_days) || 0,
+                    top10Days: Number(row.top_10_days) || 0,
+                    top20Days: Number(row.top_20_days) || 0,
+                    offtakeShare: row.offtake_share != null ? Number(row.offtake_share) : null
                 }))
             };
         } catch (error) {

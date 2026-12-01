@@ -49,6 +49,7 @@ import CrossPlatformMatrixModal, { PRICING_KPI_COLUMNS, VISIBILITY_KPI_COLUMNS, 
 import axiosInstance from "../../api/axiosInstance";
 import ErrorRetryOverlay from "../CommonLayout/ErrorRetryOverlay";
 import { FilterContext } from "../../utils/FilterContext";
+import { isPrestigeAccount, isPrestigeHiddenKpi } from "../../utils/tenantConfig";
 
 /**
  * ---------------------------------------------------------------------------
@@ -699,8 +700,11 @@ const KPI_SOURCE_MAP = {
   marketShare: 'ms', categoryShare: 'ms',
   // Pricing-specific KPIs (per-KPI granularity from pricing backend)
   Discount: 'Discount', discount: 'Discount',
-  PricePerUnit: 'PricePerUnit',
+  PricePerUnit: 'PPU',
+  PPU: 'PPU', ppu: 'PPU',
+  PPG: 'PPG', ppg: 'PPG',
   ASP: 'ASP',
+  MRP: 'MRP', mrp: 'MRP',
   RPI: 'ASP',  // RPI depends on ASP (selling price) data
 };
 
@@ -911,11 +915,11 @@ export default function TrendsCompetitionDrawer({
     } catch { return null; }
   }, []);
   const isDrl = (() => {
-    const db = (drlUser?.dbName || drlUser?.db_name || drlUser?.database || '').toLowerCase();
+    const db = (sessionStorage.getItem('activeWorkspaceDb') || drlUser?.dbName || drlUser?.db_name || drlUser?.database || '').toLowerCase();
     return db === 'drl' || db === 'prestige';
   })();
   const isDrlUser = (() => {
-    const db = (drlUser?.dbName || drlUser?.db_name || drlUser?.database || '').toLowerCase();
+    const db = (sessionStorage.getItem('activeWorkspaceDb') || drlUser?.dbName || drlUser?.db_name || drlUser?.database || '').toLowerCase();
     return db === 'drl' || db === 'prestige';
   })();
   const userManuallyChangedResellerRef = useRef(false);
@@ -1220,16 +1224,24 @@ export default function TrendsCompetitionDrawer({
       const wb = XLSX.utils.book_new();
 
       if (Array.isArray(competitionData) && competitionData.length > 0) {
-        const compRows = competitionData.map((item, idx) => ({
-          "S.No": idx + 1,
-          "Brand": item.brand || item.name || item.brand_name || "N/A",
-          "OSA %": item.osa !== undefined ? `${Number(item.osa).toFixed(1)}%` : "N/A",
-          "Listing %": item.listing !== undefined ? `${Number(item.listing).toFixed(1)}%` : "N/A",
-          "Market Share %": item.marketShare !== undefined ? `${Number(item.marketShare).toFixed(1)}%` : "N/A",
-          "Assortment": item.assortment || 0,
-          "DOI": item.doi || 0,
-          "Fillrate %": item.fillrate !== undefined ? `${Number(item.fillrate).toFixed(1)}%` : "N/A",
-        }));
+        const hideRestricted = isPrestigeAccount();
+        const compRows = competitionData.map((item, idx) => {
+          const row = {
+            "S.No": idx + 1,
+            "Brand": item.brand || item.name || item.brand_name || "N/A",
+            "OSA %": item.osa !== undefined ? `${Number(item.osa).toFixed(1)}%` : "N/A",
+            "Listing %": item.listing !== undefined ? `${Number(item.listing).toFixed(1)}%` : "N/A",
+          };
+          if (!hideRestricted) {
+            row["Market Share %"] = item.marketShare !== undefined ? `${Number(item.marketShare).toFixed(1)}%` : "N/A";
+          }
+          row["Assortment"] = item.assortment || 0;
+          if (!hideRestricted) {
+            row["DOI"] = item.doi || 0;
+          }
+          row["Fillrate %"] = item.fillrate !== undefined ? `${Number(item.fillrate).toFixed(1)}%` : "N/A";
+          return row;
+        });
         const sheet = XLSX.utils.json_to_sheet(compRows);
         XLSX.utils.book_append_sheet(wb, sheet, "Competition Data");
       } else {
@@ -2192,9 +2204,16 @@ export default function TrendsCompetitionDrawer({
               default: true,
             },
             {
-              id: "PricePerUnit",
-              label: `Wt. Price Per Unit (${currencySymbol})`,
+              id: "PPU",
+              label: `PPU (${currencySymbol})`,
               color: "#14B8A6",
+              axis: "left",
+              default: true,
+            },
+            {
+              id: "PPG",
+              label: `PPG (${currencySymbol})`,
+              color: "#06B6D4",
               axis: "left",
               default: true,
             },
@@ -2205,20 +2224,30 @@ export default function TrendsCompetitionDrawer({
               axis: "left",
               default: false,
             },
+            {
+              id: "MRP",
+              label: `MRP (${currencySymbol})`,
+              color: "#F59E0B",
+              axis: "left",
+              default: false,
+            },
           ],
           points: [
-            { date: "06 Sep'25", Discount: 10.2, PricePerUnit: 178, ASP: 190 },
-            { date: "10 Sep'25", Discount: 11.4, PricePerUnit: 175, ASP: 188 },
-            { date: "15 Sep'25", Discount: 12.8, PricePerUnit: 172, ASP: 186 },
-            { date: "20 Sep'25", Discount: 14.5, PricePerUnit: 169, ASP: 182 },
-            { date: "25 Sep'25", Discount: 13.2, PricePerUnit: 174, ASP: 185 },
-            { date: "30 Sep'25", Discount: 11.9, PricePerUnit: 177, ASP: 189 },
-            { date: "04 Oct'25", Discount: 12.4, PricePerUnit: 185, ASP: 198 },
+            { date: "06 Sep'25", Discount: 10.2, PPU: 178, PPG: 1.78, PricePerUnit: 178, ASP: 190, MRP: 205 },
+            { date: "10 Sep'25", Discount: 11.4, PPU: 175, PPG: 1.75, PricePerUnit: 175, ASP: 188, MRP: 205 },
+            { date: "15 Sep'25", Discount: 12.8, PPU: 172, PPG: 1.72, PricePerUnit: 172, ASP: 186, MRP: 205 },
+            { date: "20 Sep'25", Discount: 14.5, PPU: 169, PPG: 1.69, PricePerUnit: 169, ASP: 182, MRP: 205 },
+            { date: "25 Sep'25", Discount: 13.2, PPU: 174, PPG: 1.74, PricePerUnit: 174, ASP: 185, MRP: 205 },
+            { date: "30 Sep'25", Discount: 11.9, PPU: 177, PPG: 1.77, PricePerUnit: 177, ASP: 189, MRP: 205 },
+            { date: "04 Oct'25", Discount: 12.4, PPU: 185, PPG: 1.85, PricePerUnit: 185, ASP: 198, MRP: 215 },
           ].map((p, idx) => ({
             ...p,
             Discount: applyVar(p.Discount, idx),
+            PPU: applyVar(p.PPU, idx),
+            PPG: applyVar(p.PPG, idx),
             PricePerUnit: applyVar(p.PricePerUnit, idx),
             ASP: applyVar(p.ASP, idx),
+            MRP: applyVar(p.MRP, idx),
           })),
         },
 
@@ -2230,14 +2259,16 @@ export default function TrendsCompetitionDrawer({
           defaultTimeStep: "Daily",
           metrics: [
             { id: "Discount", label: "Discount", color: "#6366F1", default: true },
-            { id: "PricePerUnit", label: "Wt. Price Per Unit", color: "#14B8A6", default: true },
+            { id: "PPU", label: "PPU", color: "#14B8A6", default: true },
+            { id: "PPG", label: "PPG", color: "#06B6D4", default: true },
             { id: "ASP", label: "ASP", color: "#8B5CF6", default: false },
+            { id: "MRP", label: "MRP", color: "#F59E0B", default: false },
           ],
           x: COMPARE_X,
           trendsBySku: {
-            1: COMPARE_X.map(x => ({ x, Discount: applyVar(12, x), PricePerUnit: applyVar(180, x), ASP: applyVar(195, x) })),
-            2: COMPARE_X.map(x => ({ x, Discount: applyVar(14, x), PricePerUnit: applyVar(172, x), ASP: applyVar(188, x) })),
-            3: COMPARE_X.map(x => ({ x, Discount: applyVar(10, x), PricePerUnit: applyVar(190, x), ASP: applyVar(200, x) })),
+            1: COMPARE_X.map(x => ({ x, Discount: applyVar(12, x), PPU: applyVar(180, x), PPG: applyVar(1.8, x), PricePerUnit: applyVar(180, x), ASP: applyVar(195, x), MRP: applyVar(210, x) })),
+            2: COMPARE_X.map(x => ({ x, Discount: applyVar(14, x), PPU: applyVar(172, x), PPG: applyVar(1.72, x), PricePerUnit: applyVar(172, x), ASP: applyVar(188, x), MRP: applyVar(205, x) })),
+            3: COMPARE_X.map(x => ({ x, Discount: applyVar(10, x), PPU: applyVar(190, x), PPG: applyVar(1.9, x), PricePerUnit: applyVar(190, x), ASP: applyVar(200, x), MRP: applyVar(220, x) })),
           },
         },
 
@@ -2248,14 +2279,19 @@ export default function TrendsCompetitionDrawer({
           columns: [
             { id: "brand", label: "Brand", type: "text" },
             { id: "Discount", label: "Discount", type: "metric" },
-            { id: "PricePerUnit", label: "Price per Unit", type: "metric" },
+            { id: "PPU", label: "PPU", type: "metric" },
+            { id: "PPG", label: "PPG", type: "metric" },
             { id: "ASP", label: "ASP", type: "metric" },
+            { id: "MRP", label: "MRP", type: "metric" },
           ],
           brands: BRAND_OPTIONS.map((b, i) => ({
             brand: b,
             Discount: { value: applyVar(10 + i * 1.5), delta: i % 2 === 0 ? 1.2 : -0.8 },
+            PPU: { value: applyVar(175 + i * 5), delta: i % 2 === 0 ? 2.5 : -3.0 },
+            PPG: { value: applyVar(1.75 + i * 0.05), delta: i % 2 === 0 ? 0.02 : -0.03 },
             PricePerUnit: { value: applyVar(175 + i * 5), delta: i % 2 === 0 ? 2.5 : -3.0 },
             ASP: { value: applyVar(190 + i * 8), delta: i % 2 === 0 ? 3.5 : -2.1 },
+            MRP: { value: applyVar(210 + i * 10), delta: i % 2 === 0 ? 1.5 : -1.0 },
           })),
         },
       };
@@ -2689,8 +2725,10 @@ export default function TrendsCompetitionDrawer({
             { id: "MarketShare", label: "Market Share", type: "metric" },
             { id: "OSA", label: "OSA", type: "metric" },
             { id: "Discount", label: "Discount", type: "metric" },
-            { id: "PricePerUnit", label: "Wt. Price Per Unit", type: "metric" },
+            { id: "PPU", label: "PPU", type: "metric" },
+            { id: "PPG", label: "PPG", type: "metric" },
             { id: "ASP", label: "ASP", type: "metric" },
+            { id: "MRP", label: "MRP", type: "metric" },
             { id: "RPI", label: "RPI", type: "metric" },
           ],
 
@@ -2701,8 +2739,11 @@ export default function TrendsCompetitionDrawer({
             MarketShare: { value: applyVar(15 + i, b), delta: 0.8 },
             OSA: { value: applyVar(85 + i * 0.5, b), delta: 0.3 },
             Discount: { value: applyVar(10 + i * 0.2, b), delta: -0.5 },
+            PPU: { value: applyVar(50 + i * 2, b), delta: 1.0 },
+            PPG: { value: applyVar(0.5 + i * 0.02, b), delta: 0.01 },
             PricePerUnit: { value: applyVar(50 + i * 2, b), delta: 1.0 },
             ASP: { value: applyVar(45 + i * 1.5, b), delta: 0.8 },
+            MRP: { value: applyVar(55 + i * 2, b), delta: 1.0 },
             RPI: { value: applyVar(1.2 + i * 0.05, b), delta: 0.02 },
           })),
         },
@@ -2767,6 +2808,7 @@ export default function TrendsCompetitionDrawer({
   const trendMetaRaw = DASHBOARD_DATA.trends || { metrics: [], points: [] };
 
   // PM metrics are always visible - backend routes SKU-level data from rb_pdp_olap
+  const isPrestige = isPrestigeAccount();
   const trendMeta = trendMetaRaw;
 
   // ===================== SORT TREND METRICS BY AVAILABILITY =====================
@@ -2776,6 +2818,7 @@ export default function TrendsCompetitionDrawer({
     if (!trendMeta?.metrics) return [];
 
     const filtered = trendMeta.metrics.filter((m) => {
+      if (isPrestige && (isPrestigeHiddenKpi(m.id) || isPrestigeHiddenKpi(m.label))) return false;
       if (isEcom && m.id === "Listing") return false;
       if (isEcom && m.id === "CPM") return false;
       if (isQcom && m.id === "CPC") return false;
@@ -2795,7 +2838,7 @@ export default function TrendsCompetitionDrawer({
     const unavailable = mapped.filter((m) => m.isMetricNA);
 
     return [...available, ...unavailable];
-  }, [trendMeta?.metrics, isEcom, isQcom, dynamicKey, kpiAvailability]);
+  }, [trendMeta?.metrics, isEcom, isQcom, dynamicKey, kpiAvailability, isPrestige]);
 
   // Auto-sync active metrics: ensure unavailable (N/A) metrics are removed from active selection
   // and at least one available metric is active so the chart does not open blank
@@ -2815,7 +2858,15 @@ export default function TrendsCompetitionDrawer({
   }, [kpiAvailability, sortedTrendMetrics]);
 
   const compMeta = DASHBOARD_DATA.competition || {};
-  const compareMeta = DASHBOARD_DATA.compareSkus || {};
+  const rawCompareMeta = DASHBOARD_DATA.compareSkus || {};
+  const compareMeta = useMemo(() => {
+    if (!rawCompareMeta.metrics) return rawCompareMeta;
+    if (!isPrestige) return rawCompareMeta;
+    return {
+      ...rawCompareMeta,
+      metrics: rawCompareMeta.metrics.filter(m => !isPrestigeHiddenKpi(m.id) && !isPrestigeHiddenKpi(m.label))
+    };
+  }, [rawCompareMeta, isPrestige]);
 
   // ⭐ Auto-select first SKU + only Osa when opening Compare SKUs first time
   useEffect(() => {
@@ -2895,7 +2946,7 @@ export default function TrendsCompetitionDrawer({
     if (sName.includes('%') || sName.includes('rate') || sName.includes('promo') || sName.includes('discount') || sName.includes('share') || sName.includes('osa') || sName.includes('availability') || sName.includes('sos') || sName.includes('conversion')) {
       return `${formatted}%`;
     }
-    if (sName.includes('₹') || sName.includes('aed') || sName.includes('price') || sName.includes('sales') || sName.includes('offtake') || sName.includes('spend') || sName.includes('cpc') || sName.includes('cpm')) {
+    if (sName.includes('₹') || sName.includes('aed') || sName.includes('price') || sName.includes('sales') || sName.includes('offtake') || sName.includes('spend') || sName.includes('cpc') || sName.includes('cpm') || sName.includes('mrp') || sName.includes('asp') || sName.includes('ppu') || sName.includes('ppg')) {
       return `${currencySymbol} ${formatted}`;
     }
     return formatted;
@@ -3007,6 +3058,8 @@ export default function TrendsCompetitionDrawer({
         id.includes("offtake") ||
         id.includes("spend") ||
         id.includes("price") ||
+        id.includes("ppu") ||
+        id.includes("ppg") ||
         id.includes("asp") ||
         id.includes("cpc") ||
         id.includes("cpm") ||
@@ -3017,6 +3070,8 @@ export default function TrendsCompetitionDrawer({
         label.includes("₹") ||
         label.includes("aed") ||
         label.includes("price") ||
+        label.includes("ppu") ||
+        label.includes("ppg") ||
         label.includes("sales") ||
         label.includes("spend") ||
         label.includes("offtake")
@@ -3321,10 +3376,45 @@ export default function TrendsCompetitionDrawer({
     setShowAllPills(false); // Reset expand state when switching audiences
   };
 
+  const isBackdropMouseDownRef = useRef(false);
+
+  const handleBackdropMouseDown = (e) => {
+    if (e.target === e.currentTarget) {
+      isBackdropMouseDownRef.current = true;
+    } else {
+      isBackdropMouseDownRef.current = false;
+    }
+  };
+
+  const handleBackdropClick = (e) => {
+    if (isBackdropMouseDownRef.current && e.target === e.currentTarget) {
+      const isScrollbar =
+        e.clientX >= e.currentTarget.clientWidth ||
+        e.clientY >= e.currentTarget.clientHeight;
+      if (!isScrollbar) {
+        onClose?.();
+      }
+    }
+    isBackdropMouseDownRef.current = false;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        onClose?.();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
     <Box
+      onMouseDown={handleBackdropMouseDown}
+      onClick={handleBackdropClick}
       sx={{
         position: "fixed",
         inset: 0,
@@ -3338,6 +3428,8 @@ export default function TrendsCompetitionDrawer({
       }}
     >
       <Box
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
         sx={{
           mt: 4,
           width: "min(1200px, 100%)",
@@ -3520,7 +3612,7 @@ export default function TrendsCompetitionDrawer({
                   options={PLATFORM_OPTIONS}
                   onChange={(v) => {
                     userManuallyChangedResellerRef.current = false;
-                    setDrawerFilters(prev => ({ ...prev, Platform: v, Format: 'All', Brand: 'All', SubBrand: 'All', City: 'All', SKU: 'All', ResellerName: 'All' }));
+                    setDrawerFilters(prev => ({ ...prev, Platform: v, Format: 'All', Brand: 'All', SubBrand: 'All', City: 'All', SKU: 'All', SKUWebPid: 'All', SapCode: 'All', ResellerName: 'All' }));
                   }}
                 />
                 <DrawerMultiSelect
@@ -3528,7 +3620,7 @@ export default function TrendsCompetitionDrawer({
                   value={drawerFilters.Format}
                   options={FORMAT_OPTIONS}
                   onChange={(v) => {
-                    setDrawerFilters(prev => ({ ...prev, Format: v, SubBrand: 'All', SKU: 'All' }));
+                    setDrawerFilters(prev => ({ ...prev, Format: v, SubBrand: 'All', SKU: 'All', SKUWebPid: 'All', SapCode: 'All' }));
                   }}
                 />
                 <DrawerMultiSelect
@@ -3536,7 +3628,7 @@ export default function TrendsCompetitionDrawer({
                   value={drawerFilters.Brand}
                   options={BRAND_OPTIONS}
                   onChange={(v) => {
-                    setDrawerFilters(prev => ({ ...prev, Brand: v, SubBrand: 'All', SKU: 'All' }));
+                    setDrawerFilters(prev => ({ ...prev, Brand: v, SubBrand: 'All', SKU: 'All', SKUWebPid: 'All', SapCode: 'All' }));
                   }}
                 />
                 {SUB_BRAND_OPTIONS.length > 0 && (
@@ -3545,7 +3637,7 @@ export default function TrendsCompetitionDrawer({
                     value={drawerFilters.SubBrand}
                     options={SUB_BRAND_OPTIONS}
                     onChange={(v) => {
-                      setDrawerFilters(prev => ({ ...prev, SubBrand: v, SKU: 'All' }));
+                      setDrawerFilters(prev => ({ ...prev, SubBrand: v, SKU: 'All', SKUWebPid: 'All', SapCode: 'All' }));
                     }}
                   />
                 )}
@@ -3565,7 +3657,7 @@ export default function TrendsCompetitionDrawer({
                     options={resellerOptions}
                     onChange={(v) => {
                       userManuallyChangedResellerRef.current = true;
-                      setDrawerFilters(prev => ({ ...prev, ResellerName: v, Format: 'All', Brand: 'All', City: 'All', SKU: 'All' }));
+                      setDrawerFilters(prev => ({ ...prev, ResellerName: v, Format: 'All', Brand: 'All', City: 'All', SKU: 'All', SKUWebPid: 'All', SapCode: 'All' }));
                     }}
                   />
                 )}
@@ -3794,10 +3886,10 @@ export default function TrendsCompetitionDrawer({
                                   onClick={() => {
                                     const matching = (filterOptions.skuDetails || []).filter(d => {
                                       const c = d.sapCode || d.sap_code;
-                                      return String(c).trim() === String(code).trim();
+                                      return String(c || '').trim().toLowerCase() === String(code || '').trim().toLowerCase();
                                     });
-                                    const matchingNames = matching.map(d => d.name || d.product_name).filter(Boolean);
-                                    const matchingPids = matching.map(d => d.webPid || d.web_pid).filter(Boolean);
+                                    const matchingNames = [...new Set(matching.map(d => d.name || d.product_name).filter(Boolean))];
+                                    const matchingPids = [...new Set(matching.map(d => d.webPid || d.web_pid).filter(Boolean))];
 
                                     setDrawerFilters(prev => ({
                                       ...prev,
@@ -3872,48 +3964,48 @@ export default function TrendsCompetitionDrawer({
                     >
                       {/* Filtered SKU list + "All SKUs" option */}
                       {(() => {
-                        const getSkuDetails = (skuName) => {
-                          if (!skuName || !filterOptions.skuDetails || !filterOptions.skuDetails.length) return null;
-                          const match = filterOptions.skuDetails.find(d => (d.name || d.product_name || '')?.toLowerCase() === skuName.toLowerCase());
-                          return match || null;
-                        };
+                        // Build expanded rows directly from filterOptions.skuDetails when available
+                        let expandedSkuRows = [];
 
-                        // Return ALL web_pids for a given SKU name (a sap_code can have multiple web_pid rows)
-                        const getSkuPids = (skuName) => {
-                          if (!skuName || !filterOptions.skuDetails || !filterOptions.skuDetails.length) return [];
-                          return filterOptions.skuDetails
-                            .filter(d => (d.name || d.product_name || '')?.toLowerCase() === skuName.toLowerCase())
-                            .map(d => d.webPid || d.web_pid)
-                            .filter(Boolean);
-                        };
+                        if (filterOptions.skuDetails && filterOptions.skuDetails.length > 0) {
+                          const hasActiveSap = Boolean(isDrlUser && drawerFilters.SapCode && drawerFilters.SapCode !== 'All');
+                          const activeSapClean = hasActiveSap ? String(drawerFilters.SapCode).trim().toLowerCase() : null;
+                          const term = skuSearchTerm ? skuSearchTerm.toLowerCase().trim() : null;
 
-                        const filteredSkus = SKU_OPTIONS.filter(opt => {
-                          const details = getSkuDetails(opt);
-                          const sapCode = details?.sapCode || details?.sap_code;
-                          if (isDrlUser && drawerFilters.SapCode && drawerFilters.SapCode !== 'All') {
-                            if (!sapCode || String(sapCode).trim() !== String(drawerFilters.SapCode).trim()) {
+                          // 1. Filter details by SapCode and Search Term
+                          const filteredDetails = filterOptions.skuDetails.filter(d => {
+                            const dSap = String(d.sapCode || d.sap_code || '').trim();
+                            if (hasActiveSap && dSap.toLowerCase() !== activeSapClean) {
                               return false;
                             }
-                          }
-                          if (!skuSearchTerm) return true;
-                          const term = skuSearchTerm.toLowerCase().trim();
-                          if (opt.toLowerCase().includes(term)) return true;
-                          const pids = getSkuPids(opt);
-                          if (pids.some(p => String(p).toLowerCase().includes(term))) return true;
-                          if (isDrlUser && sapCode && String(sapCode).toLowerCase().includes(term)) return true;
-                          return false;
-                        });
+                            if (term) {
+                              const dName = String(d.name || d.product_name || '').toLowerCase();
+                              const dPid = String(d.webPid || d.web_pid || '').toLowerCase();
+                              if (!dName.includes(term) && !dPid.includes(term) && !dSap.toLowerCase().includes(term)) {
+                                return false;
+                              }
+                            }
+                            return true;
+                          });
 
-                        // Build expanded rows: one row per (skuName, webPid) combination so each web_pid is selectable individually
-                        const expandedSkuRows = [];
-                        filteredSkus.forEach(skuName => {
-                          const pids = getSkuPids(skuName);
-                          if (pids.length === 0) {
-                            expandedSkuRows.push({ skuName, webPid: null });
-                          } else {
-                            pids.forEach(pid => expandedSkuRows.push({ skuName, webPid: pid }));
-                          }
-                        });
+                          // 2. Map to distinct (skuName, webPid, sapCode) objects
+                          const seenKeys = new Set();
+                          filteredDetails.forEach(d => {
+                            const skuName = d.name || d.product_name || '';
+                            const webPid = d.webPid || d.web_pid || null;
+                            const sapCode = d.sapCode || d.sap_code || null;
+                            const key = `${skuName}___${webPid || ''}___${sapCode || ''}`;
+                            if (!seenKeys.has(key)) {
+                              seenKeys.add(key);
+                              expandedSkuRows.push({ skuName, webPid, sapCode });
+                            }
+                          });
+                        } else {
+                          // Fallback to SKU_OPTIONS if skuDetails is empty
+                          const term = skuSearchTerm ? skuSearchTerm.toLowerCase().trim() : null;
+                          const filtered = SKU_OPTIONS.filter(opt => !term || opt.toLowerCase().includes(term));
+                          expandedSkuRows = filtered.map(skuName => ({ skuName, webPid: null, sapCode: null }));
+                        }
 
                         // Parse currently selected webPids from drawerFilters.SKUWebPid
                         const getSelectedPids = () => {
@@ -3922,62 +4014,46 @@ export default function TrendsCompetitionDrawer({
                           return drawerFilters.SKUWebPid.split(',').map(s => s.trim()).filter(Boolean);
                         };
 
-                        const isRowSelected = (skuName, webPid) => {
+                        const isRowSelected = (rowSkuName, rowWebPid) => {
                           if (drawerFilters.SKU === 'All') return true;
                           if (drawerFilters.SKU === 'None' || !drawerFilters.SKU) return false;
                           const selectedPids = getSelectedPids();
-                          if (selectedPids === null) return true;
-                          if (!webPid) return false;
-                          return selectedPids.includes(webPid);
+                          if (selectedPids !== null) {
+                            if (rowWebPid) return selectedPids.includes(rowWebPid);
+                          }
+                          const selectedSkus = (drawerFilters.SKU || '').split(';;').map(s => s.trim().toLowerCase()).filter(Boolean);
+                          return selectedSkus.includes((rowSkuName || '').toLowerCase());
                         };
 
                         const getSelectedRows = () => {
                           if (drawerFilters.SKU === 'All') return [...expandedSkuRows];
                           if (drawerFilters.SKU === 'None' || !drawerFilters.SKU) return [];
-                          const selectedPids = getSelectedPids();
-                          if (selectedPids === null) return [...expandedSkuRows];
-                          return expandedSkuRows.filter(row => selectedPids.includes(row.webPid));
+                          return expandedSkuRows.filter(row => isRowSelected(row.skuName, row.webPid));
                         };
 
                         const isAllFilteredSelected = expandedSkuRows.length > 0 && expandedSkuRows.every(row => isRowSelected(row.skuName, row.webPid));
 
                         const handleToggleAllFiltered = () => {
-                          if (drawerFilters.SKU === 'All' && skuSearchTerm) {
-                            // User searched while 'All' was active and clicked 'Select All Matching SKUs'
-                            const allPids = expandedSkuRows.map(row => row.webPid).filter(Boolean);
-                            const uniqueSkuNames = [...new Set(expandedSkuRows.map(row => row.skuName))];
-                            setDrawerFilters(prev => ({
-                              ...prev,
-                              SKU: uniqueSkuNames.join(';;'),
-                              SKUWebPid: allPids.length > 0 ? allPids.join(',') : 'All'
-                            }));
-                            return;
-                          }
-                          const currentSelected = getSelectedRows();
-                          let nextSelected;
                           if (isAllFilteredSelected) {
                             // Deselect only the currently filtered rows
-                            const filteredKeys = new Set(expandedSkuRows.map(row => row.webPid || row.skuName).filter(Boolean));
-                            nextSelected = currentSelected.filter(row => !filteredKeys.has(row.webPid || row.skuName));
+                            setDrawerFilters(prev => ({ ...prev, SKU: 'None', SKUWebPid: 'None' }));
                           } else {
                             // Select all currently filtered rows
-                            const currentKeys = new Set(currentSelected.map(row => row.webPid || row.skuName).filter(Boolean));
-                            const toAdd = expandedSkuRows.filter(row => !currentKeys.has(row.webPid || row.skuName));
-                            nextSelected = [...currentSelected, ...toAdd];
-                          }
-
-                          if (nextSelected.length === 0) {
-                            setDrawerFilters(prev => ({ ...prev, SKU: 'None', SKUWebPid: 'None' }));
-                          } else if (nextSelected.length >= expandedSkuRows.length) {
-                            setDrawerFilters(prev => ({ ...prev, SKU: 'All', SKUWebPid: 'All' }));
-                          } else {
-                            const selectedWebPids = nextSelected.map(row => row.webPid).filter(Boolean);
-                            const selectedSkuNames = [...new Set(nextSelected.map(row => row.skuName))];
-                            setDrawerFilters(prev => ({
-                              ...prev,
-                              SKU: selectedSkuNames.join(';;'),
-                              SKUWebPid: selectedWebPids.length > 0 ? selectedWebPids.join(',') : 'All'
-                            }));
+                            const allPids = [...new Set(expandedSkuRows.map(row => row.webPid).filter(Boolean))];
+                            const uniqueSkuNames = [...new Set(expandedSkuRows.map(row => row.skuName).filter(Boolean))];
+                            if (drawerFilters.SapCode && drawerFilters.SapCode !== 'All') {
+                              setDrawerFilters(prev => ({
+                                ...prev,
+                                SKU: uniqueSkuNames.length > 0 ? uniqueSkuNames.join(';;') : 'All',
+                                SKUWebPid: allPids.length > 0 ? allPids.join(',') : 'All'
+                              }));
+                            } else {
+                              setDrawerFilters(prev => ({
+                                ...prev,
+                                SKU: 'All',
+                                SKUWebPid: 'All'
+                              }));
+                            }
                           }
                         };
 
@@ -4007,18 +4083,16 @@ export default function TrendsCompetitionDrawer({
                             </Box>
 
                             {/* Filtered SKU items — one row per web_pid */}
-                            {expandedSkuRows.map(({ skuName: rowSkuName, webPid: rowWebPid }) => {
+                            {expandedSkuRows.map(({ skuName: rowSkuName, webPid: rowWebPid, sapCode: rowSapCode }) => {
                               const isSelected = isRowSelected(rowSkuName, rowWebPid);
                               // Truncate display: show last part in parentheses as variant hint
                               const parenMatch = rowSkuName.match(/\(([^)]+)\)\s*$/);
                               const variant = parenMatch ? parenMatch[1] : '';
                               const mainName = rowSkuName.length > 60 ? rowSkuName.substring(0, 57) + '...' : rowSkuName;
-                              const skuDetails = getSkuDetails(rowSkuName);
-                              const sapCode = skuDetails?.sapCode || skuDetails?.sap_code || null;
 
                               return (
                                 <Box
-                                  key={rowWebPid || rowSkuName}
+                                  key={`${rowSkuName}___${rowWebPid || ''}___${rowSapCode || ''}`}
                                   onClick={() => {
                                     if (drawerFilters.SKU === 'All') {
                                       // When 'All' is active and user clicks a particular row, select ONLY this row
@@ -4036,15 +4110,25 @@ export default function TrendsCompetitionDrawer({
                                     if (exists) {
                                       nextSelected = currentSelected.filter(s => (s.webPid || s.skuName) !== rowKey);
                                     } else {
-                                      nextSelected = [...currentSelected, { skuName: rowSkuName, webPid: rowWebPid }];
+                                      nextSelected = [...currentSelected, { skuName: rowSkuName, webPid: rowWebPid, sapCode: rowSapCode }];
                                     }
                                     if (nextSelected.length === 0) {
                                       setDrawerFilters(prev => ({ ...prev, SKU: 'None', SKUWebPid: 'None' }));
                                     } else if (nextSelected.length >= expandedSkuRows.length) {
-                                      setDrawerFilters(prev => ({ ...prev, SKU: 'All', SKUWebPid: 'All' }));
+                                      if (drawerFilters.SapCode && drawerFilters.SapCode !== 'All') {
+                                        const allNames = [...new Set(expandedSkuRows.map(r => r.skuName).filter(Boolean))];
+                                        const allPids = [...new Set(expandedSkuRows.map(r => r.webPid).filter(Boolean))];
+                                        setDrawerFilters(prev => ({
+                                          ...prev,
+                                          SKU: allNames.length > 0 ? allNames.join(';;') : 'All',
+                                          SKUWebPid: allPids.length > 0 ? allPids.join(',') : 'All'
+                                        }));
+                                      } else {
+                                        setDrawerFilters(prev => ({ ...prev, SKU: 'All', SKUWebPid: 'All' }));
+                                      }
                                     } else {
-                                      const selectedWebPids = nextSelected.map(row => row.webPid).filter(Boolean);
-                                      const selectedSkuNames = [...new Set(nextSelected.map(row => row.skuName))];
+                                      const selectedWebPids = [...new Set(nextSelected.map(row => row.webPid).filter(Boolean))];
+                                      const selectedSkuNames = [...new Set(nextSelected.map(row => row.skuName).filter(Boolean))];
                                       setDrawerFilters(prev => ({
                                         ...prev,
                                         SKU: selectedSkuNames.join(';;'),
@@ -4052,7 +4136,7 @@ export default function TrendsCompetitionDrawer({
                                       }));
                                     }
                                   }}
-                                  title={[sapCode && `SAP: ${sapCode}`, rowWebPid && `Web PID: ${rowWebPid}`].filter(Boolean).join(' | ') || rowSkuName}
+                                  title={[rowSapCode && `SAP: ${rowSapCode}`, rowWebPid && `Web PID: ${rowWebPid}`].filter(Boolean).join(' | ') || rowSkuName}
                                   sx={{
                                     display: 'flex',
                                     alignItems: 'center',
@@ -4083,7 +4167,7 @@ export default function TrendsCompetitionDrawer({
                                     </Typography>
                                     {rowWebPid ? (
                                       <Typography sx={{ fontSize: '10px', color: '#64748B', fontWeight: 500, mt: '-1px' }}>
-                                        {sapCode ? `SAP: ${sapCode}  |  ` : ''}Web PID: {rowWebPid}
+                                        {rowSapCode ? `SAP: ${rowSapCode}  |  ` : ''}Web PID: {rowWebPid}
                                       </Typography>
                                     ) : variant ? (
                                       <Typography sx={{ fontSize: '10px', color: '#94A3B8', mt: '-1px' }}>
@@ -4253,6 +4337,8 @@ export default function TrendsCompetitionDrawer({
                 period={range}
                 timeStep={timeStep}
                 onTrendClick={handleRowTrendClick}
+                drawerFilters={drawerFilters}
+                setDrawerFilters={setDrawerFilters}
               />
             ) : dynamicKey === "availability" ? (
               <AvailabilityCompetitionKpiShowcase

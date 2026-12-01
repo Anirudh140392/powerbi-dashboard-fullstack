@@ -1,6 +1,7 @@
 import React from "react";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { formatNumber } from "@/utils/formatters";
+import { isPrestigeAccount, isPrestigeHiddenKpi } from "@/utils/tenantConfig";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -685,7 +686,7 @@ function TrendIcon({ trend }) {
 //     </Card>
 //   );
 // }
-function MatrixVariant({ dynamicKey, data, title, showPagination = true, kpiFilterOptions, filterApiUrl = "/api/availability-analysis/filter-options", filterSections, firstColLabel = "KPI", onFilterChange, selectedLevel }) {
+function MatrixVariant({ dynamicKey, data, title, titleAction, showPagination = true, kpiFilterOptions, filterApiUrl = "/api/availability-analysis/filter-options", filterSections, firstColLabel = "KPI", onFilterChange, selectedLevel }) {
   console.log("🖼️ [MatrixVariant] Render - dynamicKey:", dynamicKey);
   if (!data?.columns || !data?.rows) return null;
   const isPercentageBased = dynamicKey === "availability" || dynamicKey === "visibility";
@@ -703,7 +704,12 @@ function MatrixVariant({ dynamicKey, data, title, showPagination = true, kpiFilt
   const [openTrend, setOpenTrend] = useState(false);
   const [selectedColumn, setSelectedColumn] = useState(null);
   const [compMetaForDrawer, setCompMetaForDrawer] = useState(null);
-  const { columns, rows } = data;
+  const isPrestige = isPrestigeAccount();
+  const { columns, rows: rawRows } = data;
+  const rows = React.useMemo(() => {
+    if (!isPrestige) return rawRows;
+    return rawRows.filter(r => !isPrestigeHiddenKpi(r?.kpi));
+  }, [rawRows, isPrestige]);
 
   // Filter states
   const [showValue, setShowValue] = useState(true);
@@ -763,11 +769,18 @@ function MatrixVariant({ dynamicKey, data, title, showPagination = true, kpiFilt
 
   // Use dynamic options when available, fallback to kpiFilterOptions prop
   const filterOptions = React.useMemo(() => {
-    if (kpiFilterOptions) return kpiFilterOptions;
-    if (dynamicFilterOptions.length > 0) return dynamicFilterOptions;
-    // Placeholder while not yet fetched
-    return FILTER_SECTIONS.map(s => ({ ...s, options: [] }));
-  }, [kpiFilterOptions, dynamicFilterOptions, FILTER_SECTIONS]);
+    const baseOpts = kpiFilterOptions
+      ? kpiFilterOptions
+      : (dynamicFilterOptions.length > 0 ? dynamicFilterOptions : FILTER_SECTIONS.map(s => ({ ...s, options: [] })));
+    if (!isPrestige) return baseOpts;
+    return baseOpts.map(sec => {
+      if (sec.id !== 'kpis') return sec;
+      return {
+        ...sec,
+        options: (sec.options || []).filter(o => !isPrestigeHiddenKpi(o.id) && !isPrestigeHiddenKpi(o.label))
+      };
+    });
+  }, [kpiFilterOptions, dynamicFilterOptions, FILTER_SECTIONS, isPrestige]);
 
   // Handle section change from KpiFilterPanel
   const handleSectionChange = React.useCallback((sectionId, values) => {
@@ -961,16 +974,17 @@ function MatrixVariant({ dynamicKey, data, title, showPagination = true, kpiFilt
 
       {/* ------------------ HEADER (City Style) ------------------ */}
       <CardHeader className="pb-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             {/* Icon badge */}
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-50">
               <Layers className="h-5 w-5 text-indigo-500" strokeWidth={2} />
             </div>
             <div>
-              <CardTitle className="text-base text-slate-900">
-                {title} KPI Matrix
-              </CardTitle>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <CardTitle className="text-base text-slate-900">{title} KPI Matrix</CardTitle>
+                {titleAction}
+              </div>
               <CardDescription className="text-xs text-slate-500">
                 Analyze by dimensions
               </CardDescription>
@@ -978,7 +992,7 @@ function MatrixVariant({ dynamicKey, data, title, showPagination = true, kpiFilt
           </div>
 
           {/* City-style Heatmap Legend */}
-          <div className="flex items-center gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
             {/* KpiFilterPanel Integration */}
             <button
               onClick={handleOpenFilterPanel}
@@ -1515,6 +1529,7 @@ export default function CityKpiTrendShowcase({
   dynamicKey,
   data,
   title,
+  titleAction,
   showPagination = true,
   kpiFilterOptions,
   filterApiUrl,
@@ -1532,6 +1547,7 @@ export default function CityKpiTrendShowcase({
       dynamicKey={dynamicKey}
       data={data}
       title={title}
+      titleAction={titleAction}
       showPagination={showPagination}
       kpiFilterOptions={kpiFilterOptions}
       filterApiUrl={filterApiUrl}

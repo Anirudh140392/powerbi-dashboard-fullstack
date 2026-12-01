@@ -22,6 +22,7 @@ import { X, Filter, Download, Layers, RefreshCw, ArrowUpDown, ArrowUp, ArrowDown
 import * as XLSX from "xlsx";
 import dayjs from "dayjs";
 import axiosInstance from "../../../api/axiosInstance";
+import { isPrestigeAccount, isPrestigeHiddenKpi } from "../../../utils/tenantConfig";
 
 export const DEFAULT_KPI_COLUMNS = [
   { id: "osa", altId: "availability", label: "OSA", format: "percent" },
@@ -36,8 +37,10 @@ export const VISIBILITY_KPI_COLUMNS = [
 
 export const PRICING_KPI_COLUMNS = [
   { id: "discount", altId: "promo", label: "Discount %", format: "percent" },
-  { id: "pricePerUnit", altId: "price", label: "Price per Unit", format: "currency" },
+  { id: "ppu", altId: "pricePerUnit", label: "PPU (Price Per Unit)", format: "currency" },
+  { id: "ppg", altId: "ppg", label: "PPG (Price Per Gram)", format: "currency" },
   { id: "asp", altId: "price", label: "Average Selling Price", format: "currency" },
+  { id: "mrp", altId: "mrp", label: "MRP", format: "currency" },
 ];
 
 export const ALL_KPI_COLUMNS = [
@@ -51,7 +54,11 @@ export const ALL_KPI_COLUMNS = [
 const DEFAULT_FILTERS = {};
 
 export default function CrossPlatformMatrixModal({ open, onClose, initialFilters = DEFAULT_FILTERS, initialLevel = "brand", kpiColumns = DEFAULT_KPI_COLUMNS }) {
-  const activeKpiColumns = kpiColumns || DEFAULT_KPI_COLUMNS;
+  const isPrestige = isPrestigeAccount();
+  const rawKpiColumns = kpiColumns || DEFAULT_KPI_COLUMNS;
+  const activeKpiColumns = isPrestige
+    ? rawKpiColumns.filter(k => !isPrestigeHiddenKpi(k.id) && !isPrestigeHiddenKpi(k.label))
+    : rawKpiColumns;
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState({ platforms: [], matrix: [] });
   const [showFilters, setShowFilters] = useState(false);
@@ -99,13 +106,20 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
       } else if (filterMonths) {
         setDateRange(filterMonths === 3 ? "3M" : filterMonths === 6 ? "6M" : "1M");
       }
+
+      // Apply the category carried from the parent drawer/competition filters
+      const nextCats = initialFilters?.categories || [];
+      const same =
+        selectedCategories.length === nextCats.length &&
+        nextCats.every((c, i) => selectedCategories[i] === c);
+      if (!same) setSelectedCategories(nextCats);
     }
-  }, [open, initialLevel, filterStartDate, filterEndDate, filterMonths]);
+  }, [open, initialLevel, filterStartDate, filterEndDate, filterMonths, initialFilters?.categories, selectedCategories]);
 
   // Fetch filter options when modal opens
   useEffect(() => {
     if (!open) return;
-    
+
     Promise.all([
       axiosInstance.get("/watchtower/competition-filter-options"),
       axiosInstance.get("/watchtower/pdp-platforms")

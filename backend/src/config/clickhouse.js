@@ -33,11 +33,11 @@ function getClientForDb(dbName) {
         : (defaultNonMaricoUrl || 'http://13.200.55.131:8123');
 
     const username = isMarico
-        ? (process.env.MARICO_CLICKHOUSE_USER || process.env.CLICKHOUSE_USER || 'main_user')
+        ? (process.env.MARICO_CLICKHOUSE_USER || 'main_user')
         : (process.env.CLICKHOUSE_USER || 'kenil_user');
 
     const password = isMarico
-        ? (process.env.MARICO_CLICKHOUSE_PASSWORD || process.env.CLICKHOUSE_PASSWORD || 'prod_dev@1215')
+        ? (process.env.MARICO_CLICKHOUSE_PASSWORD || 'prod_dev@1215')
         : (process.env.CLICKHOUSE_PASSWORD || 'Kenil@Kavar0604');
 
     const client = createClient({
@@ -141,8 +141,9 @@ export const queryClickHouse = async (query, params = {}, clickhouse_settings = 
             format: 'JSONEachRow',
         };
 
-        if (Object.keys(clickhouse_settings).length > 0) {
-            queryOptions.clickhouse_settings = clickhouse_settings;
+        const settings = { ...dbStorage.getStore()?.querySettings, ...clickhouse_settings };
+        if (Object.keys(settings).length > 0) {
+            queryOptions.clickhouse_settings = settings;
         }
 
         const result = await client.query(queryOptions);

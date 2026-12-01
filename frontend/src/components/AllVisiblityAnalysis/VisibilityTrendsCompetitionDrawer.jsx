@@ -7,6 +7,7 @@ import React, {
   useLayoutEffect,
   useContext,
 } from "react";
+import { isPrestigeAccount, isPrestigeHiddenKpi } from "../../utils/tenantConfig";
 import {
   Box,
   Typography,
@@ -735,6 +736,7 @@ export default function VisibilityTrendsCompetitionDrawer({
   onClose = () => { },
   selectedColumn,
   initialAudience,
+  initialFilters,
 }) {
   const { user } = useAuth();
   const isSugarUser = user?.dbName === 'sugar';
@@ -800,20 +802,30 @@ export default function VisibilityTrendsCompetitionDrawer({
     rank: selectedRank || "All"
   });
 
-  // Sync selectedPlatform and drawerFilters with selectedColumn ONLY ONCE when drawer opens
+  // Sync selectedPlatform and drawerFilters with selectedColumn / initialFilters ONLY ONCE when drawer opens
   useEffect(() => {
-    if (selectedColumn && open) {
-      setSelectedPlatform(selectedColumn);
+    if (open) {
+      if (initialFilters) {
+        setDrawerFilters(prev => ({
+          ...prev,
+          ...initialFilters
+        }));
+        if (initialFilters.Platform && initialFilters.Platform !== 'All') {
+          setSelectedPlatform(initialFilters.Platform);
+        }
+      } else if (selectedColumn) {
+        setSelectedPlatform(selectedColumn);
 
-      // Initialize ONLY the current audience type filter
-      const currentAudience = initialAudience || allTrendMeta.context.audience;
-      setDrawerFilters(prev => ({
-        ...prev,
-        [currentAudience]: selectedColumn
-      }));
+        // Initialize ONLY the current audience type filter
+        const currentAudience = initialAudience || allTrendMeta.context.audience;
+        setDrawerFilters(prev => ({
+          ...prev,
+          [currentAudience]: selectedColumn
+        }));
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedColumn, open]); // Removed allTrendMeta.context.audience
+  }, [selectedColumn, open, initialFilters]); // Removed allTrendMeta.context.audience
 
   // Sync selectedPlatform with drawerFilters.Platform for Competition tab
   useEffect(() => {
@@ -1129,8 +1141,10 @@ export default function VisibilityTrendsCompetitionDrawer({
             : undefined,
           brand: drawerFilters.Brand !== 'All' ? drawerFilters.Brand : undefined,
           sku: drawerFilters.SKU !== 'All' ? drawerFilters.SKU : undefined,
+          keywordType: drawerFilters.Keyword_Type !== 'All' ? drawerFilters.Keyword_Type : undefined,
+          keyword: drawerFilters.Keyword !== 'All' ? drawerFilters.Keyword : undefined,
           channel: selectedChannel || 'All',
-          rank: drawerFilters.Rank || 'All',
+          rank: drawerFilters.Rank || drawerFilters.rank || 'All',
           compareStartDate: compareStart ? dayjs(compareStart).format('YYYY-MM-DD') : undefined,
           compareEndDate: compareEnd ? dayjs(compareEnd).format('YYYY-MM-DD') : undefined
         };
@@ -1381,10 +1395,45 @@ export default function VisibilityTrendsCompetitionDrawer({
   const KEYWORD_TYPE_OPTIONS = filterOptions.keywordTypes && filterOptions.keywordTypes.length > 0 ? filterOptions.keywordTypes : ["Branded", "Generic", "Competition"];
   const KEYWORD_OPTIONS = filterOptions.keywords && filterOptions.keywords.length > 0 ? filterOptions.keywords : [];
 
+  const isBackdropMouseDownRef = useRef(false);
+
+  const handleBackdropMouseDown = (e) => {
+    if (e.target === e.currentTarget) {
+      isBackdropMouseDownRef.current = true;
+    } else {
+      isBackdropMouseDownRef.current = false;
+    }
+  };
+
+  const handleBackdropClick = (e) => {
+    if (isBackdropMouseDownRef.current && e.target === e.currentTarget) {
+      const isScrollbar =
+        e.clientX >= e.currentTarget.clientWidth ||
+        e.clientY >= e.currentTarget.clientHeight;
+      if (!isScrollbar) {
+        onClose?.();
+      }
+    }
+    isBackdropMouseDownRef.current = false;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        onClose?.();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   return (
     <Box
+      onMouseDown={handleBackdropMouseDown}
+      onClick={handleBackdropClick}
       sx={{
         position: "fixed",
         inset: 0,
@@ -1398,6 +1447,8 @@ export default function VisibilityTrendsCompetitionDrawer({
       }}
     >
       <Box
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
         sx={{
           position: "relative",
           overflow: "hidden",
@@ -1684,7 +1735,7 @@ export default function VisibilityTrendsCompetitionDrawer({
 
                     const hasKeywordFilter = isNotAll(drawerFilters.Keyword) || isNotAll(drawerFilters.Keyword_Type);
 
-                    if (hasKeywordFilter && m.id === "offtake") {
+                    if ((hasKeywordFilter && m.id === "offtake") || (isPrestigeAccount() && (isPrestigeHiddenKpi(m.id) || isPrestigeHiddenKpi(m.label)))) {
                       return null;
                     }
 

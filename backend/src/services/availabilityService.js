@@ -1479,11 +1479,15 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
+            const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+
             return {
                 section: "platform_kpi_matrix",
                 viewMode,
                 columns: ['KPI', ...columnValues],
-                rows: [kpiRows.osa, kpiRows.buybox, kpiRows.doi, kpiRows.delivery, kpiRows.skucount, kpiRows.metroAvailability, kpiRows.fillrate, kpiRows.psl],
+                rows: isPrestige
+                    ? [kpiRows.osa, kpiRows.buybox, kpiRows.delivery, kpiRows.skucount, kpiRows.metroAvailability, kpiRows.fillrate, kpiRows.psl]
+                    : [kpiRows.osa, kpiRows.buybox, kpiRows.doi, kpiRows.delivery, kpiRows.skucount, kpiRows.metroAvailability, kpiRows.fillrate, kpiRows.psl],
                 applicableDrillItems: kpiRows.applicableDrillItems || [],
                 currentPeriod: { start: currentStartDate.format('YYYY-MM-DD'), end: currentEndDate.format('YYYY-MM-DD') },
                 comparisonPeriod: { start: prevStartDate.format('YYYY-MM-DD'), end: prevEndDate.format('YYYY-MM-DD') },
@@ -1931,10 +1935,12 @@ const getStandaloneOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
+            const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+
             return {
                 viewMode,
                 columns: ['KPI', ...columnValues],
-                rows: [kpiRows.osa, kpiRows.marketShare],
+                rows: isPrestige ? [kpiRows.osa] : [kpiRows.osa, kpiRows.marketShare],
                 applicableDrillItems: kpiRows.applicableDrillItems || [],
                 filters,
                 timestamp: new Date().toISOString()
@@ -2268,6 +2274,20 @@ const getAbsoluteOsaPercentageDetail = async (filters) => {
 const getDOI = async (filters) => {
     console.log('[getDOI] Request received with filters:', filters);
 
+    const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+    if (isPrestige) {
+        return {
+            section: "doi_overview",
+            doi: null,
+            prevDoi: null,
+            changePercent: null,
+            todayInventory: 0,
+            totalQtySold: 0,
+            filters,
+            timestamp: new Date().toISOString()
+        };
+    }
+
     const cacheKey = generateCacheKey('doi_overview', filters);
 
     return getCachedOrCompute(cacheKey, async () => {
@@ -2440,29 +2460,26 @@ const getDOI = async (filters) => {
     }, CACHE_TTL.SHORT);
 };
 
-const getMetroCities = async () => {
-    return getCachedOrCompute('metro_cities_list_v2', async () => {
-        try {
-            const currentDb = getCurrentDbName() || 'drl';
-            const table = (currentDb === 'drl' || currentDb === 'prestige' || currentDb === 'mamaearth' || currentDb === 'mcvities' || currentDb === 'sugar' || currentDb === 'pidilite' || currentDb === 'zydus' || currentDb === 'trailytics') 
-                ? `${currentDb}.rb_location_darkstore` 
-                : 'rb_location_darkstore';
-
-            const query = `
+export const getTier1Cities = async () => {
+    try {
+        return await getCachedOrCompute(generateCacheKey('metro_cities_list', {}), async () => {
+            const results = await queryClickHouse(`
                 SELECT DISTINCT location
-                FROM ${table}
-                WHERE lower(tier) = 'tier 1' OR lower(tier) LIKE '%tier 1%' OR lower(tier) = '1'
+                FROM rb_location_darkstore
+                WHERE lower(trim(toString(tier))) IN ('tier 1', 'tier-1', 'tier1', '1')
                 ORDER BY location
-            `;
-            const results = await queryClickHouse(query);
-            const cities = results.map(r => r.location).filter(Boolean);
-            if (cities.length > 0) return cities;
-            return ['Ahmedabad', 'Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Kolkata', 'Mumbai', 'Pune'];
-        } catch (error) {
-            console.error('[getMetroCities] Error:', error);
-            return ['Ahmedabad', 'Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Kolkata', 'Mumbai', 'Pune'];
-        }
-    }, CACHE_TTL.LONG);
+            `);
+            return results.map(r => r.location).filter(Boolean);
+        }, CACHE_TTL.LONG);
+    } catch (error) {
+        console.error('[getTier1Cities] Error:', error);
+        return [];
+    }
+};
+
+const getMetroCities = async () => {
+    const cities = await getTier1Cities();
+    return cities.length ? cities : ['Ahmedabad', 'Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Kolkata', 'Mumbai', 'Pune'];
 };
 
 const isMetroCity = async (location) => {
@@ -2738,7 +2755,8 @@ const getAvailabilityFilterOptions = async ({ filterType, platform, brand, categ
             }
 
             if (filterType === 'kpis') {
-                return { options: ['OSA', 'DOI', 'Fillrate', 'PSL'] };
+                const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+                return { options: isPrestige ? ['OSA', 'Fillrate', 'PSL'] : ['OSA', 'DOI', 'Fillrate', 'PSL'] };
             }
 
             if (filterType === 'cities') {
@@ -3155,10 +3173,12 @@ const getAvailabilityKpiTrends = async (filters) => {
                 const totalSales = parseFloat(row.sum_sales) || 0;
                 const psl = (osa !== null && osa > 0) ? (totalSales / (osa / 100)) - totalSales : null;
 
+                const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+
                 // DOI = (latest_inventory / latest_rolling_qty_sold_30d) * 30
                 const latestInventory = parseFloat(row.latest_inventory) || 0;
                 const rollingQtySold30d = parseFloat(row.latest_rolling_qty_sold_30d) || 0;
-                const doi = rollingQtySold30d > 0 ? (latestInventory / rollingQtySold30d) * 30 : null;
+                const doi = (!isPrestige && rollingQtySold30d > 0) ? (latestInventory / rollingQtySold30d) * 30 : null;
 
                 return {
                     date: bucket.label,
@@ -3172,16 +3192,19 @@ const getAvailabilityKpiTrends = async (filters) => {
                 };
             });
 
+            const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+            const allMetrics = [
+                { id: 'Osa', label: 'OSA', color: '#F97316', default: true },
+                { id: 'Doi', label: 'DOI (Days)', color: '#14b8a6', default: true },
+                { id: 'Fillrate', label: 'Buy Box %', color: '#F59E0B', default: true },
+                { id: 'Listing', label: 'Listing %', color: '#0EA5E9', default: true },
+                { id: 'Assortment', label: 'Assortment', color: '#22C55E', default: false },
+                { id: 'Delivery', label: 'Delivery Time', color: '#EC4899', default: false },
+                { id: 'Psl', label: 'PSL (₹)', color: '#8B5CF6', default: false }
+            ];
+
             return {
-                metrics: [
-                    { id: 'Osa', label: 'OSA', color: '#F97316', default: true },
-                    { id: 'Doi', label: 'DOI (Days)', color: '#14b8a6', default: true },
-                    { id: 'Fillrate', label: 'Buy Box %', color: '#F59E0B', default: true },
-                    { id: 'Listing', label: 'Listing %', color: '#0EA5E9', default: true },
-                    { id: 'Assortment', label: 'Assortment', color: '#22C55E', default: false },
-                    { id: 'Delivery', label: 'Delivery Time', color: '#EC4899', default: false },
-                    { id: 'Psl', label: 'PSL (₹)', color: '#8B5CF6', default: false }
-                ],
+                metrics: isPrestige ? allMetrics.filter(m => m.id !== 'Doi') : allMetrics,
                 timeSeries,
                 period,
                 dateRange: { start: currentStartDate.format('YYYY-MM-DD'), end: currentEndDate.format('YYYY-MM-DD') }

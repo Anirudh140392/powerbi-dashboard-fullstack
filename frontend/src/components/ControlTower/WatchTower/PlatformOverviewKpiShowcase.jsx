@@ -26,6 +26,7 @@ import axiosInstance from "../../../api/axiosInstance";
 import ErrorRetryOverlay from "../../CommonLayout/ErrorRetryOverlay";
 import { useAuth } from "../../../utils/AuthContext";
 import { FilterContext } from "../../../utils/FilterContext";
+import { isPrestigeAccount } from "../../../utils/tenantConfig";
 import CrossPlatformMatrixModal, { ALL_KPI_COLUMNS } from "./CrossPlatformMatrixModal";
 
 
@@ -1399,7 +1400,7 @@ const CHART_COLORS = [
 
 const TrendView = ({ mode, filters, city, platform, brandRows, skuRows, onBackToTable, onSwitchToKpi, period, timeStep, selectedLevel }) => {
   const { user } = useAuth();
-  const hideMarketShare = user?.dbName === 'mars' || user?.dbName === 'mars_petcare' || user?.dbName === 'boat';
+  const hideMarketShare = user?.dbName === 'mars' || user?.dbName === 'mars_petcare' || user?.dbName === 'boat' || isPrestigeAccount(user);
   const getInitialMetric = () => {
     if (!selectedLevel) return "osa";
     const mapping = {
@@ -1434,7 +1435,7 @@ const TrendView = ({ mode, filters, city, platform, brandRows, skuRows, onBackTo
       return ids;
     }
     const rows = skuRows || [];
-    const ids = rows.map((r) => r.label || r.name || r.sku_name || r.Product);
+    const ids = rows.map((r) => r.label || r.sku_name || r.name || r.Product);
     // Add filter-selected SKUs not already in the list
     if (filters.skus && filters.skus.length > 0) {
       filters.skus.forEach(s => { if (!ids.includes(s)) ids.push(s); });
@@ -1900,7 +1901,7 @@ const KPI_KEYS = [
 
 const KpiCompareView = ({ mode, filters, city, platform, brandRows, skuRows, onBackToTrend, period, timeStep }) => {
   const { user } = useAuth();
-  const hideMarketShare = user?.dbName === 'mars' || user?.dbName === 'mars_petcare' || user?.dbName === 'boat';
+  const hideMarketShare = user?.dbName === 'mars' || user?.dbName === 'mars_petcare' || user?.dbName === 'boat' || isPrestigeAccount(user);
   const isBrandMode = mode === "brand";
 
   const selectedIds = useMemo(() => {
@@ -1909,7 +1910,7 @@ const KpiCompareView = ({ mode, filters, city, platform, brandRows, skuRows, onB
       return rows.map((r) => r.label || r.name || r.brand_name || r.brand).slice(0, 4);
     }
     const rows = skuRows || [];
-    return rows.map((r) => r.label || r.name || r.sku_name || r.Product).slice(0, 4);
+    return rows.map((r) => r.label || r.sku_name || r.name || r.Product).slice(0, 4);
   }, [isBrandMode, brandRows, skuRows]);
 
   const selectedLabels = selectedIds; // IDs are names directly mapped from real API.
@@ -2101,6 +2102,7 @@ const formatLargeNumber = (value) => {
 
 const BrandTable = ({ rows = [], allRows = [], ourBrands = [], filters, loading, onTrendClick, onDownload, onBrandSelect }) => {
   const { user } = useAuth();
+  const hideMarketShare = isPrestigeAccount(user);
   const { brands: contextOwnBrands, selectedBrand } = useContext(FilterContext);
 
   const [page, setPage] = useState(1);
@@ -2229,12 +2231,12 @@ const BrandTable = ({ rows = [], allRows = [], ourBrands = [], filters, loading,
           <table className="min-w-full divide-y divide-slate-200 text-xs table-fixed">
             <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-3 py-2 text-left w-[25%]">Brand</th>
-                <th className="px-3 py-2 text-center w-[15%]">OSA</th>
-                <th className="px-3 py-2 text-center w-[15%]">SOS</th>
-                <th className="px-3 py-2 text-center w-[15%]">Price</th>
-                <th className="px-3 py-2 text-center w-[15%]">Discount %</th>
-                <th className="px-3 py-2 text-center w-[15%]">Mkt Share</th>
+                <th className={`px-3 py-2 text-left ${hideMarketShare ? 'w-[28%]' : 'w-[25%]'}`}>Brand</th>
+                <th className={`px-3 py-2 text-center ${hideMarketShare ? 'w-[18%]' : 'w-[15%]'}`}>OSA</th>
+                <th className={`px-3 py-2 text-center ${hideMarketShare ? 'w-[18%]' : 'w-[15%]'}`}>SOS</th>
+                <th className={`px-3 py-2 text-center ${hideMarketShare ? 'w-[18%]' : 'w-[15%]'}`}>Price</th>
+                <th className={`px-3 py-2 text-center ${hideMarketShare ? 'w-[18%]' : 'w-[15%]'}`}>Discount %</th>
+                {!hideMarketShare && <th className="px-3 py-2 text-center w-[15%]">Mkt Share</th>}
               </tr>
             </thead>
 
@@ -2246,7 +2248,7 @@ const BrandTable = ({ rows = [], allRows = [], ourBrands = [], filters, loading,
                   <td className="px-3 py-3 text-center border-r border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
                   <td className="px-3 py-3 text-center border-r border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
                   <td className="px-3 py-3 text-center border-r border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
-                  <td className="px-3 py-3 text-center border-x border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
+                  {!hideMarketShare && <td className="px-3 py-3 text-center border-x border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>}
                 </tr>
               ))}
 
@@ -2295,9 +2297,11 @@ const BrandTable = ({ rows = [], allRows = [], ourBrands = [], filters, loading,
                   <td className="px-3 py-2.5 text-right text-slate-900 font-semibold border-r border-amber-200">
                     <KpiCell data={ourBrandOutsideTop10['Promo-My'] || ourBrandOutsideTop10.PromoMy} suffix="%" />
                   </td>
-                  <td className="px-3 py-2.5 text-right text-slate-900 border-x border-amber-200 font-bold text-amber-950">
-                    <KpiCell data={ourBrandOutsideTop10.MarketShare} suffix="%" />
-                  </td>
+                  {!hideMarketShare && (
+                    <td className="px-3 py-2.5 text-right text-slate-900 border-x border-amber-200 font-bold text-amber-950">
+                      <KpiCell data={ourBrandOutsideTop10.MarketShare} suffix="%" />
+                    </td>
+                  )}
                 </tr>
               )}
 
@@ -2361,9 +2365,11 @@ const BrandTable = ({ rows = [], allRows = [], ourBrands = [], filters, loading,
                     <td className="px-3 py-2 text-right text-slate-900 font-medium border-r border-slate-100">
                       <KpiCell data={row['Promo-My'] || row.PromoMy} suffix="%" />
                     </td>
-                    <td className="px-3 py-2 text-right text-slate-900 border-x border-slate-100 font-medium">
-                      <KpiCell data={row.MarketShare} suffix="%" />
-                    </td>
+                    {!hideMarketShare && (
+                      <td className="px-3 py-2 text-right text-slate-900 border-x border-slate-100 font-medium">
+                        <KpiCell data={row.MarketShare} suffix="%" />
+                      </td>
+                    )}
                   </tr>
                 );
               })}
@@ -2371,7 +2377,7 @@ const BrandTable = ({ rows = [], allRows = [], ourBrands = [], filters, loading,
               {!loading && paginatedRows.length === 0 && !ourBrandOutsideTop10 && (
                 <tr>
                   <td
-                    colSpan={6}
+                    colSpan={hideMarketShare ? 5 : 6}
                     className="px-3 py-6 text-center text-slate-400"
                   >
                     No brands matching current filters
@@ -2399,6 +2405,8 @@ const BrandTable = ({ rows = [], allRows = [], ourBrands = [], filters, loading,
 
 
 const SkuTable = ({ rows, loading, onTrendClick, onDownload }) => {
+  const { user } = useAuth();
+  const hideRestrictedKpis = isPrestigeAccount(user);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
 
@@ -2430,13 +2438,13 @@ const SkuTable = ({ rows, loading, onTrendClick, onDownload }) => {
           <table className="min-w-full divide-y divide-slate-200 text-xs table-fixed">
             <thead className="bg-slate-50 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               <tr>
-                <th className="px-3 py-2 text-center w-[18%]">SKU</th>
-                <th className="px-3 py-2 text-center w-[14%]">Brand</th>
-                <th className="px-3 py-2 text-center w-[13%]">OSA</th>
-                <th className="px-3 py-2 text-center w-[13%]">Price</th>
-                <th className="px-3 py-2 text-center w-[14%]">Discount %</th>
-                <th className="px-3 py-2 text-center w-[14%]">Mkt Share</th>
-                <th className="px-3 py-2 text-center w-[14%]">Offtake Share %</th>
+                <th className={`px-3 py-2 text-center ${hideRestrictedKpis ? 'w-[24%]' : 'w-[18%]'}`}>SKU</th>
+                <th className={`px-3 py-2 text-center ${hideRestrictedKpis ? 'w-[19%]' : 'w-[14%]'}`}>Brand</th>
+                <th className={`px-3 py-2 text-center ${hideRestrictedKpis ? 'w-[19%]' : 'w-[13%]'}`}>OSA</th>
+                <th className={`px-3 py-2 text-center ${hideRestrictedKpis ? 'w-[19%]' : 'w-[13%]'}`}>Price</th>
+                <th className={`px-3 py-2 text-center ${hideRestrictedKpis ? 'w-[19%]' : 'w-[14%]'}`}>Discount %</th>
+                {!hideRestrictedKpis && <th className="px-3 py-2 text-center w-[14%]">Mkt Share</th>}
+                {!hideRestrictedKpis && <th className="px-3 py-2 text-center w-[14%]">Offtake Share %</th>}
               </tr>
             </thead>
 
@@ -2448,8 +2456,8 @@ const SkuTable = ({ rows, loading, onTrendClick, onDownload }) => {
                   <td className="px-3 py-3 text-center border-r border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
                   <td className="px-3 py-3 text-center border-r border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
                   <td className="px-3 py-3 text-center border-r border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
-                  <td className="px-3 py-3 text-center border-r border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
-                  <td className="px-3 py-3 text-center border-x border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>
+                  {!hideRestrictedKpis && <td className="px-3 py-3 text-center border-r border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>}
+                  {!hideRestrictedKpis && <td className="px-3 py-3 text-center border-x border-slate-100"><div className="h-4 bg-slate-100 rounded w-1/2 mx-auto"></div></td>}
                 </tr>
               ))}
               {!loading && paginatedRows.map((row, idx) => (
@@ -2461,7 +2469,7 @@ const SkuTable = ({ rows, loading, onTrendClick, onDownload }) => {
                   )}
                 >
                   <td className="px-3 py-2 font-medium text-slate-900 border-r border-slate-100">
-                    {row.name || row.sku_name || row.Product}
+                    {row.sku_name || row.name || row.Product}
                   </td>
                   <td className="px-3 py-2 text-slate-900 border-r border-slate-100">
                     {row.brandName || row.brand_name || row.brand}
@@ -2476,19 +2484,23 @@ const SkuTable = ({ rows, loading, onTrendClick, onDownload }) => {
                   <td className="px-3 py-2 text-right text-slate-900 font-medium border-r border-slate-100">
                     <KpiCell data={row['Promo-My'] || row.PromoMy} suffix="%" />
                   </td>
-                  <td className="px-3 py-2 text-right text-slate-900 font-medium border-r border-slate-100">
-                    <KpiCell data={row.MarketShare} suffix="%" />
-                  </td>
-                  <td className="px-3 py-2 text-right text-slate-900 font-medium border-x border-slate-100">
-                    <KpiCell data={row.OfftakeShare || row.CategoryShare} suffix="%" />
-                  </td>
+                  {!hideRestrictedKpis && (
+                    <td className="px-3 py-2 text-right text-slate-900 font-medium border-r border-slate-100">
+                      <KpiCell data={row.MarketShare} suffix="%" />
+                    </td>
+                  )}
+                  {!hideRestrictedKpis && (
+                    <td className="px-3 py-2 text-right text-slate-900 font-medium border-x border-slate-100">
+                      <KpiCell data={row.OfftakeShare || row.CategoryShare} suffix="%" />
+                    </td>
+                  )}
                 </tr>
               ))}
 
               {!loading && rows.length === 0 && (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={hideRestrictedKpis ? 5 : 7}
                     className="px-3 py-6 text-center text-slate-400"
                   >
                     No SKUs matching current filters
@@ -2658,7 +2670,9 @@ const LocationSelect = ({ cities, value, onChange }) => {
 /*                             Main Component                                 */
 /* -------------------------------------------------------------------------- */
 
-const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOptions, period, timeStep, onTrendClick }) => {
+const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOptions, period, timeStep, onTrendClick, drawerFilters, setDrawerFilters }) => {
+  const { user } = useAuth();
+  const isPrestige = isPrestigeAccount(user);
   const { selectedMsl } = useContext(FilterContext);
   // Use filterOptions if provided, otherwise fallback to static constants
   const rawCities = useMemo(() => {
@@ -2691,7 +2705,52 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
     return String(c);
   }, []);
 
-  const cityString = useMemo(() => getLocationParam(city), [city, getLocationParam]);
+  // Derive active filters from drawerFilters when provided (passed by the parent drawer),
+  // otherwise fall back to the local filter state. This makes the drawer Category/Brand/SKU/MSL
+  // filters actually reach the /watchtower/competition API.
+  const activeFilters = useMemo(() => {
+    if (drawerFilters) {
+      return {
+        categories: drawerFilters.Format === 'All' ? [] : String(drawerFilters.Format).split(',').filter(Boolean),
+        brands: drawerFilters.Brand === 'All' ? [] : String(drawerFilters.Brand).split(',').filter(Boolean),
+        skus: drawerFilters.SKU === 'All' || !drawerFilters.SKU ? [] : [String(drawerFilters.SKU)],
+        msl: drawerFilters.Msl === 'All' ? [] : String(drawerFilters.Msl).split(',').filter(Boolean)
+      };
+    }
+    return filters;
+  }, [drawerFilters, filters]);
+
+  const activeCity = useMemo(() => {
+    if (drawerFilters && drawerFilters.City !== undefined) {
+      const c = drawerFilters.City;
+      if (!c || c === 'All' || c === 'All India' || c === 'All Cities' || c === 'Select All') return ['All Cities'];
+      if (Array.isArray(c)) return c;
+      return String(c).split(',').map(s => s.trim()).filter(Boolean);
+    }
+    return city;
+  }, [drawerFilters, city]);
+
+  const activeCityString = useMemo(() => getLocationParam(activeCity), [activeCity, getLocationParam]);
+
+  const handleFilterChange = useCallback((newFilters) => {
+    setFilters(newFilters);
+    if (setDrawerFilters) {
+      const localFormat = newFilters.categories.length > 0 ? newFilters.categories.join(',') : 'All';
+      const localBrand = newFilters.brands.length > 0 ? newFilters.brands.join(',') : 'All';
+      const localSku = newFilters.skus.length > 0 ? newFilters.skus.join(',') : 'All';
+      const localMsl = newFilters.msl && newFilters.msl.length > 0 ? newFilters.msl.join(',') : 'All';
+      setDrawerFilters(prev => ({ ...prev, Format: localFormat, Brand: localBrand, SKU: localSku, Msl: localMsl }));
+    }
+  }, [setDrawerFilters]);
+
+  const handleCityChange = useCallback((newCity) => {
+    const paramVal = getLocationParam(newCity);
+    if (setDrawerFilters) {
+      setDrawerFilters(prev => ({ ...prev, City: paramVal }));
+    } else {
+      setCity(newCity);
+    }
+  }, [setDrawerFilters, getLocationParam]);
 
   // Fetch local Competition Data on filter changes
   useEffect(() => {
@@ -2700,12 +2759,12 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
       try {
         const params = {
           platform: selectedItem || 'All',
-          location: getLocationParam(city),
-          category: filters.categories.length > 0 ? filters.categories.join(',') : 'All',
-          brand: filters.brands.length > 0 ? filters.brands.join(',') : 'All',
-          sku: filters.skus.length > 0 ? filters.skus.join(',') : 'All',
+          location: activeCityString,
+          category: activeFilters.categories.length > 0 ? activeFilters.categories.join(',') : 'All',
+          brand: activeFilters.brands.length > 0 ? activeFilters.brands.join(',') : 'All',
+          sku: activeFilters.skus.length > 0 ? activeFilters.skus.join(',') : 'All',
           period: period || '1M',
-          msl: getApiMslFromLocal(filters.msl, selectedMsl)
+          msl: getApiMslFromLocal(activeFilters.msl, selectedMsl)
         };
 
         const res = await axiosInstance.get('/watchtower/competition', { params });
@@ -2721,18 +2780,21 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
       }
     };
     fetchCompetitionData();
-  }, [selectedItem, city, filters.categories, filters.brands, filters.skus, filters.msl, selectedMsl, period, getLocationParam]);
+  }, [selectedItem, activeCityString, activeFilters.categories, activeFilters.brands, activeFilters.skus, activeFilters.msl, selectedMsl, period, getLocationParam]);
 
   const selectionCount =
-    filters.categories.length + filters.brands.length + filters.skus.length + (filters.msl || []).length;
+    activeFilters.categories.length + activeFilters.brands.length + activeFilters.skus.length + (activeFilters.msl || []).length;
 
   const brandRows = useMemo(() => {
     return [...apiBrandData].sort((a, b) => {
-      const valA = Number(a.MarketShare?.value) || 0;
-      const valB = Number(b.MarketShare?.value) || 0;
-      return valB - valA;
+      if (!isPrestige) {
+        const valA = Number(a.MarketShare?.value) || 0;
+        const valB = Number(b.MarketShare?.value) || 0;
+        if (valB !== valA) return valB - valA;
+      }
+      return (Number(b.OSA?.value) || 0) - (Number(a.OSA?.value) || 0);
     });
-  }, [apiBrandData]);
+  }, [apiBrandData, isPrestige]);
 
   const skuRows = useMemo(() => {
     let filtered = [...apiSkuData];
@@ -2744,28 +2806,30 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
       });
     }
     return filtered.sort((a, b) => {
-      const getOfftakeVal = (item) => {
-        const raw = item?.OfftakeShare?.value ?? item?.OfftakeShare ?? item?.offtake_share ?? item?.CategoryShare?.value ?? item?.CategoryShare ?? 0;
-        const num = Number(raw);
-        return isNaN(num) ? 0 : num;
-      };
-      const offtakeA = getOfftakeVal(a);
-      const offtakeB = getOfftakeVal(b);
-      if (Math.abs(offtakeB - offtakeA) > 0.0001) return offtakeB - offtakeA;
+      if (!isPrestige) {
+        const getOfftakeVal = (item) => {
+          const raw = item?.OfftakeShare?.value ?? item?.OfftakeShare ?? item?.offtake_share ?? item?.CategoryShare?.value ?? item?.CategoryShare ?? 0;
+          const num = Number(raw);
+          return isNaN(num) ? 0 : num;
+        };
+        const offtakeA = getOfftakeVal(a);
+        const offtakeB = getOfftakeVal(b);
+        if (Math.abs(offtakeB - offtakeA) > 0.0001) return offtakeB - offtakeA;
 
-      const msA = Number(a.MarketShare?.value ?? a.marketShare?.value ?? a.MarketShare ?? a.marketShare ?? 0) || 0;
-      const msB = Number(b.MarketShare?.value ?? b.marketShare?.value ?? b.MarketShare ?? b.marketShare ?? 0) || 0;
-      if (Math.abs(msB - msA) > 0.0001) return msB - msA;
+        const msA = Number(a.MarketShare?.value ?? a.marketShare?.value ?? a.MarketShare ?? a.marketShare ?? 0) || 0;
+        const msB = Number(b.MarketShare?.value ?? b.marketShare?.value ?? b.MarketShare ?? b.marketShare ?? 0) || 0;
+        if (Math.abs(msB - msA) > 0.0001) return msB - msA;
 
-      const salesA = Number(a.total_sales || a.Sales?.value || a.Sales || 0) || 0;
-      const salesB = Number(b.total_sales || b.Sales?.value || b.Sales || 0) || 0;
-      if (salesB !== salesA) return salesB - salesA;
+        const salesA = Number(a.total_sales || a.Sales?.value || a.Sales || 0) || 0;
+        const salesB = Number(b.total_sales || b.Sales?.value || b.Sales || 0) || 0;
+        if (salesB !== salesA) return salesB - salesA;
+      }
 
       const osaA = Number(a.OSA?.value ?? a.OSA ?? a.osa ?? 0) || 0;
       const osaB = Number(b.OSA?.value ?? b.OSA ?? b.osa ?? 0) || 0;
       return osaB - osaA;
     });
-  }, [apiSkuData]);
+  }, [apiSkuData, filters.brands, isPrestige]);
 
   const handleDownloadCompetitionExcel = () => {
     try {
@@ -2785,25 +2849,35 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
         return `₹${num}`;
       };
 
-      const skuData = (skuRows || []).map(s => ({
-        "SKU": s.name || s.sku_name || s.Product || s.sku || "N/A",
-        "BRAND": s.brand_name || s.brandName || s.brand || "N/A",
-        "OSA": safeFormatPercent(s.OSA?.value ?? s.OSA ?? s.osa),
-        "PRICE": safeFormatPrice(s.Price?.value ?? s.Price ?? s.price),
-        "PROMO-MY %": safeFormatPercent(s['Promo-My']?.value ?? s.PromoMy?.value ?? s['Promo-My'] ?? s.PromoMy ?? s.PromoPercent?.value ?? s.promoPercent),
-        "MKT SHARE": safeFormatPercent(s.MarketShare?.value ?? s.MarketShare ?? s.marketShare),
-        "OFFTAKE SHARE %": safeFormatPercent(s.OfftakeShare?.value ?? s.OfftakeShare ?? s.offtake_share ?? s.CategoryShare?.value ?? s.CategoryShare),
-      }));
+      const skuData = (skuRows || []).map(s => {
+        const row = {
+          "SKU": s.sku_name || s.name || s.Product || s.sku || "N/A",
+          "BRAND": s.brand_name || s.brandName || s.brand || "N/A",
+          "OSA": safeFormatPercent(s.OSA?.value ?? s.OSA ?? s.osa),
+          "PRICE": safeFormatPrice(s.Price?.value ?? s.Price ?? s.price),
+          "PROMO-MY %": safeFormatPercent(s['Promo-My']?.value ?? s.PromoMy?.value ?? s['Promo-My'] ?? s.PromoMy ?? s.PromoPercent?.value ?? s.promoPercent),
+        };
+        if (!isPrestige) {
+          row["MKT SHARE"] = safeFormatPercent(s.MarketShare?.value ?? s.MarketShare ?? s.marketShare);
+          row["OFFTAKE SHARE %"] = safeFormatPercent(s.OfftakeShare?.value ?? s.OfftakeShare ?? s.offtake_share ?? s.CategoryShare?.value ?? s.CategoryShare);
+        }
+        return row;
+      });
 
-      const brandData = (brandRows || []).map(b => ({
-        "BRAND": b.name || b.brand_name || b.brand || "N/A",
-        "OSA": safeFormatPercent(b.OSA?.value ?? b.OSA ?? b.osa),
-        "SOS": safeFormatPercent(b.SOS?.value ?? b.SOS ?? b.sos),
-        "PRICE": safeFormatPrice(b.Price?.value ?? b.Price ?? b.price),
-        "PROMO-MY %": safeFormatPercent(b.PromoPercent?.value ?? b.PromoPercent ?? b.promoPercent),
-        "MKT SHARE": safeFormatPercent(b.MarketShare?.value ?? b.MarketShare ?? b.marketShare),
-        "OFFTAKE SHARE %": safeFormatPercent(b.OfftakeShare?.value ?? b.OfftakeShare ?? b.offtake_share ?? b.CategoryShare?.value ?? b.CategoryShare),
-      }));
+      const brandData = (brandRows || []).map(b => {
+        const row = {
+          "BRAND": b.name || b.brand_name || b.brand || "N/A",
+          "OSA": safeFormatPercent(b.OSA?.value ?? b.OSA ?? b.osa),
+          "SOS": safeFormatPercent(b.SOS?.value ?? b.SOS ?? b.sos),
+          "PRICE": safeFormatPrice(b.Price?.value ?? b.Price ?? b.price),
+          "PROMO-MY %": safeFormatPercent(b.PromoPercent?.value ?? b.PromoPercent ?? b.promoPercent),
+        };
+        if (!isPrestige) {
+          row["MKT SHARE"] = safeFormatPercent(b.MarketShare?.value ?? b.MarketShare ?? b.marketShare);
+          row["OFFTAKE SHARE %"] = safeFormatPercent(b.OfftakeShare?.value ?? b.OfftakeShare ?? b.offtake_share ?? b.CategoryShare?.value ?? b.CategoryShare);
+        }
+        return row;
+      });
 
       if (tab === "sku") {
         const skuSheet = XLSX.utils.json_to_sheet(skuData.length > 0 ? skuData : [{ "SKU": "No SKU Data" }]);
@@ -2830,8 +2904,11 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
       ...prev,
       brands: [brandName],
     }));
+    if (setDrawerFilters) {
+      setDrawerFilters(prev => ({ ...prev, Brand: brandName, SKU: 'All' }));
+    }
     setTab("sku");
-  }, []);
+  }, [setDrawerFilters]);
 
   return (
     <div className="flex-col bg-slate-50 text-slate-900">
@@ -2854,8 +2931,8 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
         <div className="flex flex-wrap items-center gap-2">
           <LocationSelect
             cities={rawCities}
-            value={city}
-            onChange={setCity}
+            value={activeCity}
+            onChange={handleCityChange}
           />
 
           <Button
@@ -2944,7 +3021,7 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
               rows={brandRows}
               allRows={brandRows}
               ourBrands={apiOurBrands}
-              filters={filters}
+              filters={activeFilters}
               loading={apiLoading}
               onTrendClick={onTrendClick}
               onDownload={handleDownloadCompetitionExcel}
@@ -2954,8 +3031,8 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
           {viewMode === "trend" && (
             <TrendView
               mode="brand"
-              filters={filters}
-              city={cityString}
+              filters={activeFilters}
+              city={activeCityString}
               platform={selectedItem}
               brandRows={brandRows}
               skuRows={skuRows}
@@ -2969,8 +3046,8 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
           {viewMode === "kpi" && (
             <KpiCompareView
               mode="brand"
-              filters={filters}
-              city={cityString}
+              filters={activeFilters}
+              city={activeCityString}
               platform={selectedItem}
               brandRows={brandRows}
               skuRows={skuRows}
@@ -2987,8 +3064,8 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
           {viewMode === "trend" && (
             <TrendView
               mode="sku"
-              filters={filters}
-              city={cityString}
+              filters={activeFilters}
+              city={activeCityString}
               platform={selectedItem}
               brandRows={brandRows}
               skuRows={skuRows}
@@ -3002,8 +3079,8 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
           {viewMode === "kpi" && (
             <KpiCompareView
               mode="sku"
-              filters={filters}
-              city={cityString}
+              filters={activeFilters}
+              city={activeCityString}
               platform={selectedItem}
               brandRows={brandRows}
               skuRows={skuRows}
@@ -3019,16 +3096,17 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
         open={filterDialogOpen}
         onClose={() => setFilterDialogOpen(false)}
         mode={tab}
-        value={filters}
-        onChange={setFilters}
+        value={activeFilters}
+        onChange={handleFilterChange}
         platform={selectedItem}
-        location={cityString}
+        location={activeCityString}
       />
 
       <CrossPlatformMatrixModal
         open={isCrossPlatformOpen}
         onClose={() => setIsCrossPlatformOpen(false)}
         initialLevel={tab === 'sku' ? 'sku' : 'brand'}
+        initialFilters={{ categories: activeFilters.categories }}
         kpiColumns={ALL_KPI_COLUMNS}
       />
     </div>
