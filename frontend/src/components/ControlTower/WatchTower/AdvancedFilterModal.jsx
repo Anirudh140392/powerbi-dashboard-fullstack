@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useContext, useMemo } from 'react'
+import { createPortal } from 'react-dom'
 import { FilterContext } from '../../../utils/FilterContext'
 import { motion, AnimatePresence } from 'framer-motion'
 import axiosInstance from '../../../api/axiosInstance'
@@ -73,26 +74,26 @@ function SingleSelectDropdown({ label, icon: Icon, options, value, onChange, pla
             <button
                 onClick={() => setIsOpen(!isOpen)}
                 className={cn(
-                    'w-full min-h-14 flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-all duration-200',
+                    'w-full min-h-10 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-all duration-200',
                     isOpen
                         ? 'border-blue-400 ring-2 ring-blue-100 bg-white'
                         : 'border-slate-200 bg-white hover:border-blue-300'
                 )}
             >
                 <div className="flex items-center gap-2 flex-1 min-w-0">
-                    <Icon size={16} className="text-slate-400 flex-shrink-0" />
-                    <div className="flex flex-col items-start min-w-0 text-left">
-                        <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider leading-none mb-1">
+                    <Icon size={14} className="text-slate-400 flex-shrink-0" />
+                    <div className="flex min-w-0 flex-col items-start gap-0.5 text-left">
+                        <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider leading-none">
                             {label}
                         </span>
-                        <span className="text-sm text-slate-800 font-medium truncate leading-none">
+                        <span className="max-w-full truncate text-xs font-medium leading-tight text-slate-800">
                             {selectedOption ? selectedOption.name : placeholder || label}
                         </span>
                     </div>
                 </div>
                 <ChevronDown
                     size={14}
-                    className={cn('text-slate-400 transition-transform', isOpen && 'rotate-180')}
+                    className={cn('shrink-0 text-slate-400 transition-transform', isOpen && 'rotate-180')}
                 />
             </button>
 
@@ -196,19 +197,19 @@ function MultiSelectDropdown({ label, icon: Icon, options, selected = [], onChan
             <button
                 onClick={() => setIsOpen(!isOpen)}
                 className={cn(
-                    'w-full min-h-14 flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-all duration-200',
+                    'w-full min-h-10 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border transition-all duration-200',
                     isOpen
                         ? 'border-blue-400 ring-2 ring-blue-100 bg-white'
                         : 'border-slate-200 bg-white hover:border-blue-300'
                 )}
             >
                 <div className="flex items-center gap-2 flex-1 min-w-0">
-                    <Icon size={16} className="text-slate-400 flex-shrink-0" />
-                    <div className="flex flex-col items-start min-w-0 text-left">
-                        <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider leading-none mb-1">
+                    <Icon size={14} className="text-slate-400 flex-shrink-0" />
+                    <div className="flex min-w-0 flex-col items-start gap-0.5 text-left">
+                        <span className="text-[10px] text-slate-500 font-semibold uppercase tracking-wider leading-none">
                             {label}
                         </span>
-                        <span className="text-sm text-slate-800 font-medium truncate leading-none">
+                        <span className="max-w-full truncate text-xs font-medium leading-tight text-slate-800">
                             {selected.length === 0
                                 ? placeholder || label
                                 : `${selected.length} selected`}
@@ -223,7 +224,7 @@ function MultiSelectDropdown({ label, icon: Icon, options, selected = [], onChan
                     )}
                     <ChevronDown
                         size={14}
-                        className={cn('text-slate-400 transition-transform', isOpen && 'rotate-180')}
+                        className={cn('shrink-0 text-slate-400 transition-transform', isOpen && 'rotate-180')}
                     />
                 </div>
             </button>
@@ -865,7 +866,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         sku: 'SKU',
     }
 
-    return (
+    return createPortal(
         <AnimatePresence>
             {isOpen && (
                 <>
@@ -875,11 +876,11 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                         animate={{ opacity: 1 }}
                         exit={{ opacity: 0 }}
                         onClick={onClose}
-                        className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-[100]"
+                        className="fixed inset-0 bg-slate-900/40 backdrop-blur-[2px] z-[1300]"
                     />
 
                     {/* Modal Container - Centered */}
-                    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 pointer-events-none">
+                    <div className="fixed inset-0 z-[1300] flex items-center justify-center p-3 pointer-events-none">
                         <motion.div
                             initial={{ opacity: 0, scale: 0.95, y: 10 }}
                             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -888,16 +889,16 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                             role="dialog"
                             aria-modal="true"
                             aria-labelledby="advanced-filters-title"
-                            className="w-full max-w-[640px] max-h-[88vh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden pointer-events-auto border border-slate-200"
+                            className="w-full max-w-[520px] max-h-[85dvh] bg-white rounded-2xl shadow-2xl flex flex-col overflow-hidden pointer-events-auto border border-slate-200"
                         >
                             {/* Header */}
-                            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
-                                <div className="flex items-center gap-3">
-                                    <div className="h-10 w-10 rounded-xl bg-blue-600 flex items-center justify-center">
-                                        <SlidersHorizontal size={18} className="text-white" />
+                            <div className="flex shrink-0 items-center justify-between px-4 py-2.5 border-b border-slate-200">
+                                <div className="flex items-center gap-2.5">
+                                    <div className="h-8 w-8 rounded-lg bg-blue-600 flex items-center justify-center">
+                                        <SlidersHorizontal size={16} className="text-white" />
                                     </div>
                                     <div>
-                                        <h2 id="advanced-filters-title" className="text-base font-bold text-slate-900">Advanced Filters</h2>
+                                        <h2 id="advanced-filters-title" className="text-sm font-bold text-slate-900">Advanced Filters</h2>
                                         <p className="text-xs text-slate-500">
                                             {activeFilterCount > 0
                                                 ? `${activeFilterCount} filter${activeFilterCount > 1 ? 's' : ''} active`
@@ -915,15 +916,15 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                             </div>
 
                             {/* Body */}
-                            <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-4 no-scrollbar">
+                            <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3 sm:px-4">
                                 {/* Dimension Filters */}
-                                <section className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
-                                    <div className="flex items-center gap-2 mb-3">
+                                <section className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
+                                    <div className="flex items-center gap-2 mb-2">
                                         <span className="text-xs text-slate-700 uppercase tracking-[0.1em] font-bold">
                                             Entities
                                         </span>
                                     </div>
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                    <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
                                         {showBrandFilter && (
                                             <MultiSelectDropdown
                                                 label="Brand"
@@ -1008,16 +1009,16 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                 </section>
 
                                 {/* Both controls edit the same shared time period. */}
-                                <section className="rounded-2xl border border-slate-200 p-4">
-                                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                                <section className="rounded-xl border border-slate-200 p-2.5">
+                                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                                         <div className="flex items-center gap-2">
                                             <Calendar size={15} className="text-blue-600" />
                                             <span className="text-xs font-bold uppercase tracking-[0.1em] text-slate-700">Date range</span>
                                         </div>
-                                        <span className="text-xs text-slate-500">Changes apply immediately to Time Period above</span>
+                                        <span className="text-xs text-slate-500">Date changes apply immediately</span>
                                     </div>
-                                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                                        <label className="block text-xs font-semibold text-slate-600">
+                                    <div className="grid grid-cols-1 gap-2 min-[360px]:grid-cols-2">
+                                        <label className="block min-w-0 text-xs font-semibold text-slate-600">
                                             From
                                             <input
                                                 type="date"
@@ -1025,10 +1026,10 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                                 onChange={(e) => updateDateRange('from', e.target.value)}
                                                 min={minDateStr}
                                                 max={maxDateStr}
-                                                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                                                className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                                             />
                                         </label>
-                                        <label className="block text-xs font-semibold text-slate-600">
+                                        <label className="block min-w-0 text-xs font-semibold text-slate-600">
                                             To
                                             <input
                                                 type="date"
@@ -1036,15 +1037,15 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                                 onChange={(e) => updateDateRange('to', e.target.value)}
                                                 min={minDateStr}
                                                 max={maxDateStr}
-                                                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                                                className="mt-1 w-full min-w-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
                                             />
                                         </label>
                                     </div>
                                 </section>
 
                                 {/* KPI Selection */}
-                                <section className="rounded-2xl border border-slate-200 p-4">
-                                    <div className="flex items-center justify-between mb-3">
+                                <section className="rounded-xl border border-slate-200 p-2.5">
+                                    <div className="flex items-center justify-between mb-2">
                                         <div className="flex items-center gap-2">
                                             <Filter size={12} className="text-slate-400" />
                                             <span className="text-xs text-slate-700 uppercase tracking-[0.1em] font-bold">
@@ -1080,41 +1081,39 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                             </button>
                                         </div>
                                     </div>
-                                    <div className="max-h-[190px] overflow-y-auto pr-1">
-                                        <div className="flex flex-wrap gap-2">
-                                            {kpisToUse.map(kpi => {
-                                                const isSelected = localFilters.kpis.includes(kpi.key)
-                                                return (
-                                                    <motion.button
-                                                        key={kpi.key}
-                                                        onClick={() => toggleKpi(kpi.key)}
-                                                        className={cn(
-                                                            'flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold transition-colors border',
-                                                            isSelected
-                                                                ? 'bg-blue-50 text-blue-700 border-blue-300'
-                                                                : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
-                                                        )}
-                                                        whileHover={{ y: -1 }}
-                                                        whileTap={{ scale: 0.98 }}
-                                                    >
-                                                        <div className={cn(
-                                                            'w-1.5 h-1.5 rounded-full',
-                                                            isSelected ? 'bg-blue-600' : 'bg-slate-300'
-                                                        )} />
-                                                        {kpi.label}
-                                                    </motion.button>
-                                                )
-                                            })}
-                                        </div>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {kpisToUse.map(kpi => {
+                                            const isSelected = localFilters.kpis.includes(kpi.key)
+                                            return (
+                                                <motion.button
+                                                    key={kpi.key}
+                                                    onClick={() => toggleKpi(kpi.key)}
+                                                    className={cn(
+                                                        'flex items-center gap-1 px-2 py-1 rounded-md text-xs font-semibold transition-colors border',
+                                                        isSelected
+                                                            ? 'bg-blue-50 text-blue-700 border-blue-300'
+                                                            : 'bg-white text-slate-600 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40'
+                                                    )}
+                                                    whileHover={{ y: -1 }}
+                                                    whileTap={{ scale: 0.98 }}
+                                                >
+                                                    <div className={cn(
+                                                        'w-1.5 h-1.5 rounded-full',
+                                                        isSelected ? 'bg-blue-600' : 'bg-slate-300'
+                                                    )} />
+                                                    {kpi.label}
+                                                </motion.button>
+                                            )
+                                        })}
                                     </div>
                                 </section>
                             </div>
 
                             {/* Footer */}
-                            <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-4 border-t border-slate-200 bg-white">
+                            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-2 border-t sm:px-4 border-slate-200 bg-white">
                                 <button
                                     onClick={resetFilters}
-                                    className="flex items-center gap-2 px-2 py-2 text-xs font-semibold text-slate-500 hover:text-rose-600 transition-colors"
+                                    className="flex items-center gap-1.5 px-2 py-1.5 text-xs font-semibold text-slate-500 hover:text-rose-600 transition-colors"
                                 >
                                     <RotateCcw size={13} />
                                     Reset filters
@@ -1122,13 +1121,13 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                 <div className="flex items-center gap-2">
                                     <button
                                         onClick={onClose}
-                                        className="px-3 py-2 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
+                                        className="px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-colors"
                                     >
                                         Cancel
                                     </button>
                                     <motion.button
                                         onClick={handleApply}
-                                        className="flex items-center gap-2 px-4 py-2.5 bg-blue-600 text-white text-xs font-bold rounded-xl shadow-sm hover:bg-blue-700 transition-colors"
+                                        className="flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-lg shadow-sm hover:bg-blue-700 transition-colors"
                                         whileHover={{ y: -1 }}
                                         whileTap={{ scale: 0.98 }}
                                     >
@@ -1141,6 +1140,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                     </div>
                 </>
             )}
-        </AnimatePresence>
+        </AnimatePresence>,
+        document.body
     )
 }
