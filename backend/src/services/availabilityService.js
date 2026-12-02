@@ -907,10 +907,20 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
+            const invalidLocationCond = vMode === 'city' ? "AND Location != '0'" : "";
+            const dateRangeCond = (startDate && endDate)
+                ? `AND DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'`
+                : '';
+            const isPlatformView = vMode === 'platform';
+            const colExpr = isPlatformView ? 'lower(Platform)' : groupColumn;
+            const t1ColExpr = isPlatformView ? 'lower(t1.Platform)' : `t1.${groupColumn}`;
+            const tColExpr = isPlatformView ? 'lower(t.Platform)' : `t.${groupColumn}`;
             const distinctQuery = `
-                SELECT DISTINCT ${groupColumn} as value
+                SELECT DISTINCT ${colExpr} as value
                 FROM rb_pdp_olap
                 WHERE ${groupColumn} IS NOT NULL AND ${groupColumn} != ''
+                ${dateRangeCond}
+                ${invalidLocationCond}
                 ${baseFilter}
                 ${additionalCategoryFilter}
                 ORDER BY value
@@ -918,9 +928,20 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
             `;
 
 
-            const columnValues = (await queryClickHouse(distinctQuery))
+            const rawColumnValues = (await queryClickHouse(distinctQuery))
                 .map(r => r.value)
                 .filter(v => v && v.trim());
+
+            // Deduplicate columns case-insensitively while preserving order
+            const seenCols = new Set();
+            const columnValues = [];
+            for (const v of rawColumnValues) {
+                const norm = isPlatformView ? v.toLowerCase() : v;
+                if (!seenCols.has(norm.toLowerCase())) {
+                    seenCols.add(norm.toLowerCase());
+                    columnValues.push(norm);
+                }
+            }
 
 
             if (columnValues.length === 0) {
@@ -974,13 +995,13 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 WITH daily_stats AS (
                     SELECT 
                         DATE,
-                        ${groupColumn} as col_value,
+                        ${colExpr} as col_value,
                         SUM(ifNull(toFloat64OrZero(toString(Inventory)), 0)) as daily_inv
                     FROM rb_pdp_olap
                     WHERE DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'
-                      AND ${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                      AND ${colExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                       ${baseFilter}
-                    GROUP BY DATE, ${groupColumn}
+                    GROUP BY DATE, ${colExpr}
                     HAVING daily_inv > 0
                 ),
                 latest_inv_stats AS (
@@ -992,7 +1013,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                     GROUP BY col_value
                 )
                 SELECT 
-                    t1.${groupColumn} as col_value,
+                    ${t1ColExpr} as col_value,
                     SUM(ifNull(toFloat64OrZero(toString(t1.neno_osa)), 0)) as sum_neno,
                     SUM(ifNull(toFloat64OrZero(toString(t1.deno_osa)), 0)) as sum_deno,
                     SUM(ifNull(toFloat64OrZero(toString(t1.buy_box_neno_osa)), 0)) as sum_buybox_neno,
@@ -1007,9 +1028,9 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                     any(l.latest_date) as latest_date,
                     avg(${deliveryDaysSQL}) as avg_delivery_days
                 FROM rb_pdp_olap t1
-                LEFT JOIN latest_inv_stats l ON t1.${groupColumn} = l.col_value
+                LEFT JOIN latest_inv_stats l ON ${t1ColExpr} = l.col_value
                 WHERE t1.DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'
-                  AND t1.${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                  AND ${t1ColExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                   ${baseFilter}
                 GROUP BY col_value
             `;
@@ -1018,13 +1039,13 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 WITH daily_stats AS (
                     SELECT 
                         DATE,
-                        ${groupColumn} as col_value,
+                        ${colExpr} as col_value,
                         SUM(ifNull(toFloat64OrZero(toString(Inventory)), 0)) as daily_inv
                     FROM rb_pdp_olap
                     WHERE DATE BETWEEN '${prevStartDate.format('YYYY-MM-DD')}' AND '${prevEndDate.format('YYYY-MM-DD')}'
-                      AND ${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                      AND ${colExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                       ${baseFilter}
-                    GROUP BY DATE, ${groupColumn}
+                    GROUP BY DATE, ${colExpr}
                     HAVING daily_inv > 0
                 ),
                 latest_inv_stats AS (
@@ -1036,7 +1057,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                     GROUP BY col_value
                 )
                 SELECT 
-                    t1.${groupColumn} as col_value,
+                    ${t1ColExpr} as col_value,
                     SUM(ifNull(toFloat64OrZero(toString(t1.neno_osa)), 0)) as sum_neno,
                     SUM(ifNull(toFloat64OrZero(toString(t1.deno_osa)), 0)) as sum_deno,
                     SUM(ifNull(toFloat64OrZero(toString(t1.buy_box_neno_osa)), 0)) as sum_buybox_neno,
@@ -1051,9 +1072,9 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                     any(l.latest_date) as latest_date,
                     avg(${deliveryDaysSQL}) as avg_delivery_days
                 FROM rb_pdp_olap t1
-                LEFT JOIN latest_inv_stats l ON t1.${groupColumn} = l.col_value
+                LEFT JOIN latest_inv_stats l ON ${t1ColExpr} = l.col_value
                 WHERE t1.DATE BETWEEN '${prevStartDate.format('YYYY-MM-DD')}' AND '${prevEndDate.format('YYYY-MM-DD')}'
-                  AND t1.${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                  AND ${t1ColExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                   ${baseFilter}
                 GROUP BY col_value
             `;
@@ -1064,13 +1085,13 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 WITH daily_stats AS (
                     SELECT 
                         DATE,
-                        ${groupColumn} as col_value,
+                        ${colExpr} as col_value,
                         SUM(ifNull(toFloat64OrZero(toString(Inventory)), 0)) as daily_inv
                     FROM rb_pdp_olap
                     WHERE DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'
-                      AND ${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                      AND ${colExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                       ${baseFilter}
-                    GROUP BY DATE, ${groupColumn}
+                    GROUP BY DATE, ${colExpr}
                     HAVING daily_inv > 0
                 ),
                 latest_dates AS (
@@ -1081,10 +1102,10 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                     GROUP BY col_value
                 )
                 SELECT 
-                    t.${groupColumn} as col_value,
+                    ${tColExpr} as col_value,
                     SUM(ifNull(toFloat64OrZero(toString(t.Qty_Sold)), 0)) as total_qty_sold
                 FROM rb_pdp_olap t
-                INNER JOIN latest_dates ld ON t.${groupColumn} = ld.col_value
+                INNER JOIN latest_dates ld ON ${tColExpr} = ld.col_value
                 WHERE t.DATE BETWEEN dateSub(DAY, 29, ld.latest_date) AND ld.latest_date
                   ${baseFilter}
                 GROUP BY col_value
@@ -1094,13 +1115,13 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 WITH daily_stats AS (
                     SELECT 
                         DATE,
-                        ${groupColumn} as col_value,
+                        ${colExpr} as col_value,
                         SUM(ifNull(toFloat64OrZero(toString(Inventory)), 0)) as daily_inv
                     FROM rb_pdp_olap
                     WHERE DATE BETWEEN '${prevStartDate.format('YYYY-MM-DD')}' AND '${prevEndDate.format('YYYY-MM-DD')}'
-                      AND ${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                      AND ${colExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                       ${baseFilter}
-                    GROUP BY DATE, ${groupColumn}
+                    GROUP BY DATE, ${colExpr}
                     HAVING daily_inv > 0
                 ),
                 latest_dates AS (
@@ -1111,10 +1132,10 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                     GROUP BY col_value
                 )
                 SELECT 
-                    t.${groupColumn} as col_value,
+                    ${tColExpr} as col_value,
                     SUM(ifNull(toFloat64OrZero(toString(t.Qty_Sold)), 0)) as total_qty_sold
                 FROM rb_pdp_olap t
-                INNER JOIN latest_dates ld ON t.${groupColumn} = ld.col_value
+                INNER JOIN latest_dates ld ON ${tColExpr} = ld.col_value
                 WHERE t.DATE BETWEEN dateSub(DAY, 29, ld.latest_date) AND ld.latest_date
                   ${baseFilter}
                 GROUP BY col_value
@@ -1463,11 +1484,15 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
+            const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+
             return {
                 section: "platform_kpi_matrix",
                 viewMode,
                 columns: ['KPI', ...columnValues],
-                rows: [kpiRows.osa, kpiRows.buybox, kpiRows.doi, kpiRows.delivery, kpiRows.skucount, kpiRows.metroAvailability, kpiRows.fillrate, kpiRows.psl],
+                rows: isPrestige
+                    ? [kpiRows.osa, kpiRows.buybox, kpiRows.delivery, kpiRows.skucount, kpiRows.metroAvailability, kpiRows.fillrate, kpiRows.psl]
+                    : [kpiRows.osa, kpiRows.buybox, kpiRows.doi, kpiRows.delivery, kpiRows.skucount, kpiRows.metroAvailability, kpiRows.fillrate, kpiRows.psl],
                 applicableDrillItems: kpiRows.applicableDrillItems || [],
                 currentPeriod: { start: currentStartDate.format('YYYY-MM-DD'), end: currentEndDate.format('YYYY-MM-DD') },
                 comparisonPeriod: { start: prevStartDate.format('YYYY-MM-DD'), end: prevEndDate.format('YYYY-MM-DD') },
@@ -1608,10 +1633,16 @@ const getStandaloneOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
+            const invalidLocationCond = vMode === 'city' ? "AND Location != '0'" : "";
+            const dateRangeCond = (startDate && endDate) 
+                ? `AND DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'` 
+                : '';
             const distinctQuery = `
                 SELECT DISTINCT ${groupColumn} as value
                 FROM rb_pdp_olap
                 WHERE ${groupColumn} IS NOT NULL AND ${groupColumn} != ''
+                ${dateRangeCond}
+                ${invalidLocationCond}
                 ${baseFilter}
                 ${additionalCategoryFilter}
                 ORDER BY value
@@ -1915,10 +1946,12 @@ const getStandaloneOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
+            const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+
             return {
                 viewMode,
                 columns: ['KPI', ...columnValues],
-                rows: [kpiRows.osa, kpiRows.marketShare],
+                rows: isPrestige ? [kpiRows.osa] : [kpiRows.osa, kpiRows.marketShare],
                 applicableDrillItems: kpiRows.applicableDrillItems || [],
                 filters,
                 timestamp: new Date().toISOString()
@@ -2252,6 +2285,20 @@ const getAbsoluteOsaPercentageDetail = async (filters) => {
 const getDOI = async (filters) => {
     console.log('[getDOI] Request received with filters:', filters);
 
+    const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+    if (isPrestige) {
+        return {
+            section: "doi_overview",
+            doi: null,
+            prevDoi: null,
+            changePercent: null,
+            todayInventory: 0,
+            totalQtySold: 0,
+            filters,
+            timestamp: new Date().toISOString()
+        };
+    }
+
     const cacheKey = generateCacheKey('doi_overview', filters);
 
     return getCachedOrCompute(cacheKey, async () => {
@@ -2424,29 +2471,26 @@ const getDOI = async (filters) => {
     }, CACHE_TTL.SHORT);
 };
 
-const getMetroCities = async () => {
-    return getCachedOrCompute('metro_cities_list_v2', async () => {
-        try {
-            const currentDb = getCurrentDbName() || 'drl';
-            const table = (currentDb === 'drl' || currentDb === 'prestige' || currentDb === 'mamaearth' || currentDb === 'mcvities' || currentDb === 'sugar' || currentDb === 'pidilite' || currentDb === 'zydus' || currentDb === 'trailytics') 
-                ? `${currentDb}.rb_location_darkstore` 
-                : 'rb_location_darkstore';
-
-            const query = `
+export const getTier1Cities = async () => {
+    try {
+        return await getCachedOrCompute(generateCacheKey('metro_cities_list', {}), async () => {
+            const results = await queryClickHouse(`
                 SELECT DISTINCT location
-                FROM ${table}
-                WHERE lower(tier) = 'tier 1' OR lower(tier) LIKE '%tier 1%' OR lower(tier) = '1'
+                FROM rb_location_darkstore
+                WHERE lower(trim(toString(tier))) IN ('tier 1', 'tier-1', 'tier1', '1')
                 ORDER BY location
-            `;
-            const results = await queryClickHouse(query);
-            const cities = results.map(r => r.location).filter(Boolean);
-            if (cities.length > 0) return cities;
-            return ['Ahmedabad', 'Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Kolkata', 'Mumbai', 'Pune'];
-        } catch (error) {
-            console.error('[getMetroCities] Error:', error);
-            return ['Ahmedabad', 'Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Kolkata', 'Mumbai', 'Pune'];
-        }
-    }, CACHE_TTL.LONG);
+            `);
+            return results.map(r => r.location).filter(Boolean);
+        }, CACHE_TTL.LONG);
+    } catch (error) {
+        console.error('[getTier1Cities] Error:', error);
+        return [];
+    }
+};
+
+const getMetroCities = async () => {
+    const cities = await getTier1Cities();
+    return cities.length ? cities : ['Ahmedabad', 'Bengaluru', 'Chennai', 'Delhi', 'Hyderabad', 'Kolkata', 'Mumbai', 'Pune'];
 };
 
 const isMetroCity = async (location) => {
@@ -2722,7 +2766,8 @@ const getAvailabilityFilterOptions = async ({ filterType, platform, brand, categ
             }
 
             if (filterType === 'kpis') {
-                return { options: ['OSA', 'DOI', 'Fillrate', 'PSL'] };
+                const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+                return { options: isPrestige ? ['OSA', 'Fillrate', 'PSL'] : ['OSA', 'DOI', 'Fillrate', 'PSL'] };
             }
 
             if (filterType === 'cities') {
@@ -3139,10 +3184,12 @@ const getAvailabilityKpiTrends = async (filters) => {
                 const totalSales = parseFloat(row.sum_sales) || 0;
                 const psl = (osa !== null && osa > 0) ? (totalSales / (osa / 100)) - totalSales : null;
 
+                const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+
                 // DOI = (latest_inventory / latest_rolling_qty_sold_30d) * 30
                 const latestInventory = parseFloat(row.latest_inventory) || 0;
                 const rollingQtySold30d = parseFloat(row.latest_rolling_qty_sold_30d) || 0;
-                const doi = rollingQtySold30d > 0 ? (latestInventory / rollingQtySold30d) * 30 : null;
+                const doi = (!isPrestige && rollingQtySold30d > 0) ? (latestInventory / rollingQtySold30d) * 30 : null;
 
                 return {
                     date: bucket.label,
@@ -3156,16 +3203,19 @@ const getAvailabilityKpiTrends = async (filters) => {
                 };
             });
 
+            const isPrestige = typeof getCurrentDbName() === 'string' && getCurrentDbName().toLowerCase().includes('prestige');
+            const allMetrics = [
+                { id: 'Osa', label: 'OSA', color: '#F97316', default: true },
+                { id: 'Doi', label: 'DOI (Days)', color: '#14b8a6', default: true },
+                { id: 'Fillrate', label: 'Buy Box %', color: '#F59E0B', default: true },
+                { id: 'Listing', label: 'Listing %', color: '#0EA5E9', default: true },
+                { id: 'Assortment', label: 'Assortment', color: '#22C55E', default: false },
+                { id: 'Delivery', label: 'Delivery Time', color: '#EC4899', default: false },
+                { id: 'Psl', label: 'PSL (₹)', color: '#8B5CF6', default: false }
+            ];
+
             return {
-                metrics: [
-                    { id: 'Osa', label: 'OSA', color: '#F97316', default: true },
-                    { id: 'Doi', label: 'DOI (Days)', color: '#14b8a6', default: true },
-                    { id: 'Fillrate', label: 'Buy Box %', color: '#F59E0B', default: true },
-                    { id: 'Listing', label: 'Listing %', color: '#0EA5E9', default: true },
-                    { id: 'Assortment', label: 'Assortment', color: '#22C55E', default: false },
-                    { id: 'Delivery', label: 'Delivery Time', color: '#EC4899', default: false },
-                    { id: 'Psl', label: 'PSL (₹)', color: '#8B5CF6', default: false }
-                ],
+                metrics: isPrestige ? allMetrics.filter(m => m.id !== 'Doi') : allMetrics,
                 timeSeries,
                 period,
                 dateRange: { start: currentStartDate.format('YYYY-MM-DD'), end: currentEndDate.format('YYYY-MM-DD') }

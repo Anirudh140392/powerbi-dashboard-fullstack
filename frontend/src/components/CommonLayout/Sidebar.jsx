@@ -23,6 +23,7 @@ import hmstahlLogo from "../../assets/hmstahl.jpeg";
 
 const getStaticFallbackLogo = (dbName) => {
     const name = String(dbName || '').toLowerCase().trim();
+    if (name === 'danone') return 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQJ9sq8BV80bCZcZQ-_rsKN_gB8WIcxmTq9Anlk-HyrgA&s=10';
     if (name === 'mamaearth') return mamaearthLogo;
     if (name === 'mars_petcare') return marsPetcareLogo;
     if (name === 'mars_dmart') return marsLogo; // use marsLogo since marsDmartLogo was imported as mars2.svg
@@ -303,6 +304,8 @@ const Sidebar = ({
 
   // Dynamic logo based on user's database
   const activeLogo = useMemo(() => {
+    if (user?.dbLogoUrl) return user.dbLogoUrl;
+    if (user?.dbName === 'danone') return 'https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcQJ9sq8BV80bCZcZQ-_rsKN_gB8WIcxmTq9Anlk-HyrgA&s=10';
     if (user?.dbName === 'mamaearth') return mamaearthLogo;
     if (user?.dbName === 'mars_petcare') return marsPetcareLogo;
     if (user?.dbName === 'mars_dmart') return marsDmartLogo;
@@ -320,10 +323,12 @@ const Sidebar = ({
     if (user?.dbName === 'emami') return emamiLogo;
     if (user?.dbName === 'hm_amz_dev') return amazonDeviceLogo;
     if (user?.dbName === 'hm_stahl') return hmstahlLogo;
-    return marsLogo;
-  }, [user?.dbName]);
+    if (user?.dbName === 'mars') return marsLogo;
+    return trailLogo;
+  }, [user?.dbName, user?.dbLogoUrl]);
 
   const activeLogoAlt = useMemo(() => {
+    if (user?.dbName === 'danone') return 'Danone Logo';
     if (user?.dbName === 'mamaearth') return 'Mamaearth Logo';
     if (user?.dbName === 'mars_petcare') return 'Mars Petcare Logo';
     if (user?.dbName === 'mars_dmart') return 'Mars Dmart Logo';
@@ -341,7 +346,8 @@ const Sidebar = ({
     if (user?.dbName === 'emami') return 'Emami Logo';
     if (user?.dbName === 'hm_amz_dev') return 'Amazon Device Logo';
     if (user?.dbName === 'hm_stahl') return 'HM Stahl Logo';
-    return 'Mars Logo';
+    if (user?.dbName === 'mars') return 'Mars Logo';
+    return (user?.dbName || 'Brand').toUpperCase() + ' Logo';
   }, [user?.dbName]);
 
   const logoDimensions = useMemo(() => {
@@ -389,9 +395,9 @@ const Sidebar = ({
       { label: "Availability Analysis", path: "/availability-analysis", icon: <ShoppingCartIcon sx={{ fontSize: '1rem' }} /> },
       { label: "Market Coverage", path: "/on-shelf-availability", icon: <InventoryIcon sx={{ fontSize: '1rem' }} /> },
       { label: "Visibility Analysis", path: "/visibility-anlysis", icon: <VisibilityIcon sx={{ fontSize: '1rem' }} /> },
-      { label: "Market Share", path: "/market-share", icon: <AutoGraphIcon sx={{ fontSize: '1rem' }} />, hideForDb: ['mars_petcare', 'sugar'] },
+      { label: "Market Share", path: "/market-share", icon: <AutoGraphIcon sx={{ fontSize: '1rem' }} />, hideForDb: ['mars_petcare', 'sugar', 'prestige'] },
       { label: "Sales Data", path: "/sales", icon: <BarChartIcon sx={{ fontSize: '1rem' }} /> },
-      { label: "Performance Marketing", path: "/performance-marketing", icon: <AdsClickIcon sx={{ fontSize: '1rem' }} />, hideForDb: ['mamaearth', 'boat'] },
+      { label: "Performance Marketing", path: "/performance-marketing", icon: <AdsClickIcon sx={{ fontSize: '1rem' }} />, hideForDb: ['mamaearth', 'boat', 'prestige'] },
       { label: "Portfolio Analysis", path: "/volume-cohort", icon: <AssessmentIcon sx={{ fontSize: '1rem' }} /> }, 
       { label: "Content Score", path: "/content-score", icon: <ArticleIcon sx={{ fontSize: '1rem' }} />, showOnlyForDb: ['mars'] },
       { label: "Content Analysis", path: "/content-analysis", icon: <ArticleIcon sx={{ fontSize: '1rem' }} /> },
@@ -1627,11 +1633,14 @@ const Sidebar = ({
         {Object.entries(menuSections).map(([sectionName, items]) => (
           <Box key={sectionName} sx={{ mb: 2 }}>
             {items.filter((item) => {
-              const dbName = user?.dbName;
+              const dbName = (sessionStorage.getItem('activeWorkspaceDb') || user?.dbName || '').toLowerCase().trim();
               // If user's DB status is inactive, hide all items
               if (user?.dbStatus === false) return false;
-              const tabPerms = user?.tabPermissions;
+              // Check DB-level explicit hide rule first
+              if (item.hideForDb && item.hideForDb.some(d => d.toLowerCase() === dbName || dbName.includes(d.toLowerCase()))) return false;
+              if (item.showOnlyForDb && !item.showOnlyForDb.some(d => d.toLowerCase() === dbName || dbName.includes(d.toLowerCase()))) return false;
 
+              const tabPerms = user?.tabPermissions;
               // Check permission based on tab_permissions column from admin_master.tb_user
               if (!isTabPermitted(tabPerms, item.label)) {
                 return false;
@@ -1640,9 +1649,6 @@ const Sidebar = ({
               if (hasExplicitTabPerm(tabPerms, item.label)) {
                 return true;
               }
-              // Fallback to DB-level constraints if tabPerms didn't have explicit value for this label
-              if (item.showOnlyForDb && !item.showOnlyForDb.includes(dbName)) return false;
-              if (item.hideForDb && item.hideForDb.includes(dbName)) return false;
               return true;
             }).map((item) => {
               const isActive = currentPath === item.path;
