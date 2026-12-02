@@ -11,7 +11,7 @@ import RcaSkuDim from '../models/RcaSkuDim.js';
 import RbPlatform from '../models/RbPlatform.js';
 import { Op, Sequelize } from 'sequelize';
 import sequelize from '../config/db.js';
-import { queryClickHouse, getCurrentDbName, calculateConversion } from '../config/clickhouse.js';
+import { queryClickHouse, getCurrentDbName, calculateConversion, shouldUseImpressionsConversion, buildPmConversionSql } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
@@ -844,7 +844,7 @@ const getPmConversion = async (start, end, platformFilter, locationFilter, categ
         const impressions = parseFloat(result[0]?.impressions || 0);
         const clicks = parseFloat(result[0]?.clicks || 0);
 
-        return calculateConversion(orders, impressions, clicks);
+        return calculateConversion(orders, impressions, clicks, { platform: platformFilter, table: pmSrc.table });
     } catch (err) {
         console.error("Error fetching PM Conversion:", err);
         return 0;
@@ -904,11 +904,13 @@ const getPmConversionBulk = async (start, end, platformFilter, locationFilter, c
 
         const result = await queryClickHouse(sql);
         const map = new Map();
+        const isPlatformGrouping = String(groupByField || '').toLowerCase().includes('platform');
         result.forEach(row => {
             const orders = parseFloat(row.orders || 0);
             const impressions = parseFloat(row.impressions || 0);
             const clicks = parseFloat(row.clicks || 0);
-            const conv = calculateConversion(orders, impressions, clicks);
+            const rowPlatform = isPlatformGrouping ? row.group_key : platformFilter;
+            const conv = calculateConversion(orders, impressions, clicks, { platform: rowPlatform, table: pmSrc.table });
             map.set(row.group_key, conv);
         });
         return map;
@@ -969,6 +971,37 @@ const filterPrestigeKpiColumns = (cols = []) => (
         ? cols.filter(c => !PRESTIGE_HIDDEN_KPI_TITLES.has(String(c?.title || c?.name || c?.label || '').trim().toLowerCase()))
         : cols
 );
+
+/**
+ * Builds shared SQL fragments for row-level SP Offtake and MRP Offtake
+ * (using rb_sku_platform.master_mrp fallback when available on raw OLAP tables).
+ */
+const buildSpMrpOfftakeSql = (src, drlResellerInfo = null, {
+    useCompFlagMapping = false,
+    spAlias = 'total_sp_offtake',
+    mrpAlias = 'total_mrp_offtake',
+    mrpExpr = null
+} = {}) => {
+    const compFlagExpr = useCompFlagMapping ? src.f.compFlagMapping : src.f.compFlag;
+    const resellerCond = drlResellerInfo?.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : '';
+    const qtyExpr = `ifNull(toFloat64OrZero(toString(${src.f.qty})), 0)`;
+    const spUnitExpr = `if(ifNull(toFloat64OrZero(toString(${src.f.sellingPrice})), 0) > 0, ifNull(toFloat64OrZero(toString(${src.f.sellingPrice})), 0), 0)`;
+    const resolvedMrpExpr = mrpExpr || src.f.mrp;
+    const baseMrpExpr = `if(ifNull(toFloat64OrZero(toString(${resolvedMrpExpr})), 0) > 0, ifNull(toFloat64OrZero(toString(${resolvedMrpExpr})), 0), 0)`;
+    const webPidCol = !src.isAgg ? (src.f.webPid || 'Web_Pid') : null;
+    const skuMasterJoin = webPidCol
+        ? `LEFT JOIN (SELECT lower(trimBoth(web_pid)) as sku_master_l_pid, any(toFloat64OrZero(toString(mrp))) as sku_master_mrp FROM rb_sku_platform GROUP BY sku_master_l_pid) AS sku_master ON lower(trimBoth(${webPidCol})) = sku_master.sku_master_l_pid`
+        : '';
+    const mrpUnitExpr = webPidCol
+        ? `if(ifNull(sku_master.sku_master_mrp, 0) > 0, sku_master.sku_master_mrp, ${baseMrpExpr})`
+        : baseMrpExpr;
+
+    return {
+        skuMasterJoin,
+        spSelectSql: `SUM(CASE WHEN ${compFlagExpr} = 0 ${resellerCond} THEN ${spUnitExpr} * ${qtyExpr} ELSE 0 END) as ${spAlias}`,
+        mrpSelectSql: `SUM(CASE WHEN ${compFlagExpr} = 0 ${resellerCond} THEN ${mrpUnitExpr} * ${qtyExpr} ELSE 0 END) as ${mrpAlias}`
+    };
+};
 
 /**
  * Shared KPI column generator with change calculations
@@ -2370,23 +2403,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         }
 
         // Process Market Share Data
-        const tier1Cities = [
-            'kolkata', 'mumbai', 'pune', 'chennai', 'delhi', 'lucknow',
-            'gurugram', 'chandigarh', 'hyderabad', 'faridabad', 'bengaluru'
-        ];
-        let hasTier23 = false;
-        if (locationArr && locationArr.length > 0) {
-            hasTier23 = locationArr.some(loc => {
-                const lowerLoc = String(loc).trim().toLowerCase();
-                if (lowerLoc === 'all' || lowerLoc === '' || lowerLoc === 'all india') return false;
-                return !tier1Cities.includes(lowerLoc);
-            });
-        }
-
         const marketShareChart = weekBuckets.map(b => {
-            if (hasTier23) {
-                return { label: b.label, value: 0 };
-            }
             const bStart = dayjs(b.date).startOf('isoWeek');
             const bEnd = dayjs(b.date).endOf('isoWeek');
             let sumMs = 0, count = 0;
@@ -2401,12 +2418,11 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         });
 
         let totalMarketShare = totalMarketShareResult?.avg_market_share !== undefined && totalMarketShareResult?.avg_market_share !== null ? parseFloat(totalMarketShareResult.avg_market_share) : null;
-        if (hasTier23) totalMarketShare = null;
         const formattedMarketShare = totalMarketShare !== null ? totalMarketShare.toFixed(2) + "%" : "N/A";
 
         const prevMarketShareVal = parseFloat(prevMarketShareResult?.avg_ms || 0);
-        const marketShareChange = (totalMarketShare !== null && !hasTier23) ? totalMarketShare - prevMarketShareVal : 0;
-        const marketShareTrendStr = (totalMarketShare !== null && !hasTier23) ? (marketShareChange >= 0 ? "+" : "") + marketShareChange.toFixed(2) + "%" : "N/A";
+        const marketShareChange = totalMarketShare !== null ? totalMarketShare - prevMarketShareVal : 0;
+        const marketShareTrendStr = totalMarketShare !== null ? (marketShareChange >= 0 ? "+" : "") + marketShareChange.toFixed(2) + "%" : "N/A";
 
 
         // Process Availability Data
@@ -2832,7 +2848,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 };
 
                 const calculateConversionLocal = (data) => {
-                    return data.hasPmData ? calculateConversion(data.orders, data.impressions, data.clicks) : null;
+                    return data.hasPmData ? calculateConversion(data.orders, data.impressions, data.clicks, { platform: rawPlatform, table: pmSrc.table }) : null;
                 };
 
                 const calculateAov = (data) => {
@@ -3620,13 +3636,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
 
             // Calculate derived KPIs - Current
             allRoas = allSpend > 0 ? allAdSales / allSpend : 0;
-            allConversion = allClicks > 0 ? (allOrders / allClicks) * 100 : 0;
+            allConversion = calculateConversion(allOrders, allImpressions, allClicks, { platform: platformArr, table: pmSrc.table });
             allCpm = cpmImpressions > 0 ? (cpmSpend / cpmImpressions) * 1000 : 0;
             allCpc = cpcClicks > 0 ? cpcSpend / cpcClicks : 0;
 
             // Calculate derived KPIs - Previous
             prevAllRoas = prevAllSpend > 0 ? prevAllAdSales / prevAllSpend : 0;
-            prevAllConversion = prevAllClicks > 0 ? (prevAllOrders / prevAllClicks) * 100 : 0;
+            prevAllConversion = calculateConversion(prevAllOrders, prevAllImpressions, prevAllClicks, { platform: platformArr, table: pmSrc.table });
             prevAllCpm = prevCpmImpressions > 0 ? (prevCpmSpend / prevCpmImpressions) * 1000 : 0;
             prevAllCpc = prevCpcClicks > 0 ? prevCpcSpend / prevCpcClicks : 0;
 
@@ -3771,8 +3787,8 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 // Calculate ROAS: Total Ad Sales / Total Spend
                 const roas = totalSpend > 0 ? totalAdSales / totalSpend : 0;
 
-                // Calculate Conversion: (Total Orders / Total Clicks) * 100
-                const conversion = calculateConversion(totalOrders, totalImpressions, totalClicks);
+                // Calculate Conversion: (Orders / Clicks) * 100 (or Impressions for Marico BigBasket on 13.232.194.195:8123)
+                const conversion = calculateConversion(totalOrders, totalImpressions, totalClicks, { platform: p.label, table: pmSrc.table });
 
                 // Calculate CPM: (Total Ad Spend / Total Ad Impressions) * 1000
                 const cpm = totalImpressions > 0 ? (totalSpend / totalImpressions) * 1000 : 0;
@@ -3807,7 +3823,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 // Calculate previous period derived metrics from bulk data
                 const prevClicks = metrics.prev.clicks;
                 const prevOrders = metrics.prev.orders;
-                const prevConversion = calculateConversion(prevOrders, prevImpressions, prevClicks);
+                const prevConversion = calculateConversion(prevOrders, prevImpressions, prevClicks, { platform: p.label, table: pmSrc.table });
                 const prevCpm = prevImpressions > 0 ? (prevSpend / prevImpressions) * 1000 : 0;
                 const prevCpc = prevClicks > 0 ? prevSpend / prevClicks : 0;
 
@@ -4133,8 +4149,8 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                     const cpmImpressions = parseFloat(pm.cpm_impressions || 0);
 
                     const moRoas = moSpend > 0 ? moAdSales / moSpend : 0;
-                    // Conversion = (Orders / Clicks) * 100 from rb_pm_olap
-                    const moConversion = moPmClicks > 0 ? (moOrders / moPmClicks) * 100 : 0;
+                    // Conversion = (Orders / Clicks) * 100 from rb_pm_olap (or Impressions for Marico BigBasket on 13.232.194.195:8123)
+                    const moConversion = calculateConversion(moOrders, moImpressions, moPmClicks, { platform: moPlatform, table: pmSrc.table });
                     const moCpm = cpmImpressions > 0 ? (cpmSpend / cpmImpressions) * 1000 : 0;
                     const moCpc = cpcClicks > 0 ? cpcSpend / cpcClicks : 0;
 
@@ -4335,7 +4351,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 const catPmOrders = parseFloat(catPmResult?.total_orders || 0);
                 const catPmImpressions = parseFloat(catPmResult?.total_impressions || 0);
                 const catPmClicks = parseFloat(catPmResult?.total_clicks || 0);
-                const catConversion = catPmClicks > 0 ? (catPmOrders / catPmClicks) * 100 : 0;
+                const catConversion = calculateConversion(catPmOrders, catPmImpressions, catPmClicks, { platform: categoryOverviewPlatform, table: pmSrc.table });
                 const catCpm = catImpressions > 0 ? (catSpend / catImpressions) * 1000 : 0;
                 const catCpc = catPmClicks > 0 ? catSpend / catPmClicks : 0;
 
@@ -4783,10 +4799,12 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             // Conversion
             const currOrders = findMetric(boPmMap, bName, 'total_ad_orders');
             const prevOrders = findMetric(boPrevPmMap, bName, 'total_ad_orders');
+            const currImpressions = findMetric(boPmMap, bName, 'total_ad_impressions');
+            const prevImpressions = findMetric(boPrevPmMap, bName, 'total_ad_impressions');
             const currClicks = findMetric(boPmMap, bName, 'total_ad_clicks');
             const prevClicks = findMetric(boPrevPmMap, bName, 'total_ad_clicks');
-            const currConv = currClicks > 0 ? (currOrders / currClicks) * 100 : 0;
-            const prevConv = prevClicks > 0 ? (prevOrders / prevClicks) * 100 : 0;
+            const currConv = calculateConversion(currOrders, currImpressions, currClicks, { platform: brandsOverviewPlatform, table: pmSrc.table });
+            const prevConv = calculateConversion(prevOrders, prevImpressions, prevClicks, { platform: brandsOverviewPlatform, table: pmSrc.table });
             const convTrend = calcTrendPp(currConv, prevConv);
 
             // Availability
@@ -5105,7 +5123,16 @@ const getChannels = async () => {
         const channelCol = resolveColumn(cols, 'channel');
         const query = `SELECT DISTINCT ${channelCol} AS channel FROM rb_pdp_olap WHERE ${channelCol} IS NOT NULL AND ${channelCol} != '' ORDER BY channel`;
         const results = await queryClickHouse(query);
-        return results.map(r => r.channel).filter(Boolean).sort();
+        const seen = new Set();
+        const deduped = [];
+        for (const r of results) {
+            const ch = r.channel;
+            if (ch && !seen.has(ch.toLowerCase())) {
+                seen.add(ch.toLowerCase());
+                deduped.push(ch);
+            }
+        }
+        return deduped.sort();
     } catch (error) {
         console.error("Error fetching channels from rb_pdp_olap:", error);
         return [];
@@ -6403,6 +6430,7 @@ const getPlatformOverview = async (filters) => {
     const mrpOfftakeExpr = !src.isAgg
         ? `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(sku_master.master_mrp > 0, sku_master.master_mrp, ifNull(${src.f.mrp}, 0)) * ${src.f.qty} ELSE 0 END) as mrp_offtake`
         : `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ifNull(${src.f.mrp}, 0) * ${src.f.qty} ELSE 0 END) as mrp_offtake`;
+    const spOfftakeExpr = `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(${src.f.sellingPrice} > 0, ${src.f.sellingPrice}, 0) * ${src.f.qty} ELSE 0 END) as sp_offtake`;
 
     const { kwTable: kwTableForSov, hasWeightedImp } = await resolveKwTableForSov(momStart.format('YYYY-MM-DD'), endDate.format('YYYY-MM-DD'));
 
@@ -6421,7 +6449,7 @@ const getPlatformOverview = async (filters) => {
                         AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
                         SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
                         AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_selling_price,
-                        AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0, ${src.f.sellingPriceRaw}, NULL)) * SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ${src.f.qty} ELSE 0 END) as sp_offtake,
+                        ${spOfftakeExpr},
                         ${mrpOfftakeExpr}
                     FROM ${src.table}
                     ${skuMasterJoin}
@@ -6442,7 +6470,7 @@ const getPlatformOverview = async (filters) => {
                         AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
                         SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
                         AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_selling_price,
-                        AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0, ${src.f.sellingPriceRaw}, NULL)) * SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ${src.f.qty} ELSE 0 END) as sp_offtake,
+                        ${spOfftakeExpr},
                         ${mrpOfftakeExpr}
                     FROM ${src.table}
                     ${skuMasterJoin}
@@ -6932,6 +6960,7 @@ const getPlatformOverview = async (filters) => {
     const allMrpOfftakeExpr = !src.isAgg
         ? `SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(sku_master.master_mrp > 0, sku_master.master_mrp, ifNull(${src.f.mrp}, 0)) * ${src.f.quantitySold} ELSE 0 END) as total_mrp_offtake`
         : `SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ifNull(${src.f.mrp}, 0) * ${src.f.quantitySold} ELSE 0 END) as total_mrp_offtake`;
+    const allSpOfftakeExpr = `SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(${src.f.sellingPrice} > 0, ${src.f.sellingPrice}, 0) * ${src.f.qty} ELSE 0 END) as total_sp_offtake`;
 
     const [allMetricsResult, prevAllMetricsResult, allPmMetricsResult, prevAllPmMetricsResult] = await Promise.all([
         queryClickHouse(`
@@ -6945,7 +6974,7 @@ const getPlatformOverview = async (filters) => {
                         AVG(if(${src.f.compFlag} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                         AVG(if(${src.f.compFlag} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_pct,
                         SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
-                        AVG(if(${src.f.compFlag} = 0 AND ${src.f.sellingPriceRaw} > 0, ${src.f.sellingPriceRaw}, NULL)) * SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ${src.f.quantitySold} ELSE 0 END) as total_sp_offtake,
+                        ${allSpOfftakeExpr},
                         ${allMrpOfftakeExpr}
                     FROM ${src.table}
                     ${skuMasterJoin}
@@ -6962,7 +6991,7 @@ const getPlatformOverview = async (filters) => {
                         AVG(if(${src.f.compFlag} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                         AVG(if(${src.f.compFlag} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_pct,
                         SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
-                        AVG(if(${src.f.compFlag} = 0 AND ${src.f.sellingPriceRaw} > 0, ${src.f.sellingPriceRaw}, NULL)) * SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ${src.f.quantitySold} ELSE 0 END) as total_sp_offtake,
+                        ${allSpOfftakeExpr},
                         ${allMrpOfftakeExpr}
                     FROM ${src.table}
                     ${skuMasterJoin}
@@ -7618,6 +7647,8 @@ const getMonthOverview = async (filters) => {
 
     const { kwTable: kwTableForSov, hasWeightedImp } = await resolveKwTableForSov(fetchStartDate.format('YYYY-MM-DD'), endDate.format('YYYY-MM-DD'));
 
+    const { skuMasterJoin: moSkuMasterJoin, spSelectSql: moSpSelectSql, mrpSelectSql: moMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoMonth, { useCompFlagMapping: false });
+
     // ⚡ OPTIMIZED: Run all queries in PARALLEL with ClickHouse
     const [monthlyData, monthlyPmData, sosNumMonth, sosDenomMonth, msMonthData, catSizeMonth, adSovNumMonth, adSovDenomMonth, orgSovNumMonth, orgSovDenomMonth, sovNumMonth, sovDenomMonth] = await Promise.all([
         queryClickHouse(`
@@ -7635,8 +7666,11 @@ const getMonthOverview = async (filters) => {
                         AVG(if(${src.f.deliveryDays} IS NOT NULL, toFloat64OrNull(toString(${src.f.deliveryDays})), NULL)) as avg_delivery_days,
                         AVG(if(${src.f.compFlag} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                         AVG(if(${src.f.compFlag} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-                        SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
+                        SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+                        ${moSpSelectSql},
+                        ${moMrpSelectSql}
                     FROM ${src.table}
+                    ${moSkuMasterJoin}
                     WHERE ${moConds}
                     GROUP BY formatDateTime(toDate(${src.f.date}), '%Y-%m-01')
                 `),
@@ -7799,6 +7833,8 @@ const getMonthOverview = async (filters) => {
 
         const offtake = hasPdp ? parseFloat(data.total_sales || 0) : null;
         const offtakeUnits = hasPdp ? parseFloat(data.total_qty || 0) : null;
+        const spOfftake = hasPdp ? parseFloat(data.total_sp_offtake || 0) : null;
+        const mrpOfftake = hasPdp ? parseFloat(data.total_mrp_offtake || 0) : null;
         const spend = hasPm ? parseFloat(pmData.total_spend || 0) : null;
         const adSales = hasPm ? parseFloat(pmData.total_Ad_sales || 0) : null;
         const inorgUnits = hasPm ? parseFloat(pmData.total_orders || 0) : null;
@@ -7813,7 +7849,8 @@ const getMonthOverview = async (filters) => {
         const wtOsa = (availability !== null && listingPercent !== null) ? (availability * listingPercent) / 100 : null;
         const wtDiscount = hasPdp ? parseFloat(data.my_wt_discount || 0) : null;
         const roas = hasPm ? (spend > 0 ? adSales / spend : null) : null;
-        const conversion = hasPm ? calculateConversion(orders, impressions, clicks) : null;
+        const moConvOpts = { platform: moPlatform, table: pmSrc.table };
+        const conversion = hasPm ? calculateConversion(orders, impressions, clicks, moConvOpts) : null;
         const cpcSpend = hasPm ? parseFloat(pmData.cpc_spend || 0) : 0;
         const cpcClicks = hasPm ? parseFloat(pmData.cpc_clicks || 0) : 0;
         const cpmSpend = hasPm ? parseFloat(pmData.cpm_spend || 0) : 0;
@@ -7843,6 +7880,8 @@ const getMonthOverview = async (filters) => {
 
         const prevOfftake = prevHasPdp ? parseFloat(prevData.total_sales || 0) : null;
         const prevOfftakeUnits = prevHasPdp ? parseFloat(prevData.total_qty || 0) : null;
+        const prevSpOfftake = prevHasPdp ? parseFloat(prevData.total_sp_offtake || 0) : null;
+        const prevMrpOfftake = prevHasPdp ? parseFloat(prevData.total_mrp_offtake || 0) : null;
         const prevSpend = prevHasPm ? parseFloat(prevPmData.total_spend || 0) : null;
         const prevAdSales = prevHasPm ? parseFloat(prevPmData.total_Ad_sales || 0) : null;
         const prevInorgUnits = prevHasPm ? parseFloat(prevPmData.total_orders || 0) : null;
@@ -7857,7 +7896,9 @@ const getMonthOverview = async (filters) => {
         const prevWtOsa = (prevAvailability !== null && prevListingPercent !== null) ? (prevAvailability * prevListingPercent) / 100 : null;
         const prevWtDiscount = prevHasPdp ? parseFloat(prevData.my_wt_discount || 0) : null;
         const prevRoas = prevHasPm ? (prevSpend > 0 ? prevAdSales / prevSpend : null) : null;
-        const prevConversion = prevHasPm ? (prevClicks > 0 ? (prevOrders / prevClicks) * 100 : null) : null;
+        const prevUseImpConv = shouldUseImpressionsConversion(moConvOpts);
+        const prevConversionDenom = prevUseImpConv ? prevImpressions : prevClicks;
+        const prevConversion = prevHasPm ? (prevConversionDenom > 0 ? calculateConversion(prevOrders, prevImpressions, prevClicks, moConvOpts) : null) : null;
         const prevCpcSpend = prevHasPm ? parseFloat(prevPmData.cpc_spend || 0) : 0;
         const prevCpcClicks = prevHasPm ? parseFloat(prevPmData.cpc_clicks || 0) : 0;
         const prevCpmSpend = prevHasPm ? parseFloat(prevPmData.cpm_spend || 0) : 0;
@@ -7919,8 +7960,8 @@ const getMonthOverview = async (filters) => {
             type: bucket.label,
             logo: "https://cdn-icons-png.flaticon.com/512/2693/2693507.png",
             columns: generateKpiColumns({
-                offtake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? (catSizeMonthMap.get(monthKey) ?? null) : null, adSov, organicSov, buyBoxPct, deliveryTime,
-                prevOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? (catSizeMonthMap.get(prevMonthKey) ?? null) : null, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
+                offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? (catSizeMonthMap.get(monthKey) ?? null) : null, adSov, organicSov, buyBoxPct, deliveryTime,
+                prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? (catSizeMonthMap.get(prevMonthKey) ?? null) : null, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
                 offtakeUnits, inorgUnits, prevOfftakeUnits, prevInorgUnits
             })
         };
@@ -8168,6 +8209,8 @@ const getCategoryOverview = async (filters) => {
         }
     }
 
+    const { skuMasterJoin: catSkuMasterJoin, spSelectSql: catSpSelectSql, mrpSelectSql: catMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoCat, { useCompFlagMapping: true });
+
     // ⚡ RUN ALL QUERIES IN PARALLEL
     const [
         distinctCategories,
@@ -8177,12 +8220,12 @@ const getCategoryOverview = async (filters) => {
     ] = await Promise.all([
         // Query 1: Distinct categories
         queryClickHouse(`
-            SELECT DISTINCT ${src.isAgg ? 'category' : src.f.category} as category
+            SELECT DISTINCT lower(${src.isAgg ? 'category' : src.f.category}) as category
             FROM ${src.table}
             WHERE ${buildCatConds(startDate, endDate)} AND ${src.isAgg ? 'category' : PRODUCT_CATEGORY_SQL} != 'Others'
         `),
         // Metrics
-        queryClickHouse(`SELECT ${src.isAgg ? 'category' : PRODUCT_CATEGORY_SQL} as Category,
+        queryClickHouse(`SELECT lower(${src.isAgg ? 'category' : PRODUCT_CATEGORY_SQL}) as Category,
             SUM(${drlResellerInfoCat.pdpOfftakeCond ? `CASE WHEN ${drlResellerInfoCat.pdpOfftakeCond} THEN ifNull(toFloat64OrZero(toString(${src.f.sales})), 0) ELSE 0 END` : `ifNull(toFloat64OrZero(toString(${src.f.sales})), 0)`}) as total_sales,
             SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfoCat.pdpOfftakeCond ? `AND ${drlResellerInfoCat.pdpOfftakeCond}` : ''} THEN ifNull(toFloat64OrZero(toString(${src.f.qty})), 0) ELSE 0 END) as total_qty,
             SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ifNull(toFloat64OrZero(toString(${src.f.neno})), 0) ELSE 0 END) as total_neno,
@@ -8195,9 +8238,11 @@ const getCategoryOverview = async (filters) => {
             AVG(if(${src.f.deliveryDays} IS NOT NULL, toFloat64OrNull(toString(${src.f.deliveryDays})), NULL)) as avg_delivery_days,
             AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
             AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-            SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
-        FROM ${src.table} WHERE ${buildCatConds(startDate, endDate)} GROUP BY Category`),
-        queryClickHouse(`SELECT ${src.isAgg ? 'category' : PRODUCT_CATEGORY_SQL} as Category,
+            SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+            ${catSpSelectSql},
+            ${catMrpSelectSql}
+        FROM ${src.table} ${catSkuMasterJoin} WHERE ${buildCatConds(startDate, endDate)} GROUP BY Category`),
+        queryClickHouse(`SELECT lower(${src.isAgg ? 'category' : PRODUCT_CATEGORY_SQL}) as Category,
             SUM(${drlResellerInfoCat.pdpOfftakeCond ? `CASE WHEN ${drlResellerInfoCat.pdpOfftakeCond} THEN ifNull(toFloat64OrZero(toString(${src.f.sales})), 0) ELSE 0 END` : `ifNull(toFloat64OrZero(toString(${src.f.sales})), 0)`}) as total_sales,
             SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfoCat.pdpOfftakeCond ? `AND ${drlResellerInfoCat.pdpOfftakeCond}` : ''} THEN ifNull(toFloat64OrZero(toString(${src.f.qty})), 0) ELSE 0 END) as total_qty,
             SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ifNull(toFloat64OrZero(toString(${src.f.neno})), 0) ELSE 0 END) as total_neno,
@@ -8210,8 +8255,10 @@ const getCategoryOverview = async (filters) => {
             AVG(if(${src.f.deliveryDays} IS NOT NULL, toFloat64OrNull(toString(${src.f.deliveryDays})), NULL)) as avg_delivery_days,
             AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
             AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-            SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
-        FROM ${src.table} WHERE ${buildCatConds(momStart, momEnd)} GROUP BY Category`),
+            SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+            ${catSpSelectSql},
+            ${catMrpSelectSql}
+        FROM ${src.table} ${catSkuMasterJoin} WHERE ${buildCatConds(momStart, momEnd)} GROUP BY Category`),
         // Marketing Metrics from PM table
         queryClickHouse(`SELECT ${pmSrc.f.category} as Category,
             SUM(${pmSrc.f.spend}) as total_spend,
@@ -8443,6 +8490,8 @@ const getCategoryOverview = async (filters) => {
 
         const offtake = hasPdp ? parseFloat(curr.total_sales || 0) : null;
         const offtakeUnits = hasPdp ? parseFloat(curr.total_qty || 0) : null;
+        const spOfftake = hasPdp ? parseFloat(curr.total_sp_offtake || 0) : null;
+        const mrpOfftake = hasPdp ? parseFloat(curr.total_mrp_offtake || 0) : null;
         const spend = hasPm ? parseFloat(currPmRaw.total_spend || 0) : null;
         const adSales = hasPm ? parseFloat(currPmRaw.total_Ad_sales || 0) : null;
         const clicks = hasPm ? parseFloat(currPmRaw.total_clicks || 0) : null;
@@ -8471,6 +8520,8 @@ const getCategoryOverview = async (filters) => {
         // Previous
         const prevOfftake = prevHasPdp ? parseFloat(prev.total_sales || 0) : null;
         const prevOfftakeUnits = prevHasPdp ? parseFloat(prev.total_qty || 0) : null;
+        const prevSpOfftake = prevHasPdp ? parseFloat(prev.total_sp_offtake || 0) : null;
+        const prevMrpOfftake = prevHasPdp ? parseFloat(prev.total_mrp_offtake || 0) : null;
         const prevSpend = prevHasPm ? parseFloat(prevPmRaw.total_spend || 0) : null;
         const prevAdSales = prevHasPm ? parseFloat(prevPmRaw.total_Ad_sales || 0) : null;
         const prevOrders = prevHasPm ? parseFloat(prevPmRaw.total_orders || 0) : null;
@@ -8535,8 +8586,8 @@ const getCategoryOverview = async (filters) => {
             type: catName,
             logo: "https://cdn-icons-png.flaticon.com/512/2693/2693507.png",
             columns: generateKpiColumns({
-                offtake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: currCatSizeAbsolute, adSov, organicSov, buyBoxPct, deliveryTime,
-                prevOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevCatSizeAbsolute, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
+                offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: currCatSizeAbsolute, adSov, organicSov, buyBoxPct, deliveryTime,
+                prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevCatSizeAbsolute, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
                 offtakeUnits, inorgUnits: orders, prevOfftakeUnits, prevInorgUnits: prevOrders
             })
 
@@ -8734,6 +8785,8 @@ const getBrandsOverview = async (filters) => {
     const currSosConds = buildSosBrandConds(startDate, endDate);
     const prevSosConds = buildSosBrandConds(momStart, momEnd);
 
+    const { skuMasterJoin: brandSkuMasterJoin, spSelectSql: brandSpSelectSql, mrpSelectSql: brandMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoBrand, { useCompFlagMapping: false });
+
     // ⚡ RUN ALL QUERIES IN PARALLEL
     const [
         distinctBrands,
@@ -8762,8 +8815,10 @@ const getBrandsOverview = async (filters) => {
             AVG(if(${src.f.deliveryDays} IS NOT NULL, toFloat64OrNull(toString(${src.f.deliveryDays})), NULL)) as avg_delivery_days,
             AVG(if(${src.f.compFlag} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
             AVG(if(${src.f.compFlag} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-            SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
-        FROM ${src.table} WHERE ${buildBrandConds(startDate, endDate)} AND ${src.f.compFlag} = 0 GROUP BY Brand`),
+            SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+            ${brandSpSelectSql},
+            ${brandMrpSelectSql}
+        FROM ${src.table} ${brandSkuMasterJoin} WHERE ${buildBrandConds(startDate, endDate)} AND ${src.f.compFlag} = 0 GROUP BY Brand`),
         queryClickHouse(`SELECT ${src.f.brand} as Brand,
             SUM(${drlResellerInfoBrand.pdpOfftakeCond ? `CASE WHEN ${drlResellerInfoBrand.pdpOfftakeCond} THEN ifNull(toFloat64OrZero(toString(${src.f.sales})), 0) ELSE 0 END` : `ifNull(toFloat64OrZero(toString(${src.f.sales})), 0)`}) as total_sales,
             SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfoBrand.pdpOfftakeCond ? `AND ${drlResellerInfoBrand.pdpOfftakeCond}` : ''} THEN ifNull(toFloat64OrZero(toString(${src.f.qty})), 0) ELSE 0 END) as total_qty,
@@ -8777,8 +8832,10 @@ const getBrandsOverview = async (filters) => {
             AVG(if(${src.f.deliveryDays} IS NOT NULL, toFloat64OrNull(toString(${src.f.deliveryDays})), NULL)) as avg_delivery_days,
             AVG(if(${src.f.compFlag} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
             AVG(if(${src.f.compFlag} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-            SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
-        FROM ${src.table} WHERE ${buildBrandConds(momStart, momEnd)} AND ${src.f.compFlag} = 0 GROUP BY Brand`),
+            SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlag} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+            ${brandSpSelectSql},
+            ${brandMrpSelectSql}
+        FROM ${src.table} ${brandSkuMasterJoin} WHERE ${buildBrandConds(momStart, momEnd)} AND ${src.f.compFlag} = 0 GROUP BY Brand`),
         // Marketing Metrics from PM table
         queryClickHouse(`SELECT ${pmSrc.f.brand} as Brand,
             SUM(${pmSrc.f.spend}) as total_spend,
@@ -9036,6 +9093,8 @@ const getBrandsOverview = async (filters) => {
 
         const offtake = hasPdp ? parseFloat(curr.total_sales || 0) : null;
         const offtakeUnits = hasPdp ? parseFloat(curr.total_qty || 0) : null;
+        const spOfftake = hasPdp ? parseFloat(curr.total_sp_offtake || 0) : null;
+        const mrpOfftake = hasPdp ? parseFloat(curr.total_mrp_offtake || 0) : null;
         const spend = hasPm ? parseFloat(currPmRaw.total_spend || 0) : null;
         const adSales = hasPm ? parseFloat(currPmRaw.total_Ad_sales || 0) : null;
         const orders = hasPm ? parseFloat(currPmRaw.total_orders || 0) : null;
@@ -9047,8 +9106,11 @@ const getBrandsOverview = async (filters) => {
         // Buy Box %: ((SUM(buy_box_neno_osa)*1.0) / SUM(deno_osa)) * 100
         const buyBoxPct = hasPdp ? (parseFloat(curr.total_deno || 0) > 0 ? (parseFloat(curr.total_buy_box_neno || 0) * 1.0 / parseFloat(curr.total_deno)) * 100 : null) : null;
         const deliveryTime = hasPdp ? (parseFloat(curr.avg_delivery_days || null)) : null;
+        const boConvOpts = { platform: boPlatform, table: pmSrc.table };
+        const boUseImpConv = shouldUseImpressionsConversion(boConvOpts);
         const roas = hasPm ? (spend > 0 ? adSales / spend : null) : null;
-        const conversion = hasPm ? (clicks > 0 ? (orders / clicks) * 100 : null) : null;
+        const conversionDenom = boUseImpConv ? impressions : clicks;
+        const conversion = hasPm ? (conversionDenom > 0 ? calculateConversion(orders, impressions, clicks, boConvOpts) : null) : null;
         const cpm = hasPm ? (impressions > 0 ? (spend / impressions) * 1000 : null) : null;
         const cpc = hasPm ? (clicks > 0 ? spend / clicks : null) : null;
         const asp = hasPdp ? parseFloat(curr.avg_asp || 0) : null;
@@ -9070,6 +9132,8 @@ const getBrandsOverview = async (filters) => {
         // Previous
         const prevOfftake = prevHasPdp ? parseFloat(prev.total_sales || 0) : null;
         const prevOfftakeUnits = prevHasPdp ? parseFloat(prev.total_qty || 0) : null;
+        const prevSpOfftake = prevHasPdp ? parseFloat(prev.total_sp_offtake || 0) : null;
+        const prevMrpOfftake = prevHasPdp ? parseFloat(prev.total_mrp_offtake || 0) : null;
         const prevSpend = prevHasPm ? parseFloat(prevPmRaw.total_spend || 0) : null;
         const prevAdSales = prevHasPm ? parseFloat(prevPmRaw.total_Ad_sales || 0) : null;
         const prevOrders = prevHasPm ? parseFloat(prevPmRaw.total_orders || 0) : null;
@@ -9082,7 +9146,8 @@ const getBrandsOverview = async (filters) => {
         const prevBuyBoxPct = prevHasPdp ? (parseFloat(prev.total_deno || 0) > 0 ? (parseFloat(prev.total_buy_box_neno || 0) * 1.0 / parseFloat(prev.total_deno)) * 100 : null) : null;
         const prevDeliveryTime = prevHasPdp ? (parseFloat(prev.avg_delivery_days || null)) : null;
         const prevRoas = prevHasPm ? (prevSpend > 0 ? prevAdSales / prevSpend : null) : null;
-        const prevConversion = prevHasPm ? (prevClicks > 0 ? (prevOrders / prevClicks) * 100 : null) : null;
+        const prevConversionDenom = boUseImpConv ? prevImpressions : prevClicks;
+        const prevConversion = prevHasPm ? (prevConversionDenom > 0 ? calculateConversion(prevOrders, prevImpressions, prevClicks, boConvOpts) : null) : null;
         const prevCpm = prevHasPm ? (prevImpressions > 0 ? (prevSpend / prevImpressions) * 1000 : null) : null;
         const prevCpc = prevHasPm ? (prevClicks > 0 ? prevSpend / prevClicks : null) : null;
         const prevAsp = prevHasPdp ? parseFloat(prev.avg_asp || 0) : null;
@@ -9124,8 +9189,8 @@ const getBrandsOverview = async (filters) => {
             type: "Brand",
             logo: brandImageMap.get(brandKey) || null,
             columns: generateKpiColumns({
-                offtake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? currBrandCatSize : null, adSov, organicSov, buyBoxPct, deliveryTime,
-                prevOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? prevBrandCatSize : null, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
+                offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? currBrandCatSize : null, adSov, organicSov, buyBoxPct, deliveryTime,
+                prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? prevBrandCatSize : null, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
                 offtakeUnits: offtakeUnits, inorgUnits: orders, prevOfftakeUnits: prevOfftakeUnits, prevInorgUnits: prevOrders
             })
         };
@@ -9896,8 +9961,10 @@ const getKpiTrends = async (filters) => {
         // 2. Inorganic Sales (Ad Sales) - Absolute value as requested
         const inorganicSales = effectiveAdSales;
 
-        // 3. Conversion (Orders / Clicks * 100)
-        const conversion = calculateConversion(effectiveAdOrders, effectiveAdImpressions, effectiveAdClicks);
+        // 3. Conversion (Orders / Clicks * 100; Impressions for Marico BigBasket on 13.232.194.195:8123 when reading rb_pm_olap)
+        const trendConvPlatform = (dimension === 'platform' && dimensionValue && dimensionValue !== 'All') ? dimensionValue : platform;
+        const useImpConversion = !usePdpForPmKpis && shouldUseImpressionsConversion({ platform: trendConvPlatform, table: pmSrc.table });
+        const conversion = calculateConversion(effectiveAdOrders, effectiveAdImpressions, effectiveAdClicks, useImpConversion);
 
         // 4. ROAS (Ad Sales / Ad Spend)
         const roas = effectiveAdSpend > 0 ? effectiveAdSales / effectiveAdSpend : 0;
@@ -9932,7 +9999,7 @@ const getKpiTrends = async (filters) => {
             // Core 5 KPIs (Performance Matrix)
             ShareOfSearch: valIfData(hasSosFinalData, hasSosBucketData, parseFloat(shareOfSearch.toFixed(2))),
             InorganicSales: valIfData(hasPmAdSalesData, effectivePmBucketData, parseFloat(inorganicSales.toFixed(2))),
-            Conversion: valIfData(hasPmOrdersData && hasPmClicksData, effectivePmBucketData, parseFloat(conversion.toFixed(2))),
+            Conversion: valIfData(hasPmOrdersData && (useImpConversion ? hasPmImpressionsData : hasPmClicksData), effectivePmBucketData, parseFloat(conversion.toFixed(2))),
             Roas: valIfData(hasPmAdSalesData && hasPmSpendData, effectivePmBucketData, parseFloat(roas.toFixed(2))),
             BmiSalesRatio: valIfData(hasPmSpendData && hasOfftakesData, effectivePmBucketData && hasPdpBucketData, parseFloat(bmiSalesRatio.toFixed(2))),
             // Extended KPIs (Platform/Month/Category/Brand pages)
@@ -12155,20 +12222,33 @@ const getDarkStoreCount = async (filters = {}) => {
             });
         });
 
-        // Build response
+        // Build response (DRL DB overrides platform-level total dark store counts only; city breakdown stays live)
+        const isDrl = String(getCurrentDbName() || '').trim().toLowerCase() === 'drl';
+        const getDrlPlatformTotal = (platformName) => {
+            if (!isDrl || !platformName) return null;
+            const norm = String(platformName).trim().toLowerCase();
+            if (norm === 'blinkit') return 2856;
+            if (norm === 'zepto') return 1483;
+            if (norm === 'instamart' || norm === 'swiggy instamart') return 1308;
+            return null;
+        };
+
         let totalCount = 0;
-        const byPlatform = (platformResults || []).map(row => {
-            const total = parseInt(row.total) || 0;
-            totalCount += total;
-            return {
-                platform: row.platform,
-                total,
-                listed: parseInt(row.listed) || 0,
-                newTotal: parseInt(row.new_total) || 0,
-                newListed: parseInt(row.new_listed) || 0,
-                cities: cityMap[row.platform] || [],
-            };
-        });
+        const byPlatform = (platformResults || [])
+            .map(row => {
+                const drlOverride = getDrlPlatformTotal(row.platform);
+                const total = drlOverride !== null ? drlOverride : (parseInt(row.total) || 0);
+                totalCount += total;
+                return {
+                    platform: row.platform,
+                    total,
+                    listed: parseInt(row.listed) || 0,
+                    newTotal: parseInt(row.new_total) || 0,
+                    newListed: parseInt(row.new_listed) || 0,
+                    cities: cityMap[row.platform] || [],
+                };
+            })
+            .sort((a, b) => b.total - a.total);
 
         console.log(`[getDarkStoreCount] Total: ${totalCount}, Platforms: ${byPlatform.length}`);
 
@@ -13176,7 +13256,12 @@ const getRcaData = async (filters = {}) => {
                     if (cat.includes('organic') && cat.includes('impression')) return parseFloat(obj.organic_impressions || 0);
                     if (cat.includes('ad') && cat.includes('impression')) return parseFloat(obj.impressions || 0);
                     if (cat.includes('impression')) return parseFloat(obj.impressions || 0) + parseFloat(obj.organic_impressions || 0);
-                    if (cat.includes('conversion') || cat.includes('cvr')) return calculateConversion(obj.orders, obj.impressions, obj.clicks);
+                    if (cat.includes('conversion') || cat.includes('cvr')) {
+                        return calculateConversion(obj.orders, obj.impressions, obj.clicks, {
+                            platform,
+                            table: drilldownLevel === 'keyword' ? 'rb_pm_olap' : src.table
+                        });
+                    }
                     if (cat.includes('keyword')) return (obj.deno > 0 ? (obj.neno / obj.deno) * 100 : 0);
                     if (cat.includes('osa')) return (obj.deno > 0 ? (obj.neno / obj.deno) * 100 : 0);
                     if (cat.includes('listing')) return parseFloat(obj.avg_listing_pct || 0);
@@ -13979,6 +14064,8 @@ const getSkuOverview = async (filters) => {
     const currSosSkuConds = buildSosSkuConds(startDate, endDate);
     const prevSosSkuConds = buildSosSkuConds(prevStartDate, prevEndDate);
 
+    const { skuMasterJoin: skuTabMasterJoin, spSelectSql: skuSpSelectSql, mrpSelectSql: skuMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoSku, { useCompFlagMapping: true });
+
     // Query SKU metrics for both periods
     const results = await Promise.all([
         queryClickHouse(`
@@ -14001,9 +14088,12 @@ const getSkuOverview = async (filters) => {
                 AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                 AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
                 SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+                ${skuSpSelectSql},
+                ${skuMrpSelectSql},
                 any(${src.isAgg ? 'brand' : 'Brand'}) as brand_name,
                 any(${src.isAgg ? 'sku_code' : 'Web_Pid'}) as web_pid
             FROM ${src.table}
+            ${skuTabMasterJoin}
             WHERE ${currSkuConds} AND ${src.isAgg ? 'brand' : 'Product'} IS NOT NULL AND ${src.isAgg ? 'brand' : 'Product'} != ''
             GROUP BY Product
             HAVING (total_sales > 0 OR total_neno > 0 OR total_deno > 0 OR total_spend > 0)
@@ -14028,8 +14118,11 @@ const getSkuOverview = async (filters) => {
                 AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.deliveryDays} IS NOT NULL, toFloat64OrNull(toString(${src.f.deliveryDays})), NULL)) as avg_delivery_days,
                 AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                 AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
+                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+                ${skuSpSelectSql},
+                ${skuMrpSelectSql}
             FROM ${src.table}
+            ${skuTabMasterJoin}
             WHERE ${prevSkuConds} AND ${src.isAgg ? 'brand' : 'Product'} IS NOT NULL AND ${src.isAgg ? 'brand' : 'Product'} != ''
             GROUP BY Product
         `),
@@ -14250,6 +14343,8 @@ const getSkuOverview = async (filters) => {
         // Current Metrics
         const offtake = hasPdp ? parseFloat(data.total_sales || 0) : null;
         const offtakeUnits = hasPdp ? parseFloat(data.total_qty || 0) : null;
+        const spOfftake = hasPdp ? parseFloat(data.total_sp_offtake || 0) : null;
+        const mrpOfftake = hasPdp ? parseFloat(data.total_mrp_offtake || 0) : null;
         const spend = hasPm ? parseFloat(data.total_spend || 0) : null;
         const adSales = hasPm ? parseFloat(data.total_Ad_sales || 0) : null;
         const clicks = hasPm ? parseFloat(data.total_clicks || 0) : null;
@@ -14282,6 +14377,8 @@ const getSkuOverview = async (filters) => {
         // Previous Metrics
         const prevOfftake = prevHasPdp ? parseFloat(prevData.total_sales || 0) : null;
         const prevOfftakeUnits = prevHasPdp ? parseFloat(prevData.total_qty || 0) : null;
+        const prevSpOfftake = prevHasPdp ? parseFloat(prevData.total_sp_offtake || 0) : null;
+        const prevMrpOfftake = prevHasPdp ? parseFloat(prevData.total_mrp_offtake || 0) : null;
         const prevSpend = prevHasPm ? parseFloat(prevData.total_spend || 0) : null;
         const prevAdSales = prevHasPm ? parseFloat(prevData.total_Ad_sales || 0) : null;
         const prevClicks = prevHasPm ? parseFloat(prevData.total_clicks || 0) : null;
@@ -14343,8 +14440,8 @@ const getSkuOverview = async (filters) => {
             page_url: (dataRaw.web_pid && skuUrlMap[String(dataRaw.web_pid).toLowerCase()]) || null,
             offtakeShare: offtakeShare,
             columns: generateKpiColumns({
-                offtake, availability, wtOsa, listingPercent, sos, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? currSkuCategorySize : null, adSov, organicSov, buyBoxPct, deliveryTime,
-                prevOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? prevSkuCategorySize : null, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
+                offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? currSkuCategorySize : null, adSov, organicSov, buyBoxPct, deliveryTime,
+                prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? prevSkuCategorySize : null, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
                 offtakeUnits, inorgUnits: orders, prevOfftakeUnits, prevInorgUnits: prevOrders
             })
         };
@@ -14519,6 +14616,8 @@ const getCityOverview = async (filters) => {
     const currPmCityConds = buildPmCityConds(startDate, endDate);
     const prevPmCityConds = buildPmCityConds(prevStartDate, prevEndDate);
 
+    const { skuMasterJoin: citySkuMasterJoin, spSelectSql: citySpSelectSql, mrpSelectSql: cityMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoCity, { useCompFlagMapping: true });
+
     // Query City metrics for both periods + Pan India overall totals
     const results = await Promise.all([
         queryClickHouse(`
@@ -14538,8 +14637,11 @@ const getCityOverview = async (filters) => {
                 SUM(CASE WHEN ${src.f.compFlagMapping} = 1 THEN ${src.f.actualSales} ELSE 0 END) as comp_actual_sales,
                 AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                 AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
+                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+                ${citySpSelectSql},
+                ${cityMrpSelectSql}
             FROM ${src.table}
+            ${citySkuMasterJoin}
             WHERE ${currCityConds} AND ${src.isAgg ? 'location' : 'Location'} IS NOT NULL AND ${src.isAgg ? 'location' : 'Location'} != ''
             GROUP BY Location
             ORDER BY total_sales DESC
@@ -14562,8 +14664,11 @@ const getCityOverview = async (filters) => {
                 SUM(CASE WHEN ${src.f.compFlagMapping} = 1 THEN ${src.f.actualSales} ELSE 0 END) as comp_actual_sales,
                 AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                 AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
+                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+                ${citySpSelectSql},
+                ${cityMrpSelectSql}
             FROM ${src.table}
+            ${citySkuMasterJoin}
             WHERE ${prevCityConds} AND ${src.isAgg ? 'location' : 'Location'} IS NOT NULL AND ${src.isAgg ? 'location' : 'Location'} != ''
             GROUP BY Location
         `),
@@ -14624,8 +14729,11 @@ const getCityOverview = async (filters) => {
                 SUM(CASE WHEN ${src.f.compFlagMapping} = 1 THEN ${src.f.actualSales} ELSE 0 END) as comp_actual_sales,
                 AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                 AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
+                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+                ${citySpSelectSql},
+                ${cityMrpSelectSql}
             FROM ${src.table}
+            ${citySkuMasterJoin}
             WHERE ${currCityConds} AND ${src.isAgg ? 'location' : 'Location'} IS NOT NULL AND ${src.isAgg ? 'location' : 'Location'} != ''
         `),
         queryClickHouse(`
@@ -14645,8 +14753,11 @@ const getCityOverview = async (filters) => {
                 SUM(CASE WHEN ${src.f.compFlagMapping} = 1 THEN ${src.f.actualSales} ELSE 0 END) as comp_actual_sales,
                 AVG(if(${src.f.compFlagMapping} = 0 AND ${src.f.sellingPriceRaw} > 0 AND ${src.f.neno} > 0, ${src.f.sellingPriceRaw}, NULL)) as avg_asp,
                 AVG(if(${src.f.compFlagMapping} = 0, ${src.f.listingPercent}, NULL)) as avg_listing_percent,
-                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount
+                SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ((${src.f.mrp} - ${src.f.sellingPrice}) / NULLIF(${src.f.mrp}, 0)) * ${src.f.sales} ELSE 0 END) / NULLIF(SUM(CASE WHEN ${src.f.compFlagMapping} = 0 THEN ${src.f.sales} ELSE 0 END), 0) * 100 as my_wt_discount,
+                ${citySpSelectSql},
+                ${cityMrpSelectSql}
             FROM ${src.table}
+            ${citySkuMasterJoin}
             WHERE ${prevCityConds} AND ${src.isAgg ? 'location' : 'Location'} IS NOT NULL AND ${src.isAgg ? 'location' : 'Location'} != ''
         `),
         queryClickHouse(`
@@ -14783,6 +14894,8 @@ const getCityOverview = async (filters) => {
 
     const allOfftake = parseFloat(allPdpCurr.total_sales || 0);
     const allOfftakeUnits = parseFloat(allPdpCurr.total_qty || 0);
+    const allSpOfftake = allPdpCurrRes?.length > 0 ? parseFloat(allPdpCurr.total_sp_offtake || 0) : null;
+    const allMrpOfftake = allPdpCurrRes?.length > 0 ? parseFloat(allPdpCurr.total_mrp_offtake || 0) : null;
     const allSpend = parseFloat(allPmCurr.total_spend || 0);
     const allAdSales = parseFloat(allPmCurr.total_Ad_sales || 0);
     const allClicks = parseFloat(allPmCurr.total_clicks || 0);
@@ -14793,7 +14906,7 @@ const getCityOverview = async (filters) => {
 
     const allAvailability = allDeno > 0 ? (allNeno / allDeno) * 100 : null;
     const allRoas = allSpend > 0 ? allAdSales / allSpend : null;
-    const allConversion = calculateConversion(allOrders, allImpressions, allClicks);
+    const allConversion = calculateConversion(allOrders, allImpressions, allClicks, { platform: cityPlatform, table: pmSrc.table });
     const allCpm = allImpressions > 0 ? (allSpend / allImpressions) * 1000 : null;
     const allCpc = allClicks > 0 ? allSpend / allClicks : null;
 
@@ -14823,6 +14936,8 @@ const getCityOverview = async (filters) => {
 
     const prevAllOfftake = parseFloat(allPdpPrev.total_sales || 0);
     const prevAllOfftakeUnits = parseFloat(allPdpPrev.total_qty || 0);
+    const prevAllSpOfftake = allPdpPrevRes?.length > 0 ? parseFloat(allPdpPrev.total_sp_offtake || 0) : null;
+    const prevAllMrpOfftake = allPdpPrevRes?.length > 0 ? parseFloat(allPdpPrev.total_mrp_offtake || 0) : null;
     const prevAllSpend = parseFloat(allPmPrev.total_spend || 0);
     const prevAllAdSales = parseFloat(allPmPrev.total_Ad_sales || 0);
     const prevAllClicks = parseFloat(allPmPrev.total_clicks || 0);
@@ -14833,7 +14948,7 @@ const getCityOverview = async (filters) => {
 
     const prevAllAvailability = prevAllDeno > 0 ? (prevAllNeno / prevAllDeno) * 100 : null;
     const prevAllRoas = prevAllSpend > 0 ? prevAllAdSales / prevAllSpend : null;
-    const prevAllConversion = calculateConversion(prevAllOrders, prevAllImpressions, prevAllClicks);
+    const prevAllConversion = calculateConversion(prevAllOrders, prevAllImpressions, prevAllClicks, { platform: cityPlatform, table: pmSrc.table });
     const prevAllCpm = prevAllImpressions > 0 ? (prevAllSpend / prevAllImpressions) * 1000 : null;
     const prevAllCpc = prevAllClicks > 0 ? prevAllSpend / prevAllClicks : null;
 
@@ -14904,8 +15019,8 @@ const getCityOverview = async (filters) => {
         type: 'Overall',
         logo: "https://cdn-icons-png.flaticon.com/512/535/535239.png",
         columns: generateKpiColumns({
-            offtake: allOfftake, availability: allAvailability, wtOsa: allWtOsa, listingPercent: allListingPercent, sos: citySos.get(null) ?? null, marketShare: allMarketShare, spend: allSpend, roas: allRoas, inorgSales: allAdSales, conversion: allConversion, cpm: allCpm, cpc: allCpc, asp: allAsp, aov: allAov, promoMyBrand: allPromoMyBrand, promoCompete: allPromoCompete, wtDiscount: allWtDiscount, categorySize: allMsCurrSales > 0 ? allMsCurrSales : null,
-            prevOfftake: prevAllOfftake, prevAvailability: prevAllAvailability, prevWtOsa: prevAllWtOsa, prevListingPercent: prevAllListingPercent, prevSos: previousCitySos.get(null) ?? null, prevMarketShare: prevAllMarketShare, prevSpend: prevAllSpend, prevRoas: prevAllRoas, prevInorgSales: prevAllAdSales, prevConversion: prevAllConversion, prevCpm: prevAllCpm, prevCpc: prevAllCpc, prevAsp: prevAllAsp, prevAov: prevAllAov, prevPromoMyBrand: prevAllPromoMyBrand, prevPromoCompete: prevAllPromoCompete, prevWtDiscount: prevAllWtDiscount, prevCategorySize: allMsPrevSales > 0 ? allMsPrevSales : null,
+            offtake: allOfftake, spOfftake: allSpOfftake, mrpOfftake: allMrpOfftake, availability: allAvailability, wtOsa: allWtOsa, listingPercent: allListingPercent, sos: citySos.get(null) ?? null, marketShare: allMarketShare, spend: allSpend, roas: allRoas, inorgSales: allAdSales, conversion: allConversion, cpm: allCpm, cpc: allCpc, asp: allAsp, aov: allAov, promoMyBrand: allPromoMyBrand, promoCompete: allPromoCompete, wtDiscount: allWtDiscount, categorySize: allMsCurrSales > 0 ? allMsCurrSales : null,
+            prevOfftake: prevAllOfftake, prevSpOfftake: prevAllSpOfftake, prevMrpOfftake: prevAllMrpOfftake, prevAvailability: prevAllAvailability, prevWtOsa: prevAllWtOsa, prevListingPercent: prevAllListingPercent, prevSos: previousCitySos.get(null) ?? null, prevMarketShare: prevAllMarketShare, prevSpend: prevAllSpend, prevRoas: prevAllRoas, prevInorgSales: prevAllAdSales, prevConversion: prevAllConversion, prevCpm: prevAllCpm, prevCpc: prevAllCpc, prevAsp: prevAllAsp, prevAov: prevAllAov, prevPromoMyBrand: prevAllPromoMyBrand, prevPromoCompete: prevAllPromoCompete, prevWtDiscount: prevAllWtDiscount, prevCategorySize: allMsPrevSales > 0 ? allMsPrevSales : null,
             offtakeUnits: allOfftakeUnits, inorgUnits: allOrders, prevOfftakeUnits: prevAllOfftakeUnits, prevInorgUnits: prevAllOrders
         })
     };
@@ -14954,6 +15069,8 @@ const getCityOverview = async (filters) => {
         // Current Metrics
         const offtake = hasPdp ? parseFloat(data.total_sales || 0) : null;
         const offtakeUnits = hasPdp ? parseFloat(data.total_qty || 0) : null;
+        const spOfftake = hasPdp ? parseFloat(data.total_sp_offtake || 0) : null;
+        const mrpOfftake = hasPdp ? parseFloat(data.total_mrp_offtake || 0) : null;
         const spend = hasPm ? parseFloat(pmData.total_spend || 0) : null;
         const adSales = hasPm ? parseFloat(pmData.total_Ad_sales || 0) : null;
         const clicks = hasPm ? parseFloat(pmData.total_clicks || 0) : null;
@@ -14964,7 +15081,7 @@ const getCityOverview = async (filters) => {
 
         const availability = hasPdp ? (deno > 0 ? (neno / deno) * 100 : null) : null;
         const roas = hasPm ? (spend > 0 ? adSales / spend : null) : null;
-        const conversion = hasPm ? calculateConversion(orders, impressions, clicks) : null;
+        const conversion = hasPm ? calculateConversion(orders, impressions, clicks, { platform: cityPlatform, table: pmSrc.table }) : null;
         const cpm = hasPm ? (impressions > 0 ? (spend / impressions) * 1000 : null) : null;
         const cpc = hasPm ? (clicks > 0 ? spend / clicks : null) : null;
 
@@ -14994,6 +15111,8 @@ const getCityOverview = async (filters) => {
         // Previous Metrics
         const prevOfftake = prevHasPdp ? parseFloat(prevData.total_sales || 0) : null;
         const prevOfftakeUnits = prevHasPdp ? parseFloat(prevData.total_qty || 0) : null;
+        const prevSpOfftake = prevHasPdp ? parseFloat(prevData.total_sp_offtake || 0) : null;
+        const prevMrpOfftake = prevHasPdp ? parseFloat(prevData.total_mrp_offtake || 0) : null;
         const prevSpend = prevHasPm ? parseFloat(prevPmData.total_spend || 0) : null;
         const prevAdSales = prevHasPm ? parseFloat(prevPmData.total_Ad_sales || 0) : null;
         const prevClicks = prevHasPm ? parseFloat(prevPmData.total_clicks || 0) : null;
@@ -15004,7 +15123,7 @@ const getCityOverview = async (filters) => {
 
         const prevAvailability = prevHasPdp ? (prevDeno > 0 ? (prevNeno / prevDeno) * 100 : null) : null;
         const prevRoas = prevHasPm ? (prevSpend > 0 ? prevAdSales / prevSpend : null) : null;
-        const prevConversion = prevHasPm ? calculateConversion(prevOrders, prevImpressions, prevClicks) : null;
+        const prevConversion = prevHasPm ? calculateConversion(prevOrders, prevImpressions, prevClicks, { platform: cityPlatform, table: pmSrc.table }) : null;
         const prevCpm = prevHasPm ? (prevImpressions > 0 ? (prevSpend / prevImpressions) * 1000 : null) : null;
         const prevCpc = prevHasPm ? (prevClicks > 0 ? prevSpend / prevClicks : null) : null;
 
@@ -15044,8 +15163,8 @@ const getCityOverview = async (filters) => {
             type: "Location",
             logo: "https://cdn-icons-png.flaticon.com/512/535/535239.png",
             columns: generateKpiColumns({
-                offtake, availability, wtOsa, listingPercent, sos: citySos.get(cityNameLower) ?? null, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? (currCityCatSizeMap.get(cityNameLower) || null) : null,
-                prevOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos: previousCitySos.get(cityNameLower) ?? null, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? (prevCityCatSizeMap.get(cityNameLower) || null) : null,
+                offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos: citySos.get(cityNameLower) ?? null, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? (currCityCatSizeMap.get(cityNameLower) || null) : null,
+                prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos: previousCitySos.get(cityNameLower) ?? null, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? (prevCityCatSizeMap.get(cityNameLower) || null) : null,
                 offtakeUnits, inorgUnits: orders, prevOfftakeUnits, prevInorgUnits: prevOrders
             })
         };
@@ -15135,7 +15254,14 @@ const getPerformanceBreakdownData = async (filters) => {
         // ── Calculate total spends by summing rows later to ensure 100% share consistency ──
         // (Removing separate total_spends query for performance and better percentage alignment)
 
-        const cvrFormula = `if (group_clicks > 0, (group_orders / group_clicks) * 100, 0)`;
+        const useImpConv = shouldUseImpressionsConversion({ platform: rawPlatform, table: pmSrc.table });
+        const sqlCvrExpr = buildPmConversionSql({
+            ordersExpr: 'group_orders',
+            impressionsExpr: 'group_impressions',
+            clicksExpr: 'group_clicks_total',
+            platformFilter: rawPlatform,
+            table: pmSrc.table
+        });
 
         const query = `
             SELECT
@@ -15149,7 +15275,7 @@ const getPerformanceBreakdownData = async (filters) => {
                 0 AS spend_percent_share,
                 if (group_clicks_total > 0, group_spends / group_clicks_total, 0) AS cpc,
                 SUM(${pmSrc.f.orders}) AS group_orders,
-                if (group_clicks_total > 0, (group_orders / group_clicks_total) * 100, 0) AS cvr,
+                ${sqlCvrExpr} AS cvr,
                 SUM(${pmSrc.f.adSales}) AS group_sales
             FROM ${pmSrc.table}
             WHERE 1 = 1 ${platformCond} ${dateClause} ${extraClauses} ${ourBrandClause}
@@ -15203,7 +15329,7 @@ const getPerformanceBreakdownData = async (filters) => {
 
         totals.ctr = totals.impressions > 0 ? (totals.totalClicks / totals.impressions) * 100 : 0;
         totals.cpc = totals.totalClicks > 0 ? totals.spends / totals.totalClicks : 0;
-        totals.cvr = totals.totalClicks > 0 ? (totals.orders / totals.totalClicks) * 100 : 0;
+        totals.cvr = calculateConversion(totals.orders, totals.impressions, totals.totalClicks, useImpConv);
         totals.aov = totals.orders > 0 ? totals.sales / totals.orders : 0;
 
         // ── Period Comparison ───────────────────────────────────────────────
@@ -15312,7 +15438,7 @@ const getPerformanceBreakdownData = async (filters) => {
                         spends,
                         cpc: totalClicks > 0 ? spends / totalClicks : 0,
                         orders,
-                        cvr: totalClicks > 0 ? (orders / totalClicks) * 100 : 0,
+                        cvr: calculateConversion(orders, impressions, totalClicks, useImpConv),
                         sales,
                         aov: orders > 0 ? sales / orders : 0
                     };
@@ -15345,7 +15471,8 @@ const getPerformanceBreakdownData = async (filters) => {
             data: parsedData,
             totals,
             untagged: { count: 0, percent: 0 },
-            period_comparison
+            period_comparison,
+            useImpressionsConversion: useImpConv
         };
 
     } catch (error) {

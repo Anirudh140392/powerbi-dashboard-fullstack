@@ -441,8 +441,8 @@ export default function AvailablityAnalysis() {
   const fetchCityKpi = async (reqId) => {
     try {
       setApiErrors(prev => ({ ...prev, cityKpi: null }));
-      const crossPlatformParams = buildQueryParamsWithoutPlatform();
-      const res = await fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?viewMode=City&${crossPlatformParams}`, { headers: getAuthHeaders() });
+      const queryParams = buildQueryParams();
+      const res = await fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?viewMode=City&${queryParams}`, { headers: getAuthHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (reqId && requestSeqRef.current['cityKpi'] !== reqId) return false;

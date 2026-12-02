@@ -51,7 +51,7 @@ axiosInstance.interceptors.request.use(
                     config.headers["x-db-name"] = activeDb;
                 }
             }
-        } catch (e) { /* ignore */ }
+        } catch { /* ignore */ }
         
         const token = sessionStorage.getItem("token");
         if (token) {
