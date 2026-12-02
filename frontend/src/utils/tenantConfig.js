@@ -86,6 +86,30 @@ export const isPrestigeHiddenKpi = (kpiKeyOrLabel) => {
 };
 
 /**
+ * Detects if the currently logged-in / active workspace database is DRL.
+ * Checks sessionStorage activeWorkspaceDb, user context, and localStorage.
+ */
+export const isDrlAccount = (user = null) => {
+    try {
+        const u = user || JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('kiryana_user') || localStorage.getItem('user') || '{}');
+        const activeDb = (sessionStorage.getItem('activeWorkspaceDb') || u?.dbName || u?.db_name || u?.database || u?.company_name || '').toLowerCase().trim();
+        return activeDb === 'drl';
+    } catch {
+        return (user?.dbName || '').toLowerCase().trim() === 'drl';
+    }
+};
+
+/**
+ * Checks if a KPI key or label should be hidden on Platform Overview for DRL:
+ * SP Offtake and MRP Offtake (leaving Offtakes visible).
+ */
+export const isDrlHiddenKpi = (kpiKeyOrLabel) => {
+    if (!kpiKeyOrLabel) return false;
+    const normalized = String(kpiKeyOrLabel).trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    return normalized === 'spofftake' || normalized === 'mrpofftake';
+};
+
+/**
  * Filter an array of KPIs for a tenant.
  * If the tenant is Prestige, filters out all prestige-hidden KPIs.
  * For any other client, returns the original array completely untouched.

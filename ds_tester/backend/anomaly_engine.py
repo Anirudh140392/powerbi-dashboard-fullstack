@@ -253,16 +253,19 @@ class AnomalySentinel:
                     logger.error(f"Error refreshing anomaly store: {e}")
 
     def clear_anomalies(self, client=None, force_all=False):
-        """Clears stored unassigned anomalies safely without wiping other brands or assigned tasks."""
+        """Clears stored anomalies for a brand or all brands. When force_all=True, also clears assigned/fixed anomalies."""
         with self._lock:
-            if client and str(client).lower() != "all":
-                target = normalize_client_db(client)
-                self.anomalies = [
-                    a for a in self.anomalies
-                    if normalize_client_db(a.get("client")) != target or (a.get("assignment_status") in ("ASSIGNED", "FIXED") or a.get("assigned_to"))
-                ]
-            elif force_all or (client and str(client).lower() == "all"):
-                self.anomalies = [a for a in self.anomalies if (a.get("assignment_status") in ("ASSIGNED", "FIXED") or a.get("assigned_to"))]
+            is_all = not client or str(client).lower() == "all"
+            target = None if is_all else normalize_client_db(client)
+
+            def _should_keep(a):
+                if target is not None and normalize_client_db(a.get("client")) != target:
+                    return True
+                if not force_all:
+                    return bool(a.get("assignment_status") in ("ASSIGNED", "FIXED") or a.get("assigned_to"))
+                return False
+
+            self.anomalies = [a for a in self.anomalies if _should_keep(a)]
             self._save_store()
 
     def _save_store(self):

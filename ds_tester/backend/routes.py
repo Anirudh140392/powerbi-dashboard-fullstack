@@ -642,9 +642,9 @@ def cancel_anomaly_scan():
 
 
 @router.post("/anomaly/clear")
-def clear_anomalies_endpoint(client: Optional[str] = None):
+def clear_anomalies_endpoint(client: Optional[str] = None, force_all: bool = False):
     """Clears anomalies from the store for a given client or all clients."""
-    anomaly_sentinel.clear_anomalies(client=client)
+    anomaly_sentinel.clear_anomalies(client=client, force_all=force_all)
     return {
         "success": True,
         "message": f"Anomalies cleared for client={client or 'all'}",

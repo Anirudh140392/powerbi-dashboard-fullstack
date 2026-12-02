@@ -19,7 +19,7 @@ import {
     Hash,
 } from 'lucide-react'
 import { cn } from '../../../lib/utils'
-import { isPrestigeAccount, isPrestigeHiddenKpi } from '../../../utils/tenantConfig'
+import { isPrestigeAccount, isPrestigeHiddenKpi, isDrlAccount, isDrlHiddenKpi } from '../../../utils/tenantConfig'
 
 
 
@@ -318,14 +318,7 @@ function MultiSelectDropdown({ label, icon: Icon, options, selected = [], onChan
 // MAIN ADVANCED FILTER MODAL
 // ========================================
 export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply, currentDimension = 'platform', brands = null, categories = null, platforms = null, skus = null, grammages = null, kpiOptions: propKpiOptions = null, platformScope }) {
-    const isDrlUser = useMemo(() => {
-        try {
-            const u = JSON.parse(sessionStorage.getItem('user') || '{}');
-            return u?.dbName?.toLowerCase() === 'drl';
-        } catch {
-            return false;
-        }
-    }, []);
+    const isDrlUser = useMemo(() => isDrlAccount(), []);
 
     const isBoatUser = useMemo(() => {
         try {
@@ -340,7 +333,11 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
 
     // Filter out "Category size" (key: 'categorySize') when on SKU dimension
     const rawKpiOptions = propKpiOptions || kpiOptions;
-    const baseKpiOptions = isPrestige ? rawKpiOptions.filter(k => !isPrestigeHiddenKpi(k.key)) : rawKpiOptions;
+    const baseKpiOptions = rawKpiOptions.filter(k => {
+        if (isPrestige && isPrestigeHiddenKpi(k.key)) return false;
+        if (isDrlUser && isDrlHiddenKpi(k.key)) return false;
+        return true;
+    });
     const kpisToUse = currentDimension === 'sku'
         ? baseKpiOptions.filter(k => {
             if (k.key === 'categorySize') return false;
