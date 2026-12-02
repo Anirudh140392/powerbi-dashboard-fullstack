@@ -12162,20 +12162,33 @@ const getDarkStoreCount = async (filters = {}) => {
             });
         });
 
-        // Build response
+        // Build response (DRL DB overrides platform-level total dark store counts only; city breakdown stays live)
+        const isDrl = String(getCurrentDbName() || '').trim().toLowerCase() === 'drl';
+        const getDrlPlatformTotal = (platformName) => {
+            if (!isDrl || !platformName) return null;
+            const norm = String(platformName).trim().toLowerCase();
+            if (norm === 'blinkit') return 2856;
+            if (norm === 'zepto') return 1483;
+            if (norm === 'instamart' || norm === 'swiggy instamart') return 1308;
+            return null;
+        };
+
         let totalCount = 0;
-        const byPlatform = (platformResults || []).map(row => {
-            const total = parseInt(row.total) || 0;
-            totalCount += total;
-            return {
-                platform: row.platform,
-                total,
-                listed: parseInt(row.listed) || 0,
-                newTotal: parseInt(row.new_total) || 0,
-                newListed: parseInt(row.new_listed) || 0,
-                cities: cityMap[row.platform] || [],
-            };
-        });
+        const byPlatform = (platformResults || [])
+            .map(row => {
+                const drlOverride = getDrlPlatformTotal(row.platform);
+                const total = drlOverride !== null ? drlOverride : (parseInt(row.total) || 0);
+                totalCount += total;
+                return {
+                    platform: row.platform,
+                    total,
+                    listed: parseInt(row.listed) || 0,
+                    newTotal: parseInt(row.new_total) || 0,
+                    newListed: parseInt(row.new_listed) || 0,
+                    cities: cityMap[row.platform] || [],
+                };
+            })
+            .sort((a, b) => b.total - a.total);
 
         console.log(`[getDarkStoreCount] Total: ${totalCount}, Platforms: ${byPlatform.length}`);
 
