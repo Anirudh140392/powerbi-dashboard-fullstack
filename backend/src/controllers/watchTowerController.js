@@ -1,4 +1,4 @@
-import { dbStorage } from '../config/clickhouse.js';
+import { dbStorage, isMaricoDb } from '../config/clickhouse.js';
 import watchTowerService from '../services/watchTowerService.js';
 import { applyQcDateFilter, getMaxAllowedDate } from '../helper/qcDateHelper.js';
 
@@ -639,6 +639,9 @@ export const getProducts = async (req, res) => {
  */
 export const getProductsWithSap = async (req, res) => {
     try {
+        if (isMaricoDb() && req.query.groupBy === 'sap') {
+            return res.json(await watchTowerService.getProductsWithSap(applyQcDateFilter({ ...req.query }, req)));
+        }
         const { platform, brand, category, subBrand, sub_brand, msl } = req.query;
         const products = await watchTowerService.getProductsWithSap({ platform, brand, category, subBrand: subBrand || sub_brand, msl });
         res.json(products);

@@ -317,7 +317,7 @@ function MultiSelectDropdown({ label, icon: Icon, options, selected = [], onChan
 
 // MAIN ADVANCED FILTER MODAL
 // ========================================
-export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply, currentDimension = 'platform', brands = null, categories = null, platforms = null, skus = null, grammages = null, kpiOptions: propKpiOptions = null, platformScope }) {
+export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply, currentDimension = 'platform', brands = null, categories = null, platforms = null, skus = null, grammages = null, kpiOptions: propKpiOptions = null, platformScope, sapGroupedSkus = false }) {
     const isDrlUser = useMemo(() => isDrlAccount(), []);
 
     const isBoatUser = useMemo(() => {
@@ -506,6 +506,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                     axiosInstance.get('/watchtower/cascaded-filters', { params }),
                     axiosInstance.get(productsEndpoint, {
                         params: {
+                            ...(sapGroupedSkus && { ...params, groupBy: 'sap' }),
                             platform: params.platform,
                             brand: params.brand,
                             category: params.category,
@@ -621,6 +622,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         }
     }, [
         isOpen,
+        sapGroupedSkus,
         localFilters.brands,
         localFilters.categories,
         localFilters.platforms,
@@ -848,7 +850,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         showCategoryFilter && localFilters.categories.length > 0,
         showPlatformFilter && localFilters.platforms.length > 0,
         showSkuFilter && localFilters.skus.length > 0,
-        isDrlUser && localFilters.sapCodes && localFilters.sapCodes.length > 0,
+        (isDrlUser || sapGroupedSkus) && localFilters.sapCodes && localFilters.sapCodes.length > 0,
         localFilters.grammages && localFilters.grammages.length > 0,
         localFilters.msl === '1',
     ].filter(Boolean).length
@@ -973,7 +975,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                                 showSapCode={isDrlUser}
                                             />
                                         )}
-                                        {isDrlUser && (
+                                        {(isDrlUser || sapGroupedSkus) && (
                                             <MultiSelectDropdown
                                                 label="SAP Code"
                                                 icon={Hash}

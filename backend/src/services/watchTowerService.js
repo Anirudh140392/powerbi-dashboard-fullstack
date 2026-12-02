@@ -11,7 +11,8 @@ import RcaSkuDim from '../models/RcaSkuDim.js';
 import RbPlatform from '../models/RbPlatform.js';
 import { Op, Sequelize } from 'sequelize';
 import sequelize from '../config/db.js';
-import { queryClickHouse, getCurrentDbName, calculateConversion, shouldUseImpressionsConversion, buildPmConversionSql } from '../config/clickhouse.js';
+import { queryClickHouse, getCurrentDbName, isMaricoDb, calculateConversion, shouldUseImpressionsConversion, buildPmConversionSql } from '../config/clickhouse.js';
+import { getMaricoSkuOverview } from './maricoSkuOverviewService.js';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
@@ -13857,6 +13858,7 @@ const getRcaData = async (filters = {}) => {
  * Groups data by SKU for the Performance Matrix
  */
 const getSkuOverview = async (filters) => {
+    if (isMaricoDb()) return getMaricoSkuOverview(filters, generateKpiColumns);
     console.log('[getSkuOverview] Computing SKU overview data...');
 
     const { months = 1, startDate: qStartDateInput, endDate: qEndDateInput, skuOverviewPlatform } = filters;
@@ -15509,6 +15511,9 @@ const getSubBrands = async (filters = {}) => {
 };
 
 const getProductsWithSap = async (filters = {}) => {
+    if (isMaricoDb() && filters.groupBy === 'sap') {
+        return getMaricoSkuOverview(filters, null, { optionsOnly: true });
+    }
     try {
         const src = await getWatchtowerSource();
         const { platform, brand, category, subBrand, sub_brand, sapCode, sap_code, msl } = filters;

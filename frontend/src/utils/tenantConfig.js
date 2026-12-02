@@ -86,9 +86,20 @@ export const isPrestigeHiddenKpi = (kpiKeyOrLabel) => {
 };
 
 /**
- * Detects if the currently logged-in / active workspace database is DRL.
+ * Detects if the currently logged-in / active workspace database is Marico.
  * Checks sessionStorage activeWorkspaceDb, user context, and localStorage.
  */
+export const isMaricoAccount = (user = null) => {
+    try {
+        const u = user || JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('kiryana_user') || localStorage.getItem('user') || '{}');
+        const activeDb = sessionStorage.getItem('activeWorkspaceDb') || u?.dbName || u?.db_name || u?.database || '';
+        return String(activeDb).toLowerCase().includes('marico');
+    } catch {
+        return false;
+    }
+};
+
+/** Detects the active DRL workspace. */
 export const isDrlAccount = (user = null) => {
     try {
         const u = user || JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('kiryana_user') || localStorage.getItem('user') || '{}');

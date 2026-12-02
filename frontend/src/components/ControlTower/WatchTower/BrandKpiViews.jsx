@@ -16,7 +16,15 @@ function BrandHeading({ brand, onTrend }) {
                     <img src={brand.logoSrc} alt="" className="max-h-full max-w-full object-contain" onError={() => setFailedLogo(brand.logoSrc)} />
                 ) : brand.name.slice(0, 2).toUpperCase()}
             </span>
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold capitalize text-slate-900" title={brand.name}>{brand.name}</span>
+            <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold capitalize text-slate-900" title={brand.name}>{brand.name}</span>
+                {brand.sapCode != null && <>
+                    <span className="block text-xs font-medium text-slate-600">SAP: {brand.sapCode}</span>
+                    <span className="block whitespace-nowrap text-xs tabular-nums text-slate-600" title="Total sales across the selected platforms">
+                        Total sales: {Number(brand.totalSales).toLocaleString('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    </span>
+                </>}
+            </span>
             {onTrend && <button type="button" onClick={() => onTrend(brand.name)} aria-label={`View ${brand.name} trend`} title={`View ${brand.name} trend`}
                 className="shrink-0 rounded-md p-1.5 text-slate-500 hover:bg-blue-50 hover:text-blue-700">
                 <LineChart size={15} />
@@ -109,7 +117,7 @@ export default function BrandKpiViews({ entityLabel = 'Brand', brands, count, kp
                         <tbody>
                             {brands.map(brand => (
                                 <tr key={brand.key} className="group hover:bg-blue-50/30">
-                                    <th scope="row" className="sticky left-0 z-10 w-44 min-w-36 max-w-48 border-t border-r border-slate-200 bg-white px-3 py-2 text-left sm:min-w-48 shadow-[6px_0_10px_-8px_rgba(15,23,42,0.25)]">
+                                    <th scope="row" className={cn('sticky left-0 z-10 border-t border-r border-slate-200 bg-white px-3 py-2 text-left shadow-[6px_0_10px_-8px_rgba(15,23,42,0.25)]', brand.sapCode != null ? 'w-72 min-w-64 max-w-80' : 'w-44 min-w-36 max-w-48 sm:min-w-48')}>
                                         <BrandHeading brand={brand} onTrend={platforms ? undefined : onTrend} />
                                     </th>
                                     {columns.map((kpi, index) => (
