@@ -32,7 +32,7 @@ import { useNavigate } from 'react-router-dom'
 import { cn } from '../../../lib/utils'
 import FlipkartLogo from '@/lib/Flipkart logo.png'
 import { copyToClipboard } from '../../../utils/clipboard'
-import { isPrestigeAccount, isPrestigeHiddenKpi } from '../../../utils/tenantConfig'
+import { isPrestigeAccount, isPrestigeHiddenKpi, isDrlAccount, isDrlHiddenKpi } from '../../../utils/tenantConfig'
 
 /* --- HELPER COMPONENTS & UTILS --- */
 const safeLower = (val) => {
@@ -415,15 +415,7 @@ const PlatformOverviewNew = ({
     } = useContext(FilterContext);
     const { user } = useAuth();
     const isPrestige = useMemo(() => isPrestigeAccount(user), [user]);
-    const isDrl = useMemo(() => {
-        try {
-            const u = JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('kiryana_user') || localStorage.getItem('user') || '{}');
-            const db = (u?.dbName || u?.db_name || u?.database || user?.dbName || '').toLowerCase();
-            return db === 'drl';
-        } catch {
-            return user?.dbName?.toLowerCase() === 'drl';
-        }
-    }, [user]);
+    const isDrl = useMemo(() => isDrlAccount(user), [user]);
 
     const [drlSource, setDrlSource] = useState('all'); // 'all' (Combined - default for DRL) | 'rk' | 'buymore'
 
@@ -594,6 +586,7 @@ const PlatformOverviewNew = ({
                 if (kpi.key === 'cpm' && chosenBrandPlatforms.length === 1) return !isEcomPlatform(chosenBrandPlatforms[0])
                 if (kpi.key === 'cpc' && chosenBrandPlatforms.length === 1) return isPidilite || !isQcomPlatform(chosenBrandPlatforms[0])
                 if (isPrestige && isPrestigeHiddenKpi(kpi.key)) return false
+                if (isDrl && isDrlHiddenKpi(kpi.key)) return false
                 return true
             })
         }
@@ -619,6 +612,9 @@ const PlatformOverviewNew = ({
         if (isPrestige) {
             baseKpis = baseKpis.filter(k => !isPrestigeHiddenKpi(k.key));
         }
+        if (isDrl) {
+            baseKpis = baseKpis.filter(k => !isDrlHiddenKpi(k.key));
+        }
 
         if (dimension === 'location') {
             return baseKpis.filter(k => !PM_KPIS.includes(k.key) && k.key !== 'shareOfVolume' && k.key !== 'organic_sov' && k.key !== 'overall_sov');
@@ -638,7 +634,7 @@ const PlatformOverviewNew = ({
         }
         if (dimension === 'brand') return baseKpis.filter(k => k.key !== 'categorySize' && k.key !== 'marketShare');
         return baseKpis;
-    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, chosenBrandPlatforms]);
+    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, chosenBrandPlatforms]);
 
     const defaultKpiKeys = useMemo(() => {
         let base = [
@@ -663,6 +659,9 @@ const PlatformOverviewNew = ({
         ];
         if (isPrestige) {
             base = base.filter(k => !isPrestigeHiddenKpi(k));
+        }
+        if (isDrl) {
+            base = base.filter(k => !isDrlHiddenKpi(k));
         }
         const activePlat = dimension === 'sku' ? skuPlatformFilter : activePlatformFilter;
         const allowBuyBox = isBuyBoxPlatform(activePlat);
@@ -702,7 +701,7 @@ const PlatformOverviewNew = ({
         }
         if (!allowBuyBox) base = base.filter(k => k !== 'buyBoxPct');
         return base;
-    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige]);
+    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl]);
 
     const [glanceKpis, setGlanceKpis] = useState(() => {
         const initial = [
@@ -725,18 +724,23 @@ const PlatformOverviewNew = ({
             'roas_x',
             'conversion'
         ];
-        return isPrestigeAccount() ? initial.filter(k => !isPrestigeHiddenKpi(k)) : initial;
+        return initial.filter(k => {
+            if (isPrestigeAccount() && isPrestigeHiddenKpi(k)) return false;
+            if (isDrlAccount() && isDrlHiddenKpi(k)) return false;
+            return true;
+        });
     });
 
     useEffect(() => {
-        if (isPrestige) {
-            setGlanceKpis(prev => prev.filter(k => !isPrestigeHiddenKpi(k)));
+        if (isPrestige || isDrl) {
+            const isHidden = (k) => (isPrestige && isPrestigeHiddenKpi(k)) || (isDrl && isDrlHiddenKpi(k));
+            setGlanceKpis(prev => prev.filter(k => !isHidden(k)));
             setAdvancedFilters(prev => ({
                 ...prev,
-                kpis: (prev.kpis || []).filter(k => !isPrestigeHiddenKpi(k))
+                kpis: (prev.kpis || []).filter(k => !isHidden(k))
             }));
         }
-    }, [isPrestige]);
+    }, [isPrestige, isDrl]);
     const [isFilterModalOpen, setIsFilterModalOpen] = useState(false)
     const navigate = useNavigate()
     const [currentPage, setCurrentPage] = useState(1)
