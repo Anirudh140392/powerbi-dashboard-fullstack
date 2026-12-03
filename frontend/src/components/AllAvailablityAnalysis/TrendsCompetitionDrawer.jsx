@@ -807,6 +807,14 @@ export default function TrendsCompetitionDrawer({
   const [periodMode, setPeriodMode] = useState("primary");
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
+  const dateFilterParams = useMemo(() => {
+    if (range === "Custom") {
+      return (customStart && customEnd)
+        ? { period: "Custom", startDate: customStart, endDate: customEnd }
+        : {};
+    }
+    return { period: range };
+  }, [range, customStart, customEnd]);
   const [isCrossPlatformOpen, setIsCrossPlatformOpen] = useState(false);
 
   // shared Add SKU drawer + selected SKUs (used by Compare SKUs + Competition)
@@ -955,7 +963,7 @@ export default function TrendsCompetitionDrawer({
     const fetchResellerOptions = async () => {
       try {
         const res = await axiosInstance.get('/watchtower/trends-filter-options', {
-          params: { filterType: 'resellerNames', platform: selectedPlatformLower }
+          params: { filterType: 'resellerNames', platform: selectedPlatformLower, ...dateFilterParams }
         });
         if (res.data?.options) {
           const opts = res.data.options;
@@ -975,7 +983,7 @@ export default function TrendsCompetitionDrawer({
       }
     };
     fetchResellerOptions();
-  }, [open, shouldShowResellerFilter, selectedPlatformLower, drlSource, getDefaultResellerValue]);
+  }, [open, shouldShowResellerFilter, selectedPlatformLower, drlSource, getDefaultResellerValue, dateFilterParams]);
 
   // Reset user manual reseller tracking when drawer closes
   useEffect(() => {
@@ -1372,10 +1380,10 @@ export default function TrendsCompetitionDrawer({
         console.log("[TrendsDrawer] Cascading: fetching categories/brands for platform:", platformParam || 'All', "category:", categoryParam || 'All', "brand:", brandParam || 'All', "subBrand:", subBrandParam || 'All', "resellerName:", resellerParam || 'All');
         const [formatsRes, brandsRes] = await Promise.all([
           axiosInstance.get('/watchtower/trends-filter-options', {
-            params: { filterType: 'categories', platform: platformParam, brand: brandParam, subBrand: subBrandParam, resellerName: resellerParam }
+            params: { filterType: 'categories', platform: platformParam, brand: brandParam, subBrand: subBrandParam, resellerName: resellerParam, ...dateFilterParams }
           }),
           axiosInstance.get('/watchtower/trends-filter-options', {
-            params: { filterType: 'brands', platform: platformParam, category: categoryParam, subBrand: subBrandParam, resellerName: resellerParam }
+            params: { filterType: 'brands', platform: platformParam, category: categoryParam, subBrand: subBrandParam, resellerName: resellerParam, ...dateFilterParams }
           }),
         ]);
         if (cancelled) return;
@@ -1388,7 +1396,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchCascaded();
     return () => { cancelled = true; };
-  }, [open, drawerFilters.Platform, drawerFilters.Format, drawerFilters.Brand, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl]);
+  }, [open, drawerFilters.Platform, drawerFilters.Format, drawerFilters.Brand, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
 
   // Effect: Fetch sub-brands when platform + category + brand + resellerName changes (cascading)
   useEffect(() => {
@@ -1401,7 +1409,7 @@ export default function TrendsCompetitionDrawer({
     const fetchSubBrands = async () => {
       try {
         const res = await axiosInstance.get('/watchtower/sub-brands', {
-          params: { platform: platformParam, category: categoryParam, brand: brandParam, resellerName: resellerParam }
+          params: { platform: platformParam, category: categoryParam, brand: brandParam, resellerName: resellerParam, ...dateFilterParams }
         });
         if (cancelled) return;
         if (res.data && Array.isArray(res.data)) {
@@ -1422,7 +1430,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchSubBrands();
     return () => { cancelled = true; };
-  }, [open, drawerFilters.Platform, drawerFilters.Format, drawerFilters.Brand, drawerFilters.ResellerName, isDrl]);
+  }, [open, drawerFilters.Platform, drawerFilters.Format, drawerFilters.Brand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
 
   // Effect 3: Fetch cities when platform + brand + category + subBrand + resellerName changes (cascading)
   useEffect(() => {
@@ -1436,7 +1444,7 @@ export default function TrendsCompetitionDrawer({
     const fetchCities = async () => {
       try {
         const citiesRes = await axiosInstance.get('/watchtower/trends-filter-options', {
-          params: { filterType: 'cities', platform: platformParam, brand: brandParam, category: categoryParam, subBrand: subBrandParam, resellerName: resellerParam }
+          params: { filterType: 'cities', platform: platformParam, brand: brandParam, category: categoryParam, subBrand: subBrandParam, resellerName: resellerParam, ...dateFilterParams }
         });
         if (cancelled) return;
         const cities = (citiesRes.data?.options || [])
@@ -1448,7 +1456,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchCities();
     return () => { cancelled = true; };
-  }, [open, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl]);
+  }, [open, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
 
   // Effect: Fetch MSL options when platform + brand + category + subBrand + resellerName changes (cascading)
   useEffect(() => {
@@ -1462,7 +1470,7 @@ export default function TrendsCompetitionDrawer({
     const fetchMslOptions = async () => {
       try {
         const mslRes = await axiosInstance.get('/watchtower/trends-filter-options', {
-          params: { filterType: 'msls', platform: platformParam, brand: brandParam, category: categoryParam, subBrand: subBrandParam, resellerName: resellerParam }
+          params: { filterType: 'msls', platform: platformParam, brand: brandParam, category: categoryParam, subBrand: subBrandParam, resellerName: resellerParam, ...dateFilterParams }
         });
         if (cancelled) return;
         const msls = (mslRes.data?.options || []).filter(m => m !== null && m !== undefined);
@@ -1473,7 +1481,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchMslOptions();
     return () => { cancelled = true; };
-  }, [open, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl]);
+  }, [open, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
 
   // Effect 4: Fetch SKUs when platform + brand + category + subBrand + resellerName + msl changes (cascading)
   useEffect(() => {
@@ -1488,7 +1496,7 @@ export default function TrendsCompetitionDrawer({
     const fetchSkus = async () => {
       try {
         const skusRes = await axiosInstance.get('/watchtower/trends-filter-options', {
-          params: { filterType: 'skus', platform: platformParam, brand: brandParam, category: categoryParam, subBrand: subBrandParam, resellerName: resellerParam, msl: mslParam }
+          params: { filterType: 'skus', platform: platformParam, brand: brandParam, category: categoryParam, subBrand: subBrandParam, resellerName: resellerParam, msl: mslParam, ...dateFilterParams }
         });
         if (cancelled) return;
         const skus = (skusRes.data?.options || []).filter(s => s !== 'All' && s.trim()).sort();
@@ -1498,7 +1506,7 @@ export default function TrendsCompetitionDrawer({
         if (!skuDetails || skuDetails.length === 0) {
           try {
             const sapRes = await axiosInstance.get('/watchtower/products-with-sap', {
-              params: { platform: platformParam, brand: brandParam, category: categoryParam, subBrand: subBrandParam, msl: mslParam }
+              params: { platform: platformParam, brand: brandParam, category: categoryParam, subBrand: subBrandParam, msl: mslParam, ...dateFilterParams }
             });
             if (!cancelled && sapRes.data && Array.isArray(sapRes.data)) {
               skuDetails = sapRes.data;
@@ -1515,7 +1523,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchSkus();
     return () => { cancelled = true; };
-  }, [open, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubBrand, drawerFilters.ResellerName, drawerFilters.Msl, isDrl, isDrlUser]);
+  }, [open, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubBrand, drawerFilters.ResellerName, drawerFilters.Msl, isDrl, isDrlUser, dateFilterParams]);
 
   const [trendError, setTrendError] = useState(null);
 

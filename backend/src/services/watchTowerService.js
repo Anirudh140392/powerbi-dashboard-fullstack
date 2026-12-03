@@ -10060,15 +10060,69 @@ const getKpiTrends = async (filters) => {
 };
 
 /**
+ * Resolve optional filter-option date range (`period`, `startDate`, `endDate`, `maxAllowedDate`).
+ * Returns null when no date range was requested so callers without date filtering keep full history.
+ */
+const resolveFilterDateRange = async ({ period, startDate: customStart, endDate: customEnd, maxAllowedDate } = {}) => {
+    const hasCustomRange = Boolean(customStart && customEnd);
+    const normalizedPeriod = period ? String(period).trim() : '';
+    const hasPresetPeriod = Boolean(normalizedPeriod && normalizedPeriod !== 'Custom' && normalizedPeriod !== 'All');
+
+    if (!hasCustomRange && !hasPresetPeriod) {
+        return null;
+    }
+
+    let endDate = await getCachedMaxDate(maxAllowedDate);
+    let startDate = endDate.clone();
+
+    if (hasCustomRange) {
+        startDate = dayjs(customStart);
+        endDate = dayjs(customEnd);
+    } else {
+        switch (normalizedPeriod) {
+            case '1M': startDate = startDate.subtract(1, 'month'); break;
+            case '3M': startDate = startDate.subtract(3, 'month'); break;
+            case '6M': startDate = startDate.subtract(6, 'month'); break;
+            case '1Y': startDate = startDate.subtract(1, 'year'); break;
+            default: startDate = startDate.subtract(3, 'month');
+        }
+    }
+
+    if (!startDate.isValid() || !endDate.isValid()) {
+        return null;
+    }
+
+    if (maxAllowedDate) {
+        const maxAllowedDay = dayjs(maxAllowedDate).endOf('day');
+        if (endDate.isAfter(maxAllowedDay)) endDate = maxAllowedDay;
+        if (startDate.isAfter(maxAllowedDay)) startDate = maxAllowedDay;
+    }
+
+    return {
+        startStr: startDate.format('YYYY-MM-DD'),
+        endStr: endDate.format('YYYY-MM-DD'),
+    };
+};
+
+/**
  * Get dynamic filter options for trends drawer
  * @param {string} filterType - 'platforms'|'categories'|'brands'|'cities'
  * @param {string} platform - Selected platform filter
  * @param {string} brand - Selected brand filter (for cities)
  */
-const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, dbName: propDbName }) => {
+const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate, dbName: propDbName }) => {
     try {
-        console.log(`[getTrendsFilterOptions] Fetching ${filterType} for platform=${platform}, brand=${brand}, subBrand=${subBrand}, category=${category}, resellerName=${resellerName}, sku=${sku || skuName}, msl=${msl}`);
+        console.log(`[getTrendsFilterOptions] Fetching ${filterType} for platform=${platform}, brand=${brand}, subBrand=${subBrand}, category=${category}, resellerName=${resellerName}, sku=${sku || skuName}, msl=${msl}, period=${period}, startDate=${startDate}, endDate=${endDate}`);
         const src = await getWatchtowerSource();
+        const dateRange = await resolveFilterDateRange({ period, startDate, endDate, maxAllowedDate });
+        const addDateCondition = (conds, dateColExpr) => {
+            if (dateRange) {
+                conds.push(`${dateColExpr} BETWEEN '${dateRange.startStr}' AND '${dateRange.endStr}'`);
+            } else if (maxAllowedDate) {
+                conds.push(`${dateColExpr} <= '${escapeStr(String(maxAllowedDate))}'`);
+            }
+        };
+        const srcDateCol = src.isAgg ? 'date' : 'toDate(DATE)';
 
         // Normalize arrays for multi-select support
         const platArr = normalizeFilterArray(platform);
@@ -10130,6 +10184,9 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
             const platformFilter = (platform && platform !== 'All') ? escapeStr(platform.toLowerCase()) : 'amazon';
             const resCol = 'seller_name';
+            const dateFilterClause = dateRange
+                ? `AND toDate(DATE) BETWEEN '${dateRange.startStr}' AND '${dateRange.endStr}'`
+                : (maxAllowedDate ? `AND toDate(DATE) <= '${escapeStr(String(maxAllowedDate))}'` : '');
 
             let query;
             if (platformFilter === 'flipkart') {
@@ -10143,6 +10200,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                       AND Sales > 0
                       AND ${resCol} IS NOT NULL
                       AND ${resCol} != ''
+                      ${dateFilterClause}
                     ORDER BY Reseller_Name
                 `;
             } else {
@@ -10156,6 +10214,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                       AND Sales > 0
                       AND ${resCol} IS NOT NULL
                       AND ${resCol} != ''
+                      ${dateFilterClause}
                     ORDER BY Reseller_Name
                 `;
             }
@@ -10192,6 +10251,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 conditions.push(`lower(sub_brand) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
             }
             addResellerCondition(conditions);
+            addDateCondition(conditions, srcDateCol);
 
             const query = `SELECT DISTINCT ${catCol} as category FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY category`;
             const results = await queryClickHouse(query);
@@ -10212,6 +10272,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 conditions.push(`lower(sub_brand) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
             }
             addResellerCondition(conditions);
+            addDateCondition(conditions, srcDateCol);
 
             const query = `SELECT DISTINCT ${src.f.brand} as brand FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY brand`;
             const results = await queryClickHouse(query);
@@ -10235,6 +10296,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 conditions.push(`lower(${src.f.category}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
             }
             addResellerCondition(conditions);
+            addDateCondition(conditions, srcDateCol);
 
             const query = `SELECT DISTINCT ${src.f.location} as city FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY city`;
             const results = await queryClickHouse(query);
@@ -10281,6 +10343,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 if (isDrl || hasSapCode) {
                     pdpConditions.push(`${webPidCol} != ''`);
                 }
+                addDateCondition(pdpConditions, 'toDate(DATE)');
                 // GROUP BY sku, web_pid so each web_pid gets its own row (not collapsed by any())
                 const query = `SELECT DISTINCT ${pCol} as sku, any(${sapCol}) as sap_code, ${webPidCol} as web_pid FROM rb_pdp_olap WHERE ${pdpConditions.join(' AND ')} GROUP BY sku, web_pid ORDER BY sku, web_pid`;
                 const results = await queryClickHouse(query);
@@ -10307,6 +10370,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (src.f.msl && mslArr && mslArr.length > 0) {
                 conditions.push(`(${mslArr.map(m => `toString(${src.f.msl}) = '${escapeStr(m)}'`).join(' OR ')})`);
             }
+            addDateCondition(conditions, srcDateCol);
 
             const query = `SELECT DISTINCT ${src.f.product} as sku, any(${src.f.skuCode}) as web_pid FROM ${src.table} WHERE ${conditions.join(' AND ')} GROUP BY sku ORDER BY sku`;
             const results = await queryClickHouse(query);
@@ -10339,6 +10403,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 pdpConditions.push(`lower(${catCol}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
             }
             addResellerCondition(pdpConditions);
+            addDateCondition(pdpConditions, 'toDate(DATE)');
 
             const query = `
                 SELECT DISTINCT ${mslCol} AS msl_val
@@ -15524,7 +15589,7 @@ const getProducts = async (filters = {}) => {
  */
 const getSubBrands = async (filters = {}) => {
     try {
-        const { platform, brand, category, resellerName, dbName: propDbName } = filters;
+        const { platform, brand, category, resellerName, period, startDate, endDate, maxAllowedDate, dbName: propDbName } = filters;
         const pdpCols = await getTableColumns('rb_pdp_olap');
         const pmCols = await getTableColumns('rb_pm_olap');
         const hasPdpSub = columnExists(pdpCols, 'sub_brand') || columnExists(pdpCols, 'subbrand');
@@ -15564,6 +15629,12 @@ const getSubBrands = async (filters = {}) => {
         if (resellerArr && resellerArr.length > 0 && columnExists(pdpCols, 'Reseller_Name')) {
             conditions.push(`Reseller_Name IN (${resellerArr.map(r => `'${_esc(r)}'`).join(', ')})`);
         }
+        const dateRange = await resolveFilterDateRange({ period, startDate, endDate, maxAllowedDate });
+        if (dateRange) {
+            conditions.push(`toDate(DATE) BETWEEN '${dateRange.startStr}' AND '${dateRange.endStr}'`);
+        } else if (maxAllowedDate) {
+            conditions.push(`toDate(DATE) <= '${_esc(String(maxAllowedDate))}'`);
+        }
 
         const query = `
             SELECT DISTINCT toString(${actualSubCol}) as sub_brand
@@ -15582,7 +15653,7 @@ const getSubBrands = async (filters = {}) => {
 const getProductsWithSap = async (filters = {}) => {
     try {
         const src = await getWatchtowerSource();
-        const { platform, brand, category, subBrand, sub_brand, sapCode, sap_code, msl } = filters;
+        const { platform, brand, category, subBrand, sub_brand, sapCode, sap_code, msl, period, startDate, endDate, maxAllowedDate } = filters;
         const targetSubBrand = subBrand || sub_brand;
         const targetSapCode = sapCode || sap_code;
         const conditions = [
@@ -15634,6 +15705,13 @@ const getProductsWithSap = async (filters = {}) => {
         // Exclude rows with empty web_pid for sap_code / DRL scenarios
         if (sapArr && sapArr.length > 0) {
             conditions.push(`${webPidExpr} != ''`);
+        }
+        const dateRange = await resolveFilterDateRange({ period, startDate, endDate, maxAllowedDate });
+        const srcDateCol = src.isAgg ? 'date' : 'toDate(DATE)';
+        if (dateRange) {
+            conditions.push(`${srcDateCol} BETWEEN '${dateRange.startStr}' AND '${dateRange.endStr}'`);
+        } else if (maxAllowedDate) {
+            conditions.push(`${srcDateCol} <= '${_esc(String(maxAllowedDate))}'`);
         }
 
         // GROUP BY product_name, web_pid so each web_pid gets its own row
