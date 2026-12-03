@@ -234,6 +234,8 @@ def start_test_run(
 
     run_cancel = _get_or_create_cancel_event(run_id)
     run_cancel.clear()
+    if session_id:
+        _get_or_create_cancel_event(session_id).clear()
 
     with _runner_mutex:
         _runs[run_id] = run_record
@@ -299,6 +301,8 @@ def start_module_batch_run(
 
     batch_cancel = _get_or_create_cancel_event(batch_id)
     batch_cancel.clear()
+    if session_id:
+        _get_or_create_cancel_event(session_id).clear()
 
     # Pre-register all segment runs in session store
     with _runner_mutex:

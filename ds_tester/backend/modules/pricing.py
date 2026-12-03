@@ -1441,7 +1441,51 @@ def step3_ui(
 
     elif section == "platform_overview":
 
-        results = read_platform_overview(driver, headless=headless)
+        # Platform Overview table in UI is filtered by the active sidebar channel tab (EComm / QComm / etc.).
+        # Dynamically discover all channels for this client and merge rows across every channel tab.
+        db_name = client or "drl"
+        dyn_channels: List[str] = []
+        try:
+            ch_rows = execute_select_query(
+                f"SELECT DISTINCT channel FROM {db_name}.rca_sku_dim WHERE channel IS NOT NULL AND channel != ''",
+                database=db_name,
+            )
+            dyn_channels = [str(r[0]).strip() for r in ch_rows if r and r[0]]
+        except Exception:
+            pass
+        if not dyn_channels:
+            try:
+                ch_col = resolve_table_column(db_name, "rb_pdp_olap", "channel") or "channel"
+                ch_rows = execute_select_query(
+                    f"SELECT DISTINCT {ch_col} FROM {db_name}.rb_pdp_olap WHERE {ch_col} IS NOT NULL AND {ch_col} != ''",
+                    database=db_name,
+                )
+                dyn_channels = [str(r[0]).strip() for r in ch_rows if r and r[0]]
+            except Exception:
+                pass
+
+        # Deduplicate channels case-insensitively while preserving order
+        unique_channels: List[str] = []
+        seen_ch = set()
+        for ch in dyn_channels:
+            cl = ch.lower().strip()
+            if cl and cl != "all" and cl not in seen_ch:
+                seen_ch.add(cl)
+                unique_channels.append(ch)
+
+        results = read_platform_overview(driver, headless=headless) or {}
+        if unique_channels:
+            for ch in unique_channels:
+                try:
+                    apply_dashboard_channel(driver, ch)
+                    time.sleep(0.35)
+                    wait_for_loading_complete(driver, timeout=20)
+                    ch_res = read_platform_overview(driver, headless=headless) or {}
+                    for k, v in ch_res.items():
+                        if v is not None and not results.get(k):
+                            results[k] = v
+                except Exception:
+                    pass
 
     else:
 

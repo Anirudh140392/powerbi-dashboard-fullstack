@@ -13,6 +13,7 @@ from selenium.webdriver.common.by import By
 from ..step1_api import call_platform_api
 
 from ..step2_logic import execute_select_query, period_to_date_range, resolve_table_column
+from ..comparator import is_kpi_hidden_for_client
 
 from ..step3_selenium import (
 
@@ -197,7 +198,8 @@ def get_segments(client: Optional[str] = None) -> List[Dict[str, Any]]:
 
 def get_kpis_for_segment(segment_id: str, client: Optional[str] = None) -> List[Dict[str, Any]]:
 
-    return KPIS_BY_SEGMENT.get(segment_id, KPIS_BY_SEGMENT["business_overview_overview"])
+    kpis = KPIS_BY_SEGMENT.get(segment_id, KPIS_BY_SEGMENT["business_overview_overview"])
+    return [k for k in kpis if not is_kpi_hidden_for_client(client, k.get("key", ""), k.get("label", ""))]
 
 
 
@@ -223,10 +225,11 @@ def step1_fetch(segment: str, period: Any, client: Optional[str] = None) -> Dict
         for m in top:
             n = (m.get("name") or m.get("title") or "").lower().strip()
             raw = m.get("label") if m.get("label") is not None else m.get("value")
+            num = _parse_num(raw)
             if "offtake" in n:
                 extracted["offtake"] = _parse_currency_cr(raw)
             elif "osa" in n or "availability" in n:
-                extracted["osa"] = _parse_num(raw)
+                extracted["osa"] = num
             elif "search" in n or "sos" in n:
                 extracted["sos"] = num
             elif "market" in n:

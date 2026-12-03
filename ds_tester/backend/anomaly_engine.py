@@ -935,6 +935,9 @@ class AnomalySentinel:
         run_id = run_record.get("run_id") or run_record.get("id") or f"run_{int(time.time())}"
         overall = run_record.get("overall") or run_record.get("status")
 
+        if str(overall or "").upper() == "CANCELLED" or str(run_record.get("status") or "").lower() == "cancelled":
+            return []
+
         failed_step = "UI" if run_record.get("steps", {}).get("ui", {}).get("status") == "failed" \
             else "Logic" if run_record.get("steps", {}).get("logic", {}).get("status") == "failed" \
             else "API" if run_record.get("steps", {}).get("api", {}).get("status") == "failed" \
@@ -1140,6 +1143,8 @@ class AnomalySentinel:
                 self._abort_pipeline = False
                 self._is_pipeline_active = True
                 self.last_pipeline_status = pipeline_ctx["status"]
+
+        runner._get_or_create_cancel_event(owner_session).clear()
 
         pipeline_start = datetime.now()
         # Preserve all existing anomalies & assigned registry; newly detected anomalies merge dynamically
@@ -1400,7 +1405,12 @@ class AnomalySentinel:
                     driver = driver_ref.get("driver", driver)
                     pipeline_ctx["driver"] = driver
 
-                    if abort_event.is_set() or (session_id is None and self._abort_pipeline):
+                    if (
+                        abort_event.is_set()
+                        or (session_id is None and self._abort_pipeline)
+                        or run_record.get("overall") == "CANCELLED"
+                        or run_record.get("status") == "cancelled"
+                    ):
                         logger.info("Sentinel pipeline aborted during execution.")
                         pipeline_ctx["status"] = "Cancelled by user."
                         self._session_statuses[owner_session] = "Cancelled by user."

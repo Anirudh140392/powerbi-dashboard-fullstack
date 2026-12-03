@@ -1391,67 +1391,82 @@ def read_platform_overview(driver: webdriver.Chrome, headless: bool = False) -> 
 
     try:
 
-        extracted = driver.execute_script("""
+        start_po = time.time()
+        while time.time() - start_po < 20.0:
+            has_skel = driver.execute_script(
+                "return Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role=\"progressbar\"], .animate-pulse')).some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));"
+            )
+            if has_skel:
+                time.sleep(0.4)
+                continue
 
-            const results = {};
+            extracted = driver.execute_script("""
 
-            const rows = Array.from(document.querySelectorAll("div.space-y-1 > div, div.group"));
+                const results = {};
 
-            for (const r of rows) {
+                const rows = Array.from(document.querySelectorAll("div.space-y-1 > div, div.group"));
 
-                const nameEl = r.querySelector("span[class*='capitalize'], div.w-56 span");
+                for (const r of rows) {
 
-                if (!nameEl) continue;
+                    if (r.offsetParent === null) continue;
 
-                const platName = (nameEl.innerText || nameEl.getAttribute('title') || '').trim().toLowerCase();
+                    const nameEl = r.querySelector("span[class*='capitalize'], div.w-56 span");
 
-                if (!platName || platName.length > 25) continue;
+                    if (!nameEl) continue;
 
+                    const platName = (nameEl.innerText || nameEl.getAttribute('title') || '').trim().toLowerCase();
 
-
-                r.style.outline = '2px solid #6366f1';
-
-                const keyP = platName.replace(/[\\s-]+/g, '_');
-
-                const buttons = Array.from(r.querySelectorAll("button"));
-
-                for (const btn of buttons) {
-
-                    const title = (btn.getAttribute('title') || '').toLowerCase();
-
-                    const valEl = btn.querySelector("div.tabular-nums, div[class*='tabular-nums']");
-
-                    const val = valEl ? valEl.innerText.trim() : '';
-
-                    if (!val || val === '-' || val === 'N/A') continue;
+                    if (!platName || platName.length > 25) continue;
 
 
 
-                    if (title.includes('discount') && !results[keyP + '_discount']) {
+                    r.style.outline = '2px solid #6366f1';
 
-                        results[keyP + '_discount'] = val;
+                    const keyP = platName.replace(/[\\s-]+/g, '_');
 
-                    } else if ((title.includes('selling price') || title.includes('asp')) && !title.includes('unit') && !results[keyP + '_asp']) {
+                    const buttons = Array.from(r.querySelectorAll("button"));
 
-                        results[keyP + '_asp'] = val;
+                    for (const btn of buttons) {
+
+                        const title = (btn.getAttribute('title') || '').toLowerCase();
+
+                        const valEl = btn.querySelector("div.tabular-nums, div[class*='tabular-nums']");
+
+                        const val = valEl ? valEl.innerText.trim() : '';
+
+                        if (!val || val === '-' || val === 'N/A') continue;
+
+
+
+                        if (title.includes('discount') && !results[keyP + '_discount']) {
+
+                            results[keyP + '_discount'] = val;
+
+                        } else if ((title.includes('selling price') || title.includes('asp')) && !title.includes('unit') && !results[keyP + '_asp']) {
+
+                            results[keyP + '_asp'] = val;
+
+                        }
 
                     }
 
                 }
 
-            }
+                return results;
 
-            return results;
+            """)
 
-        """)
+            if isinstance(extracted, dict) and len(extracted) > 0:
 
-        if isinstance(extracted, dict):
+                for k, v in extracted.items():
 
-            for k, v in extracted.items():
+                    if v:
 
-                if v:
+                        results[k] = str(v).strip()
 
-                    results[k] = str(v).strip()
+                break
+
+            time.sleep(0.4)
 
 
 

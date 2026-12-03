@@ -142,7 +142,6 @@ const MODULE_DISPLAY_NAMES = {
   review_rating: "Review & Rating",
   primary_summary: "Primary Summary",
   secondary_summary: "Secondary Summary",
-  geo_intelligence: "India Overview",
   insights: "Insights",
   content_analysis: "Content Analysis",
   content_score: "Content Score",
@@ -319,7 +318,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
         setSentinelStatus(statusData);
 
         if (anomsRes?.data?.anomalies) {
-          setSentinelAnomalies(anomsRes.data.anomalies);
+          setSentinelAnomalies(anomsRes.data.anomalies.filter((a) => String(a.module || "").toLowerCase() !== "geo_intelligence"));
         }
 
         // Rebuild runsMap from latest runs scoped to this session
@@ -425,7 +424,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
   const fetchSentinelAnomalies = async () => {
     try {
       const res = await axios.get(`${DS_TESTER_API}/anomaly/results`, { params: { limit: 300 } });
-      setSentinelAnomalies(res.data.anomalies || []);
+      setSentinelAnomalies((res.data.anomalies || []).filter((a) => String(a.module || "").toLowerCase() !== "geo_intelligence"));
     } catch (err) {
       // Background poll
     }
@@ -861,14 +860,17 @@ export default function DsTesterPage({ isEmbedded = false }) {
     try {
       const c = clientOverride || selectedClient;
       const res = await axios.get(`${DS_TESTER_API}/modules?client=${c}`);
-      if (Array.isArray(res.data) && res.data.length > 0) {
-        setModules(res.data);
-        const validIds = res.data.map((m) => m.id);
-        if (!selectedModule || !validIds.includes(selectedModule)) {
-          setSelectedModule(res.data[0].id);
-        }
-        if (anomalyModuleFilter !== "all" && anomalyModuleFilter !== "assigned" && !validIds.includes(anomalyModuleFilter)) {
-          setAnomalyModuleFilter("all");
+      if (Array.isArray(res.data)) {
+        const filteredMods = res.data.filter((m) => String(m.id || "").toLowerCase() !== "geo_intelligence");
+        if (filteredMods.length > 0) {
+          setModules(filteredMods);
+          const validIds = filteredMods.map((m) => m.id);
+          if (!selectedModule || !validIds.includes(selectedModule)) {
+            setSelectedModule(filteredMods[0].id);
+          }
+          if (anomalyModuleFilter !== "all" && anomalyModuleFilter !== "assigned" && !validIds.includes(anomalyModuleFilter)) {
+            setAnomalyModuleFilter("all");
+          }
         }
       }
     } catch (err) {
@@ -977,7 +979,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
         }
 
         if (anomsRes?.data?.anomalies) {
-          setSentinelAnomalies(anomsRes.data.anomalies);
+          setSentinelAnomalies(anomsRes.data.anomalies.filter((a) => String(a.module || "").toLowerCase() !== "geo_intelligence"));
         }
 
         const runData = activeRes?.data;

@@ -486,6 +486,7 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
                   AND {date_col} >= '{start_date}' AND {date_col} <= '{end_date}'
                   AND lower({location_col}) = '{c['rawName']}'
                 GROUP BY product_name, weight, platform 
+                ORDER BY product_name ASC, weight ASC, platform ASC
                 LIMIT 1000
             """
             rows = execute_select_query(q, database=db_name)
@@ -556,6 +557,7 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
               AND {date_col} >= '{start_date}' AND {date_col} <= '{end_date}'
               {city_filter}
             GROUP BY product_name, weight, platform 
+            ORDER BY product_name ASC, weight ASC, platform ASC
             LIMIT 1000
         """
         rows = execute_select_query(query, database=db_name)

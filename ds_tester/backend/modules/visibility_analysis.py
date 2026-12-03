@@ -620,14 +620,46 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
 
     # ---------------- 3. Keywords at a Glance Section ----------------
     if section == "keywords_glance":
+        # Mirror Node getSearchTermsPerformance(viewMode='keyword') summary calculation:
+        # dynamically resolves rb_kw_olap_sow vs rb_kw_olap and derives own brands from rb_pdp_olap (Comp_flag = 0)
+        kw_table = "rb_kw_olap"
+        try:
+            chk_sow = execute_select_query(
+                f"SELECT name FROM system.tables WHERE database = '{db_name}' AND name = 'rb_kw_olap_sow'",
+                database=db_name,
+            )
+            if chk_sow:
+                cnt_sow = execute_select_query(
+                    f"SELECT count(*) FROM {db_name}.rb_kw_olap_sow WHERE DATE BETWEEN '{start_date}' AND '{end_date}'",
+                    database=db_name,
+                )
+                if cnt_sow and cnt_sow[0] and int(cnt_sow[0][0] or 0) > 0:
+                    kw_table = "rb_kw_olap_sow"
+        except Exception:
+            pass
+
+        brand_col = resolve_table_column(db_name, kw_table, "brand") or "brand"
+        kw_col = resolve_table_column(db_name, kw_table, "keyword") or "keyword"
+        spons_col = resolve_table_column(db_name, kw_table, "spons") or "spons"
+        pdp_brand_col = resolve_table_column(db_name, "rb_pdp_olap", "Brand") or "Brand"
+        pdp_comp_col = resolve_table_column(db_name, "rb_pdp_olap", "Comp_flag") or "Comp_flag"
+
+        own_brand_subquery = (
+            f"SELECT DISTINCT lower({pdp_brand_col}) FROM {db_name}.rb_pdp_olap "
+            f"WHERE (toString({pdp_comp_col}) = '0' OR {pdp_comp_col} = 0) "
+            f"AND {pdp_brand_col} IS NOT NULL AND {pdp_brand_col} != '' "
+            f"AND lower({pdp_brand_col}) NOT IN ('other', 'others')"
+        )
+
         query = f"""
         SELECT
-            count(DISTINCT keyword) as total_keywords,
-            ROUND(sumIf(overall, {flag_col} = 1) * 100.0 / nullIf(sum(overall), 0), 2) AS overall_sos,
-            ROUND(sumIf(organic, {flag_col} = 1) * 100.0 / nullIf(sum(organic), 0), 2) AS organic_sos,
-            ROUND(sumIf(spons, {flag_col} = 1) * 100.0 / nullIf(sum(spons), 0), 2) AS paid_sos
-        FROM {db_name}.rb_kw_olap
+            count(DISTINCT {kw_col}) AS total_keywords,
+            ROUND(COUNTIf(lower({brand_col}) IN ({own_brand_subquery})) * 100.0 / nullIf(COUNT(*), 0), 2) AS overall_sos,
+            ROUND(COUNTIf(lower({brand_col}) IN ({own_brand_subquery}) AND toInt32({spons_col}) = 0) * 100.0 / nullIf(COUNTIf(toInt32({spons_col}) = 0), 0), 2) AS organic_sos,
+            ROUND(COUNTIf(lower({brand_col}) IN ({own_brand_subquery}) AND toInt32({spons_col}) = 1) * 100.0 / nullIf(COUNTIf(toInt32({spons_col}) = 1), 0), 2) AS paid_sos
+        FROM {db_name}.{kw_table}
         WHERE DATE BETWEEN '{start_date}' AND '{end_date}'
+          AND {kw_col} IS NOT NULL AND {kw_col} != ''
         """
         try:
             rows = execute_select_query(query, database=db_name)
@@ -652,33 +684,93 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
             prev_end = (start_dt - timedelta(days=1)).strftime("%Y-%m-%d")
             prev_start = (start_dt - timedelta(days=duration_days)).strftime("%Y-%m-%d")
 
-            query = f"""
+            # Use FULL OUTER JOIN + keyword-level classification matching Node getSOSGainersAndDrainers
+            # so brands entering/exiting with 0% in one period are not dropped by INNER JOIN.
+            brand_query = f"""
             WITH
               curr AS (
-                SELECT brand, lower(platform_name) as platform, 
-                       ROUND(sum(toInt32(overall)) * 100.0 / nullIf(SUM(sum(toInt32(overall))) OVER(PARTITION BY lower(platform_name)), 0), 2) AS sos
+                SELECT lower(brand) AS brand_key, lower({plat_col}) AS platform,
+                       ROUND(sum(toInt32(overall)) * 100.0 / nullIf(SUM(sum(toInt32(overall))) OVER(PARTITION BY lower({plat_col})), 0), 2) AS sos
                 FROM {db_name}.rb_kw_olap WHERE DATE BETWEEN '{start_date}' AND '{end_date}'
-                GROUP BY brand, lower(platform_name)
+                GROUP BY brand_key, platform
               ),
               prev AS (
-                SELECT brand, lower(platform_name) as platform, 
-                       ROUND(sum(toInt32(overall)) * 100.0 / nullIf(SUM(sum(toInt32(overall))) OVER(PARTITION BY lower(platform_name)), 0), 2) AS sos
+                SELECT lower(brand) AS brand_key, lower({plat_col}) AS platform,
+                       ROUND(sum(toInt32(overall)) * 100.0 / nullIf(SUM(sum(toInt32(overall))) OVER(PARTITION BY lower({plat_col})), 0), 2) AS sos
                 FROM {db_name}.rb_kw_olap WHERE DATE BETWEEN '{prev_start}' AND '{prev_end}'
-                GROUP BY brand, lower(platform_name)
+                GROUP BY brand_key, platform
               )
-            SELECT curr.brand, curr.platform, curr.sos, prev.sos, ROUND(curr.sos - prev.sos, 2) as d_sos
-            FROM curr INNER JOIN prev ON curr.brand = prev.brand AND curr.platform = prev.platform
-            WHERE curr.brand IS NOT NULL AND lower(curr.brand) != 'other'
+            SELECT
+                coalesce(curr.brand_key, prev.brand_key) AS b_key,
+                coalesce(curr.platform, prev.platform) AS plat,
+                coalesce(curr.sos, 0.0) AS c_sos,
+                coalesce(prev.sos, 0.0) AS p_sos,
+                ROUND(coalesce(curr.sos, 0.0) - coalesce(prev.sos, 0.0), 2) AS d_sos
+            FROM curr
+            FULL OUTER JOIN prev ON curr.brand_key = prev.brand_key AND curr.platform = prev.platform
+            WHERE coalesce(curr.brand_key, prev.brand_key) IS NOT NULL
+              AND trim(coalesce(curr.brand_key, prev.brand_key)) NOT IN ('', 'other')
             """
-            rows = execute_select_query(query, database=db_name)
-            if rows:
-                sorted_by_delta = sorted([r for r in rows if r[4] is not None], key=lambda x: x[4], reverse=True)
-                gainers = [r for r in sorted_by_delta if r[4] > 0]
-                drainers = [r for r in sorted_by_delta if r[4] < 0]
+            brand_rows = execute_select_query(brand_query, database=db_name)
+
+            # Check which (brand_key, platform) pairs have positive/negative keyword-level deltas (matching Node groupByBrand)
+            kw_delta_query = f"""
+            WITH
+              c_tot AS (
+                SELECT keyword AS kw, lower({plat_col}) AS platform, sum(toInt32(overall)) AS tot
+                FROM {db_name}.rb_kw_olap WHERE DATE BETWEEN '{start_date}' AND '{end_date}'
+                GROUP BY kw, platform HAVING tot > 0
+              ),
+              p_tot AS (
+                SELECT keyword AS kw, lower({plat_col}) AS platform, sum(toInt32(overall)) AS tot
+                FROM {db_name}.rb_kw_olap WHERE DATE BETWEEN '{prev_start}' AND '{prev_end}'
+                GROUP BY kw, platform HAVING tot > 0
+              ),
+              c_b AS (
+                SELECT lower(brand) AS b_key, keyword AS kw, lower({plat_col}) AS platform, sum(toInt32(overall)) AS cnt
+                FROM {db_name}.rb_kw_olap WHERE DATE BETWEEN '{start_date}' AND '{end_date}'
+                GROUP BY b_key, kw, platform HAVING cnt > 0
+              ),
+              p_b AS (
+                SELECT lower(brand) AS b_key, keyword AS kw, lower({plat_col}) AS platform, sum(toInt32(overall)) AS cnt
+                FROM {db_name}.rb_kw_olap WHERE DATE BETWEEN '{prev_start}' AND '{prev_end}'
+                GROUP BY b_key, kw, platform HAVING cnt > 0
+              ),
+              c_sos AS (
+                SELECT c_b.b_key, c_b.kw, c_b.platform, ROUND(c_b.cnt * 100.0 / nullIf(c_tot.tot, 1), 2) AS sos
+                FROM c_b LEFT JOIN c_tot ON c_b.kw = c_tot.kw AND c_b.platform = c_tot.platform
+              ),
+              p_sos AS (
+                SELECT p_b.b_key, p_b.kw, p_b.platform, ROUND(p_b.cnt * 100.0 / nullIf(p_tot.tot, 1), 2) AS sos
+                FROM p_b LEFT JOIN p_tot ON p_b.kw = p_tot.kw AND p_b.platform = p_tot.platform
+              )
+            SELECT
+                coalesce(c_sos.b_key, p_sos.b_key) AS b_key,
+                coalesce(c_sos.platform, p_sos.platform) AS plat,
+                max(ROUND(coalesce(c_sos.sos, 0.0) - coalesce(p_sos.sos, 0.0), 2)) AS max_kw_delta,
+                min(ROUND(coalesce(c_sos.sos, 0.0) - coalesce(p_sos.sos, 0.0), 2)) AS min_kw_delta
+            FROM c_sos
+            FULL OUTER JOIN p_sos ON c_sos.b_key = p_sos.b_key AND c_sos.kw = p_sos.kw AND c_sos.platform = p_sos.platform
+            GROUP BY b_key, plat
+            """
+            kw_pair_rows = execute_select_query(kw_delta_query, database=db_name)
+            has_kw_gain = {(str(r[0]), str(r[1])) for r in (kw_pair_rows or []) if r and r[2] is not None and float(r[2]) > 0}
+            has_kw_drain = {(str(r[0]), str(r[1])) for r in (kw_pair_rows or []) if r and r[3] is not None and float(r[3]) < 0}
+
+            if brand_rows:
+                gainers = [
+                    r for r in brand_rows
+                    if r[4] is not None and float(r[4]) > 0 and (not has_kw_gain or (str(r[0]), str(r[1])) in has_kw_gain)
+                ]
+                drainers = [
+                    r for r in brand_rows
+                    if r[4] is not None and float(r[4]) < 0 and (not has_kw_drain or (str(r[0]), str(r[1])) in has_kw_drain)
+                ]
+                gainers.sort(key=lambda x: float(x[4]), reverse=True)
+                drainers.sort(key=lambda x: float(x[4]))
 
                 max_gain = float(gainers[0][4]) if gainers else 0.0
-                drainers_sorted = sorted(drainers, key=lambda x: x[4])
-                max_drain = float(drainers_sorted[0][4]) if drainers_sorted else 0.0
+                max_drain = float(drainers[0][4]) if drainers else 0.0
 
                 return {
                     "top_gainers_count": float(min(5, len(gainers))),

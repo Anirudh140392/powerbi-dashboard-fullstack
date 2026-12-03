@@ -6,6 +6,7 @@ from typing import Dict, Any, List, Optional, Tuple
 
 from ..step1_api import call_platform_api
 from ..step2_logic import execute_select_query, period_to_date_range, resolve_table_column
+from ..comparator import is_kpi_hidden_for_client
 from ..step3_selenium import (
     FRONTEND_URL,
     ensure_authenticated,
@@ -240,7 +241,7 @@ def get_kpis_for_segment(segment_id: str, client: Optional[str] = None) -> List[
     if section in ("overview", "platform_overview"):
         plat_suffix = f" ({info['platform_display']})" if info.get("platform_display") else ""
         if is_quickcom:
-            return [
+            kpis = [
                 {
                     "key": "osa",
                     "label": f"On Shelf Availability{plat_suffix}",
@@ -267,7 +268,7 @@ def get_kpis_for_segment(segment_id: str, client: Optional[str] = None) -> List[
                 },
             ]
         else:
-            return [
+            kpis = [
                 {
                     "key": "osa",
                     "label": f"On Shelf Availability{plat_suffix}",
@@ -309,6 +310,7 @@ def get_kpis_for_segment(segment_id: str, client: Optional[str] = None) -> List[
                     "rel_tol": 0.0,
                 },
             ]
+        return [k for k in kpis if not is_kpi_hidden_for_client(db_name, k.get("key", ""), k.get("label", ""))]
 
     elif section == "platform_kpi_matrix":
         platforms = get_platforms_for_client(db_name)
@@ -343,7 +345,7 @@ def get_kpis_for_segment(segment_id: str, client: Optional[str] = None) -> List[
                     "abs_tol": 0.0,
                     "rel_tol": 0.0,
                 })
-        return kpis
+        return [k for k in kpis if not is_kpi_hidden_for_client(db_name, k.get("key", ""), k.get("label", ""))]
 
     return []
 

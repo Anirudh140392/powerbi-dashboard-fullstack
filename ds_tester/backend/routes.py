@@ -238,7 +238,6 @@ MODULE_PERMISSION_KEY_MAP = {
     "content_analysis": ["Content Analysis"],
     "content_score": ["Content Score"],
     "pds_score": ["PDS Score"],
-    "geo_intelligence": ["India Overview", "Geo Intelligence"],
     "insights": ["Insights"],
     "primary_summary": ["Primary Summary", "Primary Sales"],
     "secondary_summary": ["Secondary Summary", "Secondary Sales"],
@@ -609,7 +608,7 @@ def list_latest_runs(session_id: Optional[str] = None):
     """
     Retrieves the latest result per module+segment scoped to the caller session when provided.
     """
-    return get_latest_runs(session_id=session_id)
+    return [r for r in get_latest_runs(session_id=session_id) if str(r.get("module", "")).lower() != "geo_intelligence"]
 
 
 @router.get("/active")
@@ -708,7 +707,7 @@ def get_anomaly_results(
 ):
     """Fetches recorded anomalies with RCA, Playbook, and Hierarchical Breakdown."""
     anomaly_sentinel.refresh_store()
-    res = anomaly_sentinel.anomalies
+    res = [a for a in anomaly_sentinel.anomalies if str(a.get("module", "")).lower() != "geo_intelligence"]
     if client and client.lower() != "all":
         target_client = normalize_client_db(client)
         res = [a for a in res if normalize_client_db(a.get("client")) == target_client]
