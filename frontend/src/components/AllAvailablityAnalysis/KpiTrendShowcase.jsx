@@ -1681,8 +1681,8 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
     try { return JSON.parse(sessionStorage.getItem('user')); } catch { return null; }
   }, []);
   const isDrl = (() => {
-    const db = user?.dbName?.toLowerCase();
-    return db === 'drl' || db === 'prestige';
+    const db = (sessionStorage.getItem('activeWorkspaceDb') || user?.dbName || user?.db_name || user?.database || '').toLowerCase();
+    return db === 'drl';
   })();
   const [resellerName, setResellerName] = useState('All');
   const [resellerOptions, setResellerOptions] = useState([]);

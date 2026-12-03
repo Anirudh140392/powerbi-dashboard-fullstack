@@ -13,7 +13,7 @@
 
 import pool from '../../config/db.js';
 import clickhouse from '../../config/clickhouse.js';
-import { getOlapTableName, buildWebPidCondition } from '../../utils/olapResolver.js';
+import { getOlapTableName, buildWebPidCondition, hasParetoStatusColumn, buildOlapParetoFilter } from '../../utils/olapResolver.js';
 
 const getTargetDb = (req) =>
     req.query.db_name || req.headers['x-db-name'] || req.headers['x-database-name'] ||
@@ -69,6 +69,11 @@ export const getStakeholderDetail = async (req, res) => {
         if (web_pid) {
             const cond = buildWebPidCondition(web_pid, 'o.web_pid', queryParams, 'webPid');
             if (cond) extraFilters.push(cond);
+        }
+        if (pareto_status) {
+            const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
+            if (paretoCond) extraFilters.push(paretoCond);
         }
 
         const sql = `
