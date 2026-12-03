@@ -223,11 +223,10 @@ def step1_fetch(segment: str, period: Any, client: Optional[str] = None) -> Dict
         for m in top:
             n = (m.get("name") or m.get("title") or "").lower().strip()
             raw = m.get("label") if m.get("label") is not None else m.get("value")
-            num = _parse_num(raw)
             if "offtake" in n:
-                extracted["offtake"] = num
+                extracted["offtake"] = _parse_currency_cr(raw)
             elif "osa" in n or "availability" in n:
-                extracted["osa"] = num
+                extracted["osa"] = _parse_num(raw)
             elif "search" in n or "sos" in n:
                 extracted["sos"] = num
             elif "market" in n:
@@ -273,7 +272,14 @@ def step1_fetch(segment: str, period: Any, client: Optional[str] = None) -> Dict
 
         all_row = next((p for p in plat_list if (p.get("label") or "").lower() == "all"), (plat_list[0] if plat_list else {}))
 
-        cols = {c.get("title", ""): _parse_num(c.get("value")) for c in all_row.get("columns", [])}
+        cols = {}
+        for c in all_row.get("columns", []):
+            title = c.get("title", "")
+            raw_val = c.get("value")
+            if "offtake" in title.lower():
+                cols[title] = _parse_currency_cr(raw_val)
+            else:
+                cols[title] = _parse_num(raw_val)
 
 
 

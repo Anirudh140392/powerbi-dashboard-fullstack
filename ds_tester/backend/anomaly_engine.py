@@ -200,22 +200,48 @@ class AnomalySentinel:
         self._active_module: Optional[str] = None
         self._active_segment: Optional[str] = None
         self._is_pipeline_active: bool = False
+        self._active_pipelines: Dict[str, Dict[str, Any]] = {}
+        self._session_statuses: Dict[str, str] = {}
         self._load_store()
 
-    def cancel_pipeline(self):
-        """Cancels any running Sentinel pipeline immediately and terminates Chrome."""
-        self._abort_pipeline = True
-        self._is_pipeline_active = False
-        self._active_client = None
-        self._active_module = None
-        self._active_segment = None
-        self.last_pipeline_status = "Cancelled by user."
-        if self._active_driver is not None:
+    def cancel_pipeline(self, session_id: Optional[str] = None):
+        """Cancels running Sentinel pipeline(s) for a specific session (or all if omitted) and terminates only their Chrome driver."""
+        drivers_to_quit = []
+        with self._lock:
+            if session_id:
+                ctx = self._active_pipelines.get(session_id)
+                if ctx:
+                    ctx["abort_event"].set()
+                    ctx["active"] = False
+                    ctx["status"] = "Cancelled by user."
+                    if ctx.get("driver") is not None:
+                        drivers_to_quit.append(ctx["driver"])
+                        ctx["driver"] = None
+                self._session_statuses[session_id] = "Cancelled by user."
+            else:
+                self._abort_pipeline = True
+                self._is_pipeline_active = False
+                self._active_client = None
+                self._active_module = None
+                self._active_segment = None
+                self.last_pipeline_status = "Cancelled by user."
+                if self._active_driver is not None:
+                    drivers_to_quit.append(self._active_driver)
+                    self._active_driver = None
+                for sid, ctx in self._active_pipelines.items():
+                    ctx["abort_event"].set()
+                    ctx["active"] = False
+                    ctx["status"] = "Cancelled by user."
+                    if ctx.get("driver") is not None:
+                        drivers_to_quit.append(ctx["driver"])
+                        ctx["driver"] = None
+                    self._session_statuses[sid] = "Cancelled by user."
+
+        for drv in drivers_to_quit:
             try:
-                self._active_driver.quit()
+                drv.quit()
             except Exception:
                 pass
-            self._active_driver = None
 
     def _load_store(self):
         """Loads anomaly store from disk. Retains all anomalies indefinitely until user explicitly clears them."""
@@ -314,20 +340,46 @@ class AnomalySentinel:
         # Automated background loop disabled by user configuration
         pass
 
-    def get_status(self) -> Dict[str, Any]:
+    def get_status(self, session_id: Optional[str] = None) -> Dict[str, Any]:
         self.refresh_store()
         all_clients = get_all_enterprise_clients()
+        with self._lock:
+            if session_id:
+                ctx = self._active_pipelines.get(session_id)
+                if ctx:
+                    is_active = bool(ctx.get("active"))
+                    active_client = ctx.get("client")
+                    active_module = ctx.get("module")
+                    active_segment = ctx.get("segment")
+                    pipe_status = ctx.get("status") or self._session_statuses.get(session_id) or "Idle"
+                else:
+                    is_active = False
+                    active_client = None
+                    active_module = None
+                    active_segment = None
+                    pipe_status = self._session_statuses.get(session_id) or getattr(self, "last_pipeline_status", "Idle (Ready for Manual Run)")
+            else:
+                active_contexts = [c for c in self._active_pipelines.values() if c.get("active")]
+                is_active = bool(active_contexts) or getattr(self, "_is_pipeline_active", False)
+                first_ctx = active_contexts[0] if active_contexts else None
+                active_client = first_ctx.get("client") if first_ctx else getattr(self, "_active_client", None)
+                active_module = first_ctx.get("module") if first_ctx else getattr(self, "_active_module", None)
+                active_segment = first_ctx.get("segment") if first_ctx else getattr(self, "_active_segment", None)
+                pipe_status = (first_ctx.get("status") if first_ctx else None) or getattr(self, "last_pipeline_status", "Idle (Ready for Manual Run)")
+            active_count = sum(1 for c in self._active_pipelines.values() if c.get("active"))
+
         return {
-            "running": getattr(self, "_is_pipeline_active", False),
-            "is_pipeline_active": getattr(self, "_is_pipeline_active", False),
-            "active_client": getattr(self, "_active_client", None),
-            "active_module": getattr(self, "_active_module", None),
-            "active_segment": getattr(self, "_active_segment", None),
+            "running": is_active,
+            "is_pipeline_active": is_active,
+            "active_pipelines_count": active_count,
+            "active_client": active_client,
+            "active_module": active_module,
+            "active_segment": active_segment,
             "scheduler_enabled": False,
             "threshold_pct": ANOMALY_THRESHOLD_PCT,
             "last_run_time": self.last_run_time,
             "next_run_time": "Manual Trigger Only",
-            "pipeline_status": getattr(self, "last_pipeline_status", "Idle (Ready for Manual Run)"),
+            "pipeline_status": pipe_status,
             "verified_runs_count": self.verified_runs_count,
             "total_anomalies": len(self.anomalies),
             "clients_tracked": all_clients,
@@ -1039,11 +1091,17 @@ class AnomalySentinel:
 
         return created_anomalies
 
-    def run_chained_pipeline(self, clients: Optional[List[str]] = None, headless: bool = True, custom_filters: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    def run_chained_pipeline(
+        self,
+        clients: Optional[List[str]] = None,
+        headless: bool = True,
+        custom_filters: Optional[Dict[str, Any]] = None,
+        session_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
         """
         Executes Stage 1 (DS Tester 3-Way Verification) dynamically across ALL active modules & segments
-        for all enterprise clients, and automatically triggers Stage 2 (Anomaly Sentinel) on verified results.
-        Supports live on-screen Chrome execution when headless=False, and full interactive stop/abort capability.
+        for selected/all enterprise clients, and automatically triggers Stage 2 (Anomaly Sentinel) on verified results.
+        Session-isolated & semaphore-pooled so multiple users can run concurrently without interfering.
         """
         from .modules import MODULES, get_module
         import ds_tester.backend.runner as runner
@@ -1059,12 +1117,29 @@ class AnomalySentinel:
         else:
             target_clients = get_all_enterprise_clients()
 
-        self._abort_pipeline = False
-        self._is_pipeline_active = True
-        self.last_pipeline_status = "Initializing Stage 1 Fleet Verification..."
-        with runner._runner_mutex:
-            runner._is_busy = True
-            runner._abort_requested = False
+        owner_session = session_id or f"sentinel_{int(time.time() * 1000)}"
+        abort_event = threading.Event()
+        batch_id = f"sentinel_sweep_{int(time.time())}_{owner_session[-6:]}"
+
+        pipeline_ctx: Dict[str, Any] = {
+            "session_id": owner_session,
+            "batch_id": batch_id,
+            "abort_event": abort_event,
+            "driver": None,
+            "active": True,
+            "status": "Initializing Stage 1 Fleet Verification...",
+            "client": None,
+            "module": None,
+            "segment": None,
+        }
+
+        with self._lock:
+            self._active_pipelines[owner_session] = pipeline_ctx
+            self._session_statuses[owner_session] = pipeline_ctx["status"]
+            if not self._is_pipeline_active:
+                self._abort_pipeline = False
+                self._is_pipeline_active = True
+                self.last_pipeline_status = pipeline_ctx["status"]
 
         pipeline_start = datetime.now()
         # Preserve all existing anomalies & assigned registry; newly detected anomalies merge dynamically
@@ -1089,34 +1164,64 @@ class AnomalySentinel:
                     continue
 
         total_tasks = len(all_tasks)
-        if len(target_clients) == 1:
-            self.last_pipeline_status = f"Starting Live Verification for {format_brand(target_clients[0])} ({total_tasks} segments)..."
-            logger.info(f"Starting 2-Stage Pipeline for single client: {target_clients[0]} ({total_tasks} segments)...")
-        else:
-            self.last_pipeline_status = f"Starting Full Fleet Sweep across {len(target_clients)} brands ({total_tasks} segments)..."
-            logger.info(f"Starting Full Fleet 2-Stage Pipeline for {len(target_clients)} clients ({total_tasks} segments)...")
+        init_msg = (
+            f"Starting Live Verification for {format_brand(target_clients[0])} ({total_tasks} segments)..."
+            if len(target_clients) == 1
+            else f"Starting Full Fleet Sweep across {len(target_clients)} brands ({total_tasks} segments)..."
+        )
+        with self._lock:
+            pipeline_ctx["status"] = init_msg
+            self._session_statuses[owner_session] = init_msg
+            self.last_pipeline_status = init_msg
 
         driver = None
-        batch_id = f"sentinel_sweep_{int(time.time())}"
+        acquired = False
+        driver_init_err: Optional[str] = None
         try:
-            # Single shared Chrome driver instance for the automated sweep
-            # Visible on screen when headless=False (watchLiveBrowser enabled), headless otherwise
+            while not acquired:
+                if abort_event.is_set() or (session_id is None and self._abort_pipeline):
+                    break
+                acquired = runner._execution_semaphore.acquire(timeout=0.5)
+
+            if not acquired:
+                with self._lock:
+                    pipeline_ctx["status"] = "Cancelled by user."
+                    self._session_statuses[owner_session] = "Cancelled by user."
+                return {
+                    "status": "cancelled",
+                    "clients_count": len(target_clients),
+                    "total_segments_scanned": 0,
+                    "verified_segments": 0,
+                }
+
+            with runner._runner_mutex:
+                runner._active_workers += 1
+
+            # Isolated Chrome driver instance for this session's Sentinel sweep
             driver = create_chrome_driver(headless=headless)
-            runner._active_driver = driver
-            self._active_driver = driver
+            pipeline_ctx["driver"] = driver
+            runner._register_driver(batch_id, driver, owner_session)
 
             for t_idx, (client, mod_name, seg_name) in enumerate(all_tasks):
-                if self._abort_pipeline or runner._abort_requested:
+                if abort_event.is_set() or (session_id is None and self._abort_pipeline):
                     logger.info("Sentinel pipeline cancelled by user abort signal.")
-                    self.last_pipeline_status = "Cancelled by user."
+                    pipeline_ctx["status"] = "Cancelled by user."
+                    self._session_statuses[owner_session] = "Cancelled by user."
                     break
 
                 total_segments_scanned += 1
-                self._active_client = client
-                self._active_module = mod_name
-                self._active_segment = seg_name
                 client_label = format_brand(client)
-                self.last_pipeline_status = f"Fleet Sweep [{t_idx + 1}/{total_tasks}]: {client_label} - {mod_name}:{seg_name}"
+                step_msg = f"Fleet Sweep [{t_idx + 1}/{total_tasks}]: {client_label} - {mod_name}:{seg_name}"
+                with self._lock:
+                    pipeline_ctx["client"] = client
+                    pipeline_ctx["module"] = mod_name
+                    pipeline_ctx["segment"] = seg_name
+                    pipeline_ctx["status"] = step_msg
+                    self._session_statuses[owner_session] = step_msg
+                    self._active_client = client
+                    self._active_module = mod_name
+                    self._active_segment = seg_name
+                    self.last_pipeline_status = step_msg
 
                 mod = get_module(mod_name)
                 if not mod:
@@ -1240,6 +1345,7 @@ class AnomalySentinel:
 
                 run_record = {
                     "run_id": run_id,
+                    "session_id": owner_session,
                     "batch_id": batch_id,
                     "batch_index": t_idx,
                     "batch_total": total_tasks,
@@ -1262,18 +1368,22 @@ class AnomalySentinel:
                     "kpis": [],
                 }
 
-                runner._runs[run_id] = run_record
-                runner._latest_by_segment[f"{mod_name.lower()}:{seg_name.lower()}:{client.lower()}"] = run_id
+                seg_key = f"{mod_name.lower()}:{seg_name.lower()}:{client.lower()}"
+                with runner._runner_mutex:
+                    runner._runs[run_id] = run_record
+                    runner._latest_by_segment[seg_key] = run_id
+                    runner._latest_by_session_segment[f"{owner_session}|{seg_key}"] = run_id
 
-                # Ensure shared Chrome driver is alive and responding
+                # Ensure isolated Chrome driver is alive and responding
                 if driver is None or not is_driver_alive(driver):
                     safe_quit_driver(driver)
                     driver = create_chrome_driver(headless=headless)
-                    runner._active_driver = driver
-                    self._active_driver = driver
+                    pipeline_ctx["driver"] = driver
+                    runner._register_driver(batch_id, driver, owner_session)
 
                 try:
                     # STAGE 1: Execute DS Tester (Step 1 API + Step 2 Logic + Step 3 Live UI)
+                    driver_ref = {"driver": driver}
                     runner._execute_single_run(
                         run=run_record,
                         module=mod,
@@ -1283,12 +1393,17 @@ class AnomalySentinel:
                         headless=headless,
                         existing_driver=driver,
                         prefix_step=f"[{t_idx + 1}/{total_tasks}] [{client_label}]",
+                        cancel_event=abort_event,
+                        driver_owner_key=batch_id,
+                        return_driver_ref=driver_ref,
                     )
-                    driver = runner._active_driver
+                    driver = driver_ref.get("driver", driver)
+                    pipeline_ctx["driver"] = driver
 
-                    if self._abort_pipeline or runner._abort_requested:
+                    if abort_event.is_set() or (session_id is None and self._abort_pipeline):
                         logger.info("Sentinel pipeline aborted during execution.")
-                        self.last_pipeline_status = "Cancelled by user."
+                        pipeline_ctx["status"] = "Cancelled by user."
+                        self._session_statuses[owner_session] = "Cancelled by user."
                         break
 
                     if run_record.get("overall") == "PASS":
@@ -1302,39 +1417,50 @@ class AnomalySentinel:
                         total_anomalies += len(fail_anoms)
 
                 except Exception as err:
-                    if self._abort_pipeline or runner._abort_requested:
+                    if abort_event.is_set() or (session_id is None and self._abort_pipeline):
                         break
                     logger.error(f"Error executing verification for {client} {mod_name}:{seg_name}: {err}")
                     total_failed_verification += 1
 
         except Exception as e:
-            if not (self._abort_pipeline or runner._abort_requested):
+            if not (abort_event.is_set() or (session_id is None and self._abort_pipeline)):
+                driver_init_err = str(e)
                 logger.error(f"Error initializing Chrome driver for Sentinel pipeline: {e}")
         finally:
-            self._is_pipeline_active = False
-            self._active_client = None
-            self._active_module = None
-            self._active_segment = None
-            if driver:
-                try:
-                    driver.quit()
-                except Exception:
-                    pass
-            runner._active_driver = None
-            self._active_driver = None
-            with runner._runner_mutex:
-                runner._is_busy = False
+            safe_quit_driver(driver)
+            runner._register_driver(batch_id, None)
+            if acquired:
+                with runner._runner_mutex:
+                    runner._active_workers = max(0, runner._active_workers - 1)
+                runner._execution_semaphore.release()
+            runner._save_runs_store()
+
+            with self._lock:
+                pipeline_ctx["driver"] = None
+                pipeline_ctx["active"] = False
+                self._active_pipelines.pop(owner_session, None)
+                remaining_active = any(c.get("active") for c in self._active_pipelines.values())
+                self._is_pipeline_active = remaining_active
+                if not remaining_active:
+                    self._active_client = None
+                    self._active_module = None
+                    self._active_segment = None
+                    self._active_driver = None
 
         scan_end = datetime.now()
         with self._lock:
             self.last_run_time = scan_end.strftime("%Y-%m-%d %H:%M:%S")
             self.next_run_time = "Manual Trigger Only"
-            if self._abort_pipeline or runner._abort_requested:
-                self.last_pipeline_status = f"Cancelled by user ({total_segments_scanned}/{total_tasks} processed)"
+            if abort_event.is_set() or (session_id is None and self._abort_pipeline):
+                final_msg = f"Cancelled by user ({total_segments_scanned}/{total_tasks} processed)"
+            elif driver_init_err:
+                final_msg = f"Failed to start browser/driver: {driver_init_err}"
             elif len(target_clients) == 1:
-                self.last_pipeline_status = f"Completed for {format_brand(target_clients[0])} ({total_verified} Passes, {total_anomalies} Anomalies across {total_segments_scanned} Segments)"
+                final_msg = f"Completed for {format_brand(target_clients[0])} ({total_verified} Passes, {total_anomalies} Anomalies across {total_segments_scanned} Segments)"
             else:
-                self.last_pipeline_status = f"Completed Fleet Sweep ({total_verified} Passes, {total_anomalies} Anomalies across {total_segments_scanned} Segments)"
+                final_msg = f"Completed Fleet Sweep ({total_verified} Passes, {total_anomalies} Anomalies across {total_segments_scanned} Segments)"
+            self._session_statuses[owner_session] = final_msg
+            self.last_pipeline_status = final_msg
             self._save_store()
 
         logger.info(f"Full Fleet Sweep finished: {total_verified} Verified Passes, {total_failed_verification} Disparities, {total_anomalies} Anomalies across {total_segments_scanned} segments.")

@@ -45,8 +45,14 @@ export default function AssignAnomalyEmailModal({
   onAssigned,
 }) {
   const [activeTab, setActiveTab] = useState(0); // 0 = Form, 1 = Live Preview
-  const [recipients, setRecipients] = useState("shushant@trailytics.com");
-  const [fromEmail, setFromEmail] = useState("shushant@trailytics.com");
+  const [recipients, setRecipients] = useState(() => {
+    try {
+      const u = JSON.parse(sessionStorage.getItem("user") || "{}");
+      if (u.email) return u.email;
+    } catch (e) {}
+    return "shushant@trailytics.com";
+  });
+  const [fromEmail, setFromEmail] = useState(DEFAULT_FROM_EMAIL);
   const [priority, setPriority] = useState("P1 - Critical");
   const [notes, setNotes] = useState("");
   const [showAdvancedSmtp, setShowAdvancedSmtp] = useState(false);
@@ -56,43 +62,61 @@ export default function AssignAnomalyEmailModal({
   const [sending, setSending] = useState(false);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [previewHtml, setPreviewHtml] = useState("");
+  const [previewError, setPreviewError] = useState(null);
+  const [previewMeta, setPreviewMeta] = useState({ clientLabel: "", modules: [], subject: "", count: 0 });
   const [sendResult, setSendResult] = useState(null);
   const [copied, setCopied] = useState(false);
 
   // Compute anomaly list to forward
   const targetAnomalies = selectedAnomaly ? [selectedAnomaly] : anomalies;
+  const resolvedClientParam = client || "all";
 
-  // Load preview whenever modal opens or form inputs change
+  // Load preview immediately when modal opens, debounced slightly while typing
   useEffect(() => {
     if (open) {
       setSendResult(null);
       setCopied(false);
+      if (!previewHtml) {
+        fetchEmailPreview();
+        return;
+      }
       const timer = setTimeout(() => {
         fetchEmailPreview();
       }, 250);
       return () => clearTimeout(timer);
+    } else {
+      setPreviewHtml("");
     }
-  }, [open, client, priority, notes, fromEmail, recipients]);
+  }, [open, resolvedClientParam, anomalies, selectedAnomaly, priority, notes, fromEmail, recipients]);
 
   const fetchEmailPreview = async () => {
     setLoadingPreview(true);
+    setPreviewError(null);
     try {
       const emailList = recipients
         ? recipients.split(/[,;]+/).map((s) => s.trim()).filter((e) => e.length > 0)
         : [];
       const res = await axios.post(`${DS_TESTER_API}/anomaly/preview-email`, {
-        client: client || "prestige",
+        client: resolvedClientParam,
         recipients: emailList.length > 0 ? emailList : ["Unassigned"],
         anomaly_ids: targetAnomalies.map((a) => a.id).filter(Boolean),
         notes,
         priority,
         from_email: fromEmail || DEFAULT_FROM_EMAIL,
+        mark_assigned: false,
       });
       if (res.data?.html) {
         setPreviewHtml(res.data.html);
+        setPreviewMeta({
+          clientLabel: res.data.client_label || resolvedClientParam,
+          modules: res.data.modules || [],
+          subject: res.data.subject || "",
+          count: res.data.count ?? targetAnomalies.length,
+        });
       }
     } catch (e) {
       console.error("Preview fetch error:", e);
+      setPreviewError(e.response?.data?.detail || e.message || "Failed to load email preview.");
     } finally {
       setLoadingPreview(false);
     }
@@ -100,7 +124,7 @@ export default function AssignAnomalyEmailModal({
 
   const handleSendEmail = async () => {
     const emailList = recipients
-      .split(",")
+      .split(/[,;]+/)
       .map((e) => e.trim())
       .filter((e) => e.length > 0 && e.includes("@"));
 
@@ -117,7 +141,7 @@ export default function AssignAnomalyEmailModal({
 
     try {
       const payload = {
-        client: client || "prestige",
+        client: resolvedClientParam,
         recipients: emailList,
         anomaly_ids: targetAnomalies.map((a) => a.id).filter(Boolean),
         notes,
@@ -131,43 +155,46 @@ export default function AssignAnomalyEmailModal({
       const data = res.data;
 
       if (data.success) {
+        if (typeof onAssigned === "function") {
+          onAssigned();
+        }
         setSendResult({
           success: true,
           mode: "smtp",
-          message: `Forwarded ${data.anomalies_count} anomaly record(s) to ${emailList.join(", ")} via Outlook SMTP!`,
+          message: `Dispatched all ${data.anomalies_count} anomaly issue(s) to ${emailList.join(", ")} via Outlook SMTP!`,
           mailtoUrl: data.mailto_url,
         });
       } else {
+        await handleCopyRichHtml(data.html_preview || previewHtml);
         setSendResult({
           success: false,
           mode: "fallback",
-          message: data.error || "SMTP authentication error. Opening in Outlook Web instead.",
+          message: (data.error || "SMTP authentication error.") + " The complete report has been copied to your clipboard — click 'Open in Outlook 365 (Web)' below and press Ctrl + V.",
           htmlPreview: data.html_preview,
         });
-        handleSendViaOutlookWeb();
       }
     } catch (err) {
+      await handleCopyRichHtml(previewHtml);
       setSendResult({
         success: false,
         mode: "fallback",
-        message: (err.response?.data?.detail || err.message || "Failed to dispatch email.") + " Opening in Outlook Web.",
+        message: (err.response?.data?.detail || err.message || "Failed to dispatch email.") + " Complete HTML report copied to clipboard — click 'Open in Outlook 365 (Web)' below.",
       });
-      handleSendViaOutlookWeb();
     } finally {
       setSending(false);
     }
   };
 
-  const handleCopyRichHtml = async (htmlOverride) => {
-    const rawHtml = htmlOverride || previewHtml;
-    if (!rawHtml) return;
+  const handleCopyRichHtml = async (htmlOverride = null) => {
+    const rawHtml = typeof htmlOverride === "string" && htmlOverride.trim() ? htmlOverride : previewHtml;
+    if (!rawHtml || typeof rawHtml !== "string") return false;
 
     try {
       // 1. Modern Clipboard API with text/html MIME type (renders visual cards & tables in Outlook)
       if (navigator.clipboard && window.ClipboardItem) {
         const tempDiv = document.createElement("div");
         tempDiv.innerHTML = rawHtml;
-        const plainText = tempDiv.innerText || tempDiv.textContent || rawHtml;
+        const plainText = tempDiv.innerText || tempDiv.textContent || "Trailytics Commercial Anomaly Report";
 
         const blobHtml = new Blob([rawHtml], { type: "text/html" });
         const blobText = new Blob([plainText], { type: "text/plain" });
@@ -180,20 +207,21 @@ export default function AssignAnomalyEmailModal({
         await navigator.clipboard.write([item]);
         setCopied(true);
         setTimeout(() => setCopied(false), 3500);
-        return;
+        return true;
       }
     } catch (e) {
       console.warn("Async clipboard rich copy fallback:", e);
     }
 
-    // 2. Fallback: Select hidden container DOM and execCommand('copy') for rich formatting
+    // 2. Fallback: Select offscreen DOM node and execCommand('copy') for rich formatting
     try {
       const container = document.createElement("div");
       container.innerHTML = rawHtml;
+      container.setAttribute("contenteditable", "true");
       container.style.position = "fixed";
-      container.style.pointerEvents = "none";
-      container.style.opacity = "0";
+      container.style.top = "0";
       container.style.left = "-9999px";
+      container.style.backgroundColor = "#ffffff";
       document.body.appendChild(container);
 
       const range = document.createRange();
@@ -202,36 +230,49 @@ export default function AssignAnomalyEmailModal({
       selection.removeAllRanges();
       selection.addRange(range);
 
-      document.execCommand("copy");
+      const ok = document.execCommand("copy");
       selection.removeAllRanges();
       document.body.removeChild(container);
 
-      setCopied(true);
-      setTimeout(() => setCopied(false), 3500);
+      if (ok) {
+        setCopied(true);
+        setTimeout(() => setCopied(false), 3500);
+        return true;
+      }
     } catch (err) {
-      // 3. Fallback: plain text
-      navigator.clipboard.writeText(rawHtml);
+      console.warn("execCommand rich copy failed:", err);
+    }
+
+    // 3. Fallback: formatted plain text summary (never raw object)
+    try {
+      const tempDiv = document.createElement("div");
+      tempDiv.innerHTML = rawHtml;
+      await navigator.clipboard.writeText(tempDiv.innerText || tempDiv.textContent || rawHtml);
       setCopied(true);
       setTimeout(() => setCopied(false), 3000);
+      return true;
+    } catch (err2) {
+      return false;
     }
   };
 
-  const getMailFields = () => {
-    const clientLabel = (client || "").toUpperCase();
+  const getMailFields = (subjectOverride = "") => {
+    const clientLabel = previewMeta.clientLabel || (resolvedClientParam === "all" ? "ALL BRANDS" : resolvedClientParam.toUpperCase());
     const cleanRecipients = (recipients || "")
       .split(/[,;]+/)
       .map((r) => r.trim())
       .filter(Boolean)
       .join(";");
 
-    const issuesCount = targetAnomalies.length;
-    const subjectText = `[${priority}] Commercial Anomaly Assigned: ${clientLabel} (${issuesCount} Issues)`;
+    const issuesCount = previewMeta.count || targetAnomalies.length;
+    const modTag = previewMeta.modules?.length === 1
+      ? previewMeta.modules[0]
+      : (previewMeta.modules?.length > 1 ? `${previewMeta.modules.length} Modules` : "All Modules");
+    const subjectText = subjectOverride || previewMeta.subject || `[${priority}] [${modTag}] Commercial Anomaly Assigned: ${clientLabel} (${issuesCount} Issues)`;
     const subject = encodeURIComponent(subjectText);
 
     // Deep link directly to Outlook 365 Web compose.
-    // We intentionally omit the plain-text &body= parameter from the URL, so Outlook Web opens
-    // with a clean compose area and does NOT insert the unformatted plain-text dump.
-    // The user simply presses Ctrl + V in Outlook to paste the complete 100% formatted HTML report!
+    // The full visual HTML report (with all detected anomalies) is placed on the clipboard for Ctrl + V paste.
     const webOutlookUrl = `https://outlook.office.com/mail/deeplink/compose?to=${encodeURIComponent(cleanRecipients)}&subject=${subject}`;
 
     return { clientLabel, cleanRecipients, subjectText, subject, webOutlookUrl };
@@ -243,21 +284,38 @@ export default function AssignAnomalyEmailModal({
       .map((e) => e.trim())
       .filter((e) => e.includes("@"));
 
-    let freshHtml = previewHtml;
+    // Copy currently rendered full HTML immediately while user click gesture is active
+    let copiedOk = false;
+    if (previewHtml) {
+      copiedOk = await handleCopyRichHtml(previewHtml);
+    }
 
-    // 1. Immediately persist assignment in database & anomaly store and fetch fresh HTML
+    let freshHtml = previewHtml;
+    let freshSubject = previewMeta.subject;
+    let freshCount = targetAnomalies.length;
+
+    // 1. Persist assignment in anomaly store and fetch fresh HTML containing ALL target anomalies
     try {
       const res = await axios.post(`${DS_TESTER_API}/anomaly/preview-email`, {
-        client: client || "boat",
-        recipients: emailList.length > 0 ? emailList : (recipients ? [recipients] : ["shushant@trailytics.com"]),
+        client: resolvedClientParam,
+        recipients: emailList.length > 0 ? emailList : (recipients ? [recipients] : [DEFAULT_FROM_EMAIL]),
         anomaly_ids: targetAnomalies.map((a) => a.id).filter(Boolean),
         notes: notes || "Assigned via Outlook Web",
         priority,
-        from_email: fromEmail || "shushant@trailytics.com",
+        from_email: fromEmail || DEFAULT_FROM_EMAIL,
+        mark_assigned: true,
       });
       if (res.data?.html) {
         freshHtml = res.data.html;
+        freshSubject = res.data.subject || freshSubject;
+        freshCount = res.data.count ?? freshCount;
         setPreviewHtml(res.data.html);
+        setPreviewMeta({
+          clientLabel: res.data.client_label || resolvedClientParam,
+          modules: res.data.modules || [],
+          subject: freshSubject,
+          count: freshCount,
+        });
       }
       if (typeof onAssigned === "function") {
         onAssigned();
@@ -266,18 +324,20 @@ export default function AssignAnomalyEmailModal({
       console.warn("Assignment persist error:", e);
     }
 
-    // 2. Copy high-contrast rich HTML report to clipboard using the fresh HTML
-    await handleCopyRichHtml(freshHtml);
+    // 2. Refresh clipboard with latest HTML (if focus was kept; if browser rejected post-await write, keep initial copy)
+    if (freshHtml && (!copiedOk || freshHtml !== previewHtml)) {
+      await handleCopyRichHtml(freshHtml);
+    }
 
     // 3. Open Outlook Web compose window
-    const { webOutlookUrl, cleanRecipients } = getMailFields();
+    const { webOutlookUrl, cleanRecipients } = getMailFields(freshSubject);
     window.open(webOutlookUrl, "_blank");
 
     // 4. Display user guidance banner
     setSendResult({
       success: true,
       mode: "web",
-      message: `Assigned & Saved! All ${targetAnomalies.length} anomaly issue(s) assigned to ${cleanRecipients || "shushant@trailytics.com"} on the DS Tester dashboard. The full visual HTML report is copied to your clipboard — in Outlook, click in the email body and press Ctrl + V to paste the complete formatted report.`,
+      message: `Assigned & Saved! All ${freshCount} anomaly issue(s) assigned to ${cleanRecipients || DEFAULT_FROM_EMAIL}. The full visual HTML report is copied to your clipboard — in Outlook, click in the email body and press Ctrl + V to paste all ${freshCount} anomalies together.`,
     });
   };
 
@@ -347,21 +407,33 @@ export default function AssignAnomalyEmailModal({
       <DialogContent sx={{ p: 3, overflowY: "auto", flex: 1 }}>
         {activeTab === 0 ? (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2.5 }}>
-            {/* Target Client & Anomalies Count Badge */}
+            {/* Target Client, Module(s) & Anomalies Count Badge */}
             <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", p: 1.5, bgcolor: "#f8fafc", borderRadius: "10px", border: "1px solid #e2e8f0" }}>
               <Typography sx={{ fontSize: "12px", fontWeight: 700, color: "#475569" }}>
                 Target Brand:
               </Typography>
               <Chip
-                label={(client || "All").toUpperCase()}
+                label={previewMeta.clientLabel || (resolvedClientParam === "all" ? "ALL BRANDS" : resolvedClientParam.toUpperCase())}
                 size="small"
                 sx={{ fontWeight: 800, fontSize: "12px", bgcolor: "#2563eb", color: "#ffffff" }}
               />
-              <Typography sx={{ fontSize: "12px", fontWeight: 700, color: "#475569", ml: 1 }}>
+              {previewMeta.modules?.length > 0 && (
+                <>
+                  <Typography sx={{ fontSize: "12px", fontWeight: 700, color: "#475569", ml: 0.5 }}>
+                    Module(s):
+                  </Typography>
+                  <Chip
+                    label={previewMeta.modules.join(", ")}
+                    size="small"
+                    sx={{ fontWeight: 700, fontSize: "12px", bgcolor: "#eff6ff", color: "#1d4ed8", border: "1px solid #bfdbfe" }}
+                  />
+                </>
+              )}
+              <Typography sx={{ fontSize: "12px", fontWeight: 700, color: "#475569", ml: 0.5 }}>
                 Scope:
               </Typography>
               <Chip
-                label={`${targetAnomalies.length} Anomaly Issue(s) Included`}
+                label={`${previewMeta.count || targetAnomalies.length} Anomaly Issue(s) Included`}
                 size="small"
                 sx={{ fontWeight: 700, fontSize: "12px", bgcolor: "#fee2e2", color: "#dc2626", border: "1px solid #fecaca" }}
               />
@@ -514,7 +586,7 @@ export default function AssignAnomalyEmailModal({
                     <Button
                       size="small"
                       variant="outlined"
-                      onClick={handleCopyRichHtml}
+                      onClick={() => handleCopyRichHtml()}
                       startIcon={<ContentCopyIcon />}
                       sx={{ textTransform: "none", fontSize: "11px", fontWeight: 700, borderColor: "#cbd5e1", color: "#334155" }}
                     >
@@ -534,7 +606,7 @@ export default function AssignAnomalyEmailModal({
               <Button
                 size="small"
                 variant="outlined"
-                onClick={handleCopyRichHtml}
+                onClick={() => handleCopyRichHtml()}
                 startIcon={<ContentCopyIcon />}
                 sx={{ textTransform: "none", fontSize: "11px", fontWeight: 700 }}
               >
@@ -545,6 +617,10 @@ export default function AssignAnomalyEmailModal({
               <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", flex: 1 }}>
                 <CircularProgress size={24} sx={{ color: "#2563eb" }} />
               </Box>
+            ) : previewError ? (
+              <Alert severity="error" sx={{ borderRadius: "10px" }}>
+                {previewError}
+              </Alert>
             ) : (
               <Box
                 component="iframe"
@@ -568,7 +644,7 @@ export default function AssignAnomalyEmailModal({
           <Button
             size="small"
             variant="outlined"
-            onClick={handleCopyRichHtml}
+            onClick={() => handleCopyRichHtml()}
             startIcon={<ContentCopyIcon />}
             sx={{
               borderRadius: "8px",
@@ -593,7 +669,28 @@ export default function AssignAnomalyEmailModal({
           </Button>
           <Button
             size="small"
+            variant="outlined"
+            disabled={sending || targetAnomalies.length === 0}
+            onClick={handleSendEmail}
+            startIcon={sending ? <CircularProgress size={14} /> : <SendIcon />}
+            sx={{
+              borderRadius: "8px",
+              textTransform: "none",
+              fontWeight: 700,
+              fontSize: "12px",
+              borderColor: "#16a34a",
+              color: "#15803d",
+              bgcolor: "#f0fdf4",
+              px: 2,
+              "&:hover": { bgcolor: "#dcfce7", borderColor: "#15803d" },
+            }}
+          >
+            {sending ? "Sending All..." : `Send All (${targetAnomalies.length}) via SMTP`}
+          </Button>
+          <Button
+            size="small"
             variant="contained"
+            disabled={targetAnomalies.length === 0}
             onClick={handleSendViaOutlookWeb}
             startIcon={<OpenInNewIcon />}
             sx={{

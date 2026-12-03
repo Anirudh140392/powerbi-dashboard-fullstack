@@ -9,6 +9,7 @@ from ..step3_selenium import (
     FRONTEND_URL,
     ensure_authenticated,
     apply_dashboard_period,
+    apply_dashboard_channel,
     apply_segment_platform,
     wait_for_loading_complete,
     bring_chrome_to_top,
@@ -213,6 +214,49 @@ def get_segments(client: Optional[str] = None) -> List[Dict[str, Any]]:
     return segs
 
 
+def _resolve_canonical_platform(raw_plat: str, client: Optional[str] = None) -> str:
+    """Matches a slug/label dynamically against client platforms without losing underscores or formatting."""
+    raw = (raw_plat or "").strip()
+    if not raw or raw.lower() == "all":
+        return "all"
+    import re
+    compact = re.sub(r"[^a-z0-9]", "", raw.lower())
+    for p in get_platforms_for_client(client):
+        p_clean = p.strip().lower()
+        if re.sub(r"[^a-z0-9]", "", p_clean) == compact:
+            return p_clean
+    return raw.lower()
+
+
+def _get_channel_for_platform(client: Optional[str], platform: str) -> Optional[str]:
+    """Dynamically resolves which channel owns the target platform from ClickHouse."""
+    if not platform or platform.lower() == "all":
+        return None
+    import re
+    db_name = (client or "drl").lower().strip()
+    compact = re.sub(r"[^a-z0-9]", "", platform.lower())
+    try:
+        rows = execute_select_query(
+            f"SELECT DISTINCT channel FROM {db_name}.rca_sku_dim WHERE lower(replaceRegexpAll(toString(platform), '[\\\\s_-]+', '')) = '{compact}' AND channel IS NOT NULL AND channel != '' LIMIT 1",
+            database=db_name,
+        )
+        if rows and rows[0] and rows[0][0]:
+            return str(rows[0][0]).strip()
+    except Exception:
+        pass
+    try:
+        ch_col = resolve_table_column(db_name, "rb_pdp_olap", "channel") or "channel"
+        rows = execute_select_query(
+            f"SELECT DISTINCT {ch_col} FROM {db_name}.rb_pdp_olap WHERE lower(replaceRegexpAll(toString(Platform), '[\\\\s_-]+', '')) = '{compact}' AND {ch_col} IS NOT NULL AND {ch_col} != '' LIMIT 1",
+            database=db_name,
+        )
+        if rows and rows[0] and rows[0][0]:
+            return str(rows[0][0]).strip()
+    except Exception:
+        pass
+    return None
+
+
 def _get_segment_info(segment_id: str, client: Optional[str] = None) -> Dict[str, Any]:
     seg_clean = segment_id.lower().strip()
 
@@ -248,8 +292,13 @@ def _get_segment_info(segment_id: str, client: Optional[str] = None) -> Dict[str
             "platform": "all",
         }
 
+    for s in get_segments(client):
+        if s["id"] == seg_clean or s["label"].lower() == seg_clean:
+            return s
+
     if seg_clean.startswith("visibility_overview_"):
-        plat = seg_clean.replace("visibility_overview_", "").replace("_", " ").strip()
+        raw_plat = seg_clean.replace("visibility_overview_", "").strip()
+        plat = _resolve_canonical_platform(raw_plat, client=client)
         return {
             "id": seg_clean,
             "label": f"Visibility Overview ({format_platform_label(plat)})",
@@ -258,17 +307,14 @@ def _get_segment_info(segment_id: str, client: Optional[str] = None) -> Dict[str
         }
 
     if seg_clean.startswith("visibility overview (") and seg_clean.endswith(")"):
-        plat = seg_clean[21:-1].strip()
+        raw_plat = seg_clean[21:-1].strip()
+        plat = _resolve_canonical_platform(raw_plat, client=client)
         return {
             "id": f"visibility_overview_{plat.replace(' ', '_').replace('-', '_')}",
             "label": f"Visibility Overview ({format_platform_label(plat)})",
             "section": "overview",
             "platform": plat,
         }
-
-    for s in get_segments(client):
-        if s["id"] == seg_clean or s["label"].lower() == seg_clean:
-            return s
 
     return {
         "id": "visibility_overview",
@@ -368,7 +414,7 @@ def step1_fetch(segment: str, period: Any, client: Optional[str] = None) -> Dict
                     except (ValueError, TypeError):
                         val = None
 
-            if "overall" in title:
+            if "overall sos" in title:
                 card_map["overall_sos"] = val
             elif "sponsored" in title or "ad sos" in title:
                 card_map["sponsored_sos"] = val
@@ -512,8 +558,9 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
         plat_condition = ""
         plat = info.get("platform")
         if plat and plat != "all":
-            plat_clean = plat.strip().lower()
-            plat_condition = f"AND lower({plat_col}) = '{plat_clean}'"
+            import re
+            plat_compact = re.sub(r"[^a-z0-9]", "", plat.strip().lower())
+            plat_condition = f"AND lower(replaceRegexpAll(toString({plat_col}), '[\\\\s_-]+', '')) = '{plat_compact}'"
 
         query = f"""
         SELECT
@@ -688,6 +735,14 @@ def step3_ui(
 
     # 2. Select Segment Platform (if applicable)
     if target_plat and target_plat != "all" and section == "overview":
+        dyn_channel = _get_channel_for_platform(target_client, target_plat)
+        if dyn_channel and dyn_channel.lower() != "all":
+            if on_live_step:
+                on_live_step(f"Switching Channel to {dyn_channel}...")
+            if not headless:
+                show_live_step_banner(driver, f"Switching Channel to {dyn_channel}...")
+            apply_dashboard_channel(driver, dyn_channel)
+
         p_label = format_platform_label(target_plat)
         if on_live_step:
             on_live_step(f"Selecting platform '{p_label}' in UI...")
@@ -717,8 +772,8 @@ def step3_ui(
         show_live_step_banner(driver, f"Setting Dashboard Period: {start_str} to {end_str}...")
 
     apply_dashboard_period(driver, period)
-    time.sleep(0.1)
-    wait_for_loading_complete(driver, timeout=5.0)
+    time.sleep(0.35)
+    wait_for_loading_complete(driver, timeout=25.0)
 
     # ---------------- 1. Overview Section UI Scraping ----------------
     if section == "overview":
@@ -736,7 +791,13 @@ def step3_ui(
 
         try:
             start_scrape = time.time()
-            while time.time() - start_scrape < 10.0:
+            while time.time() - start_scrape < 25.0:
+                has_skel = driver.execute_script(
+                    "return Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role=\"progressbar\"], .animate-pulse')).some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));"
+                )
+                if has_skel:
+                    time.sleep(0.4)
+                    continue
                 cards_scraped = driver.execute_script(r"""
                     const titles = [
                         "Overall SOS",
@@ -831,8 +892,15 @@ def step3_ui(
             return re.sub(r'[^a-z0-9]', '', str(name).lower().strip())
 
         try:
-            # Poll for up to 15 seconds for matrix table to load
-            for attempt in range(15):
+            # Poll for up to 25 seconds for matrix table to finish loading
+            start_matrix = time.time()
+            while time.time() - start_matrix < 25.0:
+                has_skel = driver.execute_script(
+                    "return Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role=\"progressbar\"], .animate-pulse')).some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));"
+                )
+                if has_skel:
+                    time.sleep(0.4)
+                    continue
                 # Step A: Maximize page size so all platform columns are rendered on a single page
                 driver.execute_script(r"""
                     const tables = Array.from(document.querySelectorAll("table"));
@@ -948,7 +1016,7 @@ def step3_ui(
                             continue
 
                     break
-                time.sleep(0.1)
+                time.sleep(0.4)
         except Exception as e:
             print(f"[DS Tester] Error scraping Platform KPI Matrix: {e}")
 
@@ -991,8 +1059,15 @@ def step3_ui(
                 if (allBtn) allBtn.click();
             """)
 
-            # 3. Poll for up to 15 seconds for aggregate summary row to render
-            for attempt in range(15):
+            # 3. Poll for up to 25 seconds for aggregate summary row to render
+            start_kw = time.time()
+            while time.time() - start_kw < 25.0:
+                has_skel = driver.execute_script(
+                    "return Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role=\"progressbar\"], .animate-pulse')).some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));"
+                )
+                if has_skel:
+                    time.sleep(0.4)
+                    continue
                 scraped = driver.execute_script(r"""
                     const res = {};
 
@@ -1065,7 +1140,7 @@ def step3_ui(
                         if scraped.get(k):
                             kw_results[k] = scraped[k]
                     break
-                time.sleep(0.1)
+                time.sleep(0.4)
         except Exception as e:
             print(f"[DS Tester] Error scraping Keywords at a Glance: {e}")
 

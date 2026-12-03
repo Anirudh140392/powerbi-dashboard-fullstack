@@ -121,7 +121,7 @@ def get_default_channel_for_client(client: Optional[str] = None) -> Optional[str
     except Exception:
         pass
 
-    return "Ecommerce" if db_name == "boat" else "Quickcomm"
+    return "Quickcomm"
 
 
 def get_channel_for_platform(client: Optional[str], platform: str) -> Optional[str]:
@@ -133,8 +133,9 @@ def get_channel_for_platform(client: Optional[str], platform: str) -> Optional[s
     plat_norm = (platform or "").lower().strip()
     if not plat_norm or plat_norm == "all":
         return get_default_channel_for_client(db_name)
+    plat_compact = re.sub(r"[^a-z0-9]", "", plat_norm)
     try:
-        query = f"SELECT DISTINCT channel FROM {db_name}.rca_sku_dim WHERE lower(platform) = '{plat_norm}' AND channel IS NOT NULL AND channel != '' LIMIT 1"
+        query = f"SELECT DISTINCT channel FROM {db_name}.rca_sku_dim WHERE (lower(platform) = '{plat_norm}' OR lower(replaceRegexpAll(toString(platform), '[\\\\s_-]+', '')) = '{plat_compact}') AND channel IS NOT NULL AND channel != '' LIMIT 1"
         rows = execute_select_query(query, database=db_name)
         if rows and rows[0] and rows[0][0]:
             return str(rows[0][0]).strip()
@@ -362,7 +363,9 @@ def step1_fetch(segment: str, period: Any, client: Optional[str] = None) -> Dict
     is_quickcom = "quick" in channel.lower()
 
     if section in ("overview", "platform_overview"):
-        plat = info.get("platform") or ("all" if not is_quickcom else "blinkit")
+        fallback_plats = get_platforms_for_client(db_name)
+        default_qc_plat = fallback_plats[0].lower() if fallback_plats else "all"
+        plat = info.get("platform") or ("all" if not is_quickcom else default_qc_plat)
         params = {
             "platform": plat,
             "brand": "All",
@@ -528,7 +531,8 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
     if section in ("overview", "platform_overview"):
         plat = info.get("platform")
         if plat and plat != "all":
-            plat_filter = f"AND lower({platform_col}) = '{plat}'"
+            plat_compact = re.sub(r"[^a-z0-9]", "", str(plat).lower())
+            plat_filter = f"AND (lower({platform_col}) = '{plat}' OR lower(replaceRegexpAll(toString({platform_col}), '[\\\\s_-]+', '')) = '{plat_compact}')"
         elif channel_plats:
             c_plats_sql = ",".join([f"'{p}'" for p in channel_plats])
             plat_filter = f"AND lower({platform_col}) IN ({c_plats_sql})"
@@ -759,9 +763,9 @@ def step3_ui(
         show_live_step_banner(driver, f"Applying Period: {start_str} to {end_str}...")
 
     apply_dashboard_period(driver, period)
-    time.sleep(0.2)
+    time.sleep(0.4)
     wait_for_loading_complete(driver, timeout=25)
-    time.sleep(0.15)
+    time.sleep(0.2)
 
     # 3. Scrape section values from the live DOM
     if on_live_step:
@@ -773,33 +777,46 @@ def step3_ui(
     results: Dict[str, Optional[str]] = {}
 
     if section in ("overview", "platform_overview"):
-        # Scrape SnapshotOverview cards with precise heading and card container detection
-        cards_scraped = driver.execute_script(r"""
-            const titles = [
-                "On Shelf Availability",
-                "Days of Inventory",
-                "Metro City OSA",
-                "Buy Box %",
-                "Delivery time",
-                "SKU count"
-            ];
-            const res = {};
-            const headings = Array.from(document.querySelectorAll("h3"));
-            titles.forEach(title => {
-                const h = headings.find(el => el.innerText && el.innerText.trim().toLowerCase() === title.toLowerCase());
-                if (h) {
-                    const card = h.closest(".group") || h.closest("div.rounded-2xl") || h.parentElement?.parentElement?.parentElement;
-                    if (card) {
-                        card.style.outline = '2px solid #0284c7';
-                        const valEl = card.querySelector(".text-3xl span, .text-3xl, div[class*='text-3xl']");
-                        if (valEl && valEl.innerText.trim()) {
-                            res[title] = valEl.innerText.trim();
+        # Poll up to 25s until card skeletons clear and metric values populate
+        cards_scraped: Dict[str, str] = {}
+        start_poll = time.time()
+        while time.time() - start_poll < 25.0:
+            state = driver.execute_script(r"""
+                const hasSkel = Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role="progressbar"], .animate-pulse'))
+                    .some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));
+                const titles = [
+                    "On Shelf Availability",
+                    "Days of Inventory",
+                    "Metro City OSA",
+                    "Buy Box %",
+                    "Delivery time",
+                    "SKU count"
+                ];
+                const res = {};
+                let cardLoading = false;
+                const headings = Array.from(document.querySelectorAll("h3"));
+                titles.forEach(title => {
+                    const h = headings.find(el => el.innerText && el.innerText.trim().toLowerCase() === title.toLowerCase());
+                    if (h) {
+                        const card = h.closest(".group") || h.closest("div.rounded-2xl") || h.parentElement?.parentElement?.parentElement;
+                        if (card) {
+                            if (card.querySelector(".MuiSkeleton-root, .animate-pulse, .animate-spin")) {
+                                cardLoading = true;
+                            }
+                            card.style.outline = '2px solid #0284c7';
+                            const valEl = card.querySelector(".text-3xl span, .text-3xl, div[class*='text-3xl']");
+                            if (valEl && valEl.innerText.trim()) {
+                                res[title] = valEl.innerText.trim();
+                            }
                         }
                     }
-                }
-            });
-            return res;
-        """)
+                });
+                return { loading: hasSkel || cardLoading, res };
+            """) or {}
+            cards_scraped = state.get("res") or {}
+            if not state.get("loading") and isinstance(cards_scraped, dict) and cards_scraped.get("On Shelf Availability"):
+                break
+            time.sleep(0.4)
 
         if isinstance(cards_scraped, dict):
             if cards_scraped.get("On Shelf Availability"):
@@ -816,46 +833,109 @@ def step3_ui(
                 results["delivery"] = cards_scraped["Delivery time"]
 
     elif section == "platform_kpi_matrix":
-        # Scrape TabbedHeatmapTable platform matrix
-        matrix_scraped = driver.execute_script(r"""
-            const table = Array.from(document.querySelectorAll("table")).find(t => {
-                const text = t.innerText || '';
-                return text.includes("KPI") && (text.includes("OSA") || text.includes("DOI"));
-            });
-            if (!table) return {};
+        # Poll up to 25s for matrix skeletons to clear and extract all platform columns (across pages if needed)
+        platforms = get_platforms_for_client(client)
+        def _norm_plat_key(s: str) -> str:
+            return re.sub(r"[^a-z0-9]", "", str(s or "").lower())
 
-            table.style.outline = '3px solid #22c55e';
-            const headerCells = Array.from(table.querySelectorAll("thead tr:first-child th, thead tr:first-child td"));
-            const headers = headerCells.map(c => (c.innerText || '').split('\n')[0].trim().toLowerCase());
-            const rows = Array.from(table.querySelectorAll("tbody tr"));
-            const res = {};
+        plat_norm_map = {_norm_plat_key(p): p.lower().strip() for p in platforms}
+        start_matrix = time.time()
+        while time.time() - start_matrix < 25.0:
+            has_skel = driver.execute_script(
+                "return Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role=\"progressbar\"], .animate-pulse')).some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));"
+            )
+            if has_skel:
+                time.sleep(0.4)
+                continue
 
-            rows.forEach(r => {
-                const cells = Array.from(r.querySelectorAll("th, td")).map(c => c.innerText.trim());
-                if (cells.length >= 2) {
-                    const rowKpi = cells[0].toUpperCase();
-                    headers.forEach((h, idx) => {
-                        if (idx > 0 && idx < cells.length) {
-                            const cleanH = h.replace(/[^a-z0-9]/g, '');
-                            const cellEls = Array.from(r.querySelectorAll("th, td"));
-                            const numSpan = cellEls[idx] ? (cellEls[idx].querySelector("span.font-mono") || cellEls[idx].querySelector("span") || cellEls[idx]) : null;
-                            const cellVal = (numSpan ? numSpan.innerText : cells[idx]).split('\n')[0].trim();
-                            if (rowKpi === 'OSA') {
-                                res[cleanH + '_osa'] = cellVal;
-                            } else if (rowKpi === 'DOI') {
-                                res[cleanH + '_doi'] = cellVal;
-                            } else if (rowKpi === 'SKU COUNT') {
-                                res[cleanH + '_sku_count'] = cellVal;
+            # Try maximizing visible columns if table controls have a select dropdown
+            driver.execute_script(r"""
+                const table = Array.from(document.querySelectorAll("table")).find(t => {
+                    const text = t.innerText || '';
+                    return text.includes("KPI") && (text.includes("OSA") || text.includes("DOI"));
+                });
+                if (table) {
+                    const card = table.closest("div.rounded-3xl, div.rounded-2xl") || table.parentElement;
+                    const colSelect = card ? card.querySelector("select") : null;
+                    if (colSelect) {
+                        const opts = Array.from(colSelect.options).map(o => parseInt(o.value, 10)).filter(n => !isNaN(n));
+                        if (opts.length > 0) {
+                            const maxVal = String(Math.max(...opts));
+                            if (colSelect.value !== maxVal) {
+                                colSelect.value = maxVal;
+                                colSelect.dispatchEvent(new Event('change', { bubbles: true }));
                             }
                         }
-                    });
+                    }
                 }
-            });
-            return res;
-        """)
+            """)
 
-        if isinstance(matrix_scraped, dict):
-            results.update(matrix_scraped)
+            matrix_scraped = driver.execute_script(r"""
+                const table = Array.from(document.querySelectorAll("table")).find(t => {
+                    const text = t.innerText || '';
+                    return text.includes("KPI") && (text.includes("OSA") || text.includes("DOI"));
+                });
+                if (!table) return {};
+
+                table.style.outline = '3px solid #22c55e';
+                const headerCells = Array.from(table.querySelectorAll("thead tr:first-child th, thead tr:first-child td"));
+                const headers = headerCells.map(c => (c.innerText || '').split('\n')[0].trim().toLowerCase());
+                const rows = Array.from(table.querySelectorAll("tbody tr"));
+                const res = {};
+
+                rows.forEach(r => {
+                    const cells = Array.from(r.querySelectorAll("th, td")).map(c => c.innerText.trim());
+                    if (cells.length >= 2) {
+                        const rowKpi = cells[0].toUpperCase();
+                        headers.forEach((h, idx) => {
+                            if (idx > 0 && idx < cells.length) {
+                                const cleanH = h.replace(/[^a-z0-9]/g, '');
+                                const cellEls = Array.from(r.querySelectorAll("th, td"));
+                                const numSpan = cellEls[idx] ? (cellEls[idx].querySelector("span.font-mono") || cellEls[idx].querySelector("span") || cellEls[idx]) : null;
+                                const cellVal = (numSpan ? numSpan.innerText : cells[idx]).split('\n')[0].trim();
+                                if (rowKpi === 'OSA') {
+                                    res[cleanH + '|osa'] = cellVal;
+                                } else if (rowKpi === 'DOI') {
+                                    res[cleanH + '|doi'] = cellVal;
+                                } else if (rowKpi === 'SKU COUNT') {
+                                    res[cleanH + '|sku_count'] = cellVal;
+                                }
+                            }
+                        });
+                    }
+                });
+                return res;
+            """)
+
+            if isinstance(matrix_scraped, dict) and len(matrix_scraped) >= 2:
+                for combo_key, val in matrix_scraped.items():
+                    if "|" not in combo_key:
+                        continue
+                    clean_h, metric_k = combo_key.split("|", 1)
+                    canonical_p = plat_norm_map.get(clean_h, clean_h)
+                    results[f"{canonical_p}_{metric_k}"] = val
+
+                missing = [p for p in platforms if f"{p.lower().strip()}_osa" not in results]
+                if missing:
+                    has_next = driver.execute_script(r"""
+                        const table = Array.from(document.querySelectorAll("table")).find(t => {
+                            const text = t.innerText || '';
+                            return text.includes("KPI") && (text.includes("OSA") || text.includes("DOI"));
+                        });
+                        if (!table) return false;
+                        const card = table.closest("div.rounded-3xl, div.rounded-2xl") || table.parentElement;
+                        const nextBtn = card ? Array.from(card.querySelectorAll("button")).find(b => (b.innerText || '').trim().toLowerCase() === 'next' && !b.disabled) : null;
+                        if (nextBtn) {
+                            nextBtn.click();
+                            return true;
+                        }
+                        return false;
+                    """)
+                    if has_next:
+                        time.sleep(0.3)
+                        continue
+                break
+            time.sleep(0.4)
 
     if not headless:
         try:
