@@ -10122,11 +10122,14 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
         }
 
         if (filterType === 'resellerNames') {
-            const currentDb = getCurrentDbName() || 'drl';
-            const table = (currentDb === 'drl' || currentDb === 'prestige') ? `${currentDb}.rb_pdp_olap` : src.table;
+            const currentDb = String(propDbName || getCurrentDbName() || '').toLowerCase();
+            if (currentDb !== 'drl') {
+                return { options: [] };
+            }
+            const table = 'drl.rb_pdp_olap';
             const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
             const platformFilter = (platform && platform !== 'All') ? escapeStr(platform.toLowerCase()) : 'amazon';
-            const resCol = (currentDb === 'drl' || currentDb === 'prestige') ? 'seller_name' : 'Reseller_Name';
+            const resCol = 'seller_name';
 
             let query;
             if (platformFilter === 'flipkart') {
@@ -10396,8 +10399,8 @@ const getCompetitionData = async (filters = {}) => {
         const src = await getWatchtowerSource(filters);
 
         // Reseller_Name filter (DRL DB context only)
-        const dbName = getCurrentDbName();
-        const resellerArr = ((dbName === 'drl' || dbName === 'prestige') && filters.resellerName && filters.resellerName !== 'All')
+        const dbName = String(getCurrentDbName() || '').toLowerCase();
+        const resellerArr = (dbName === 'drl' && filters.resellerName && filters.resellerName !== 'All')
             ? normalizeFilterArray(filters.resellerName)
             : null;
 
@@ -11338,8 +11341,8 @@ const getCompetitionFilterOptions = async (filters = {}) => {
         const catArr = normalizeFilterArray(category);
         const brandArr = normalizeFilterArray(brand);
 
-        const dbName = getCurrentDbName();
-        const resellerArr = ((dbName === 'drl' || dbName === 'prestige') && resellerName && resellerName !== 'All' && resellerName !== 'all')
+        const dbName = String(getCurrentDbName() || '').toLowerCase();
+        const resellerArr = (dbName === 'drl' && resellerName && resellerName !== 'All' && resellerName !== 'all')
             ? normalizeFilterArray(resellerName)
             : null;
 
@@ -11733,8 +11736,8 @@ const getCompetitionBrandTrends = async (filters = {}) => {
         }
 
         // Reseller_Name filter for DRL
-        const dbNameForTrends = getCurrentDbName();
-        const resellerArrTrends = ((dbNameForTrends === 'drl' || dbNameForTrends === 'prestige') && filters.resellerName && filters.resellerName !== 'All')
+        const dbNameForTrends = String(getCurrentDbName() || '').toLowerCase();
+        const resellerArrTrends = (dbNameForTrends === 'drl' && filters.resellerName && filters.resellerName !== 'All')
             ? normalizeFilterArray(filters.resellerName)
             : null;
         if (resellerArrTrends && resellerArrTrends.length > 0) {
@@ -15545,7 +15548,7 @@ const getSubBrands = async (filters = {}) => {
         const catArr = normalizeFilterArray(category);
 
         const effectiveDb = (propDbName || getCurrentDbName() || '').toLowerCase();
-        const resellerArr = ((effectiveDb === 'drl' || effectiveDb === 'prestige') && resellerName && resellerName !== 'All' && resellerName !== 'all')
+        const resellerArr = (effectiveDb === 'drl' && resellerName && resellerName !== 'All' && resellerName !== 'all')
             ? normalizeFilterArray(resellerName)
             : null;
 

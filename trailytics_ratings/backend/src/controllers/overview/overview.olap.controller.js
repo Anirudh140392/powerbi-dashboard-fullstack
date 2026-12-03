@@ -16,7 +16,16 @@
  */
 
 import clickhouse from '../../config/clickhouse.js';
-import { getOlapTableName, buildWebPidCondition } from '../../utils/olapResolver.js';
+import {
+    getOlapTableName,
+    buildWebPidCondition,
+    hasParetoStatusColumn,
+    normalizeParetoStatus,
+    getParetoPriority,
+    olapParetoPriorityExpr,
+    olapParetoBucketFromPrioExpr,
+    buildOlapParetoFilter
+} from '../../utils/olapResolver.js';
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
@@ -37,10 +46,10 @@ const getOlapTable = (req) => getOlapTableName(getTargetDb(req));
  * Build base WHERE conditions for the OLAP table from request query params.
  * Returns { where: string[], queryParams: object }
  */
-function buildOlapWhere(req, tableAlias = 'o') {
+async function buildOlapWhere(req, tableAlias = 'o') {
     const a = tableAlias;
     const { platform, category, is_competitor, sentiment_category, web_pid, brand,
-            date_from, date_to, price_mode, price_min, price_max, rating_bifurcation } = req.query;
+            pareto_status, date_from, date_to, price_mode, price_min, price_max, rating_bifurcation } = req.query;
 
     const where = [`${a}.company_id = {companyId:String}`];
     const queryParams = { companyId: String(req.companyId) };
@@ -100,6 +109,12 @@ function buildOlapWhere(req, tableAlias = 'o') {
         else if (rating_bifurcation === 'NI')  where.push(`${a}.pdp_rating >= 4.0 AND ${a}.pdp_rating < 4.2`);
     }
 
+    if (pareto_status) {
+        const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+        const paretoCond = buildOlapParetoFilter(pareto_status, a, queryParams, hasPareto);
+        if (paretoCond) where.push(paretoCond);
+    }
+
     return { where, queryParams };
 }
 
@@ -109,7 +124,7 @@ export const getSummary = async (req, res) => {
     try {
         if (!req.companyId) return res.status(401).json({ error: 'Company context required' });
 
-        const { where, queryParams } = buildOlapWhere(req);
+        const { where, queryParams } = await buildOlapWhere(req);
         const whereClause = where.join(' AND ');
         const db = getTargetDb(req);
 
@@ -180,7 +195,7 @@ export const getTrends = async (req, res) => {
     try {
         const periodMonths = parseInt(req.query.period_months) || 6;
         const safePeriodMonths = Math.max(1, Math.min(periodMonths, 24));
-        const { date_from, date_to, platform, is_competitor, category, sentiment_category, web_pid, brand, price_mode, price_min, price_max, rating_bifurcation } = req.query;
+        const { date_from, date_to, platform, is_competitor, category, sentiment_category, web_pid, brand, pareto_status, price_mode, price_min, price_max, rating_bifurcation } = req.query;
 
         const queryParams = { companyId: String(req.companyId) };
         const extraFilters = [`o.company_id = {companyId:String}`, 'isNotNull(o.review_date)'];
@@ -211,6 +226,11 @@ export const getTrends = async (req, res) => {
             if (rating_bifurcation === 'NP') extraFilters.push(`o.pdp_rating >= 4.2`);
             else if (rating_bifurcation === 'Issue') extraFilters.push(`o.pdp_rating < 4.0`);
             else if (rating_bifurcation === 'NI') extraFilters.push(`o.pdp_rating >= 4.0 AND o.pdp_rating < 4.2`);
+        }
+        if (pareto_status) {
+            const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
+            if (paretoCond) extraFilters.push(paretoCond);
         }
 
         let recentPeriodFilter, priorPeriodFilter, combinedWindowFilter;
@@ -306,6 +326,11 @@ export const getTimeline = async (req, res) => {
             if (rating_bifurcation === 'NP') extraFilters.push(`o.pdp_rating >= 4.2`);
             else if (rating_bifurcation === 'Issue') extraFilters.push(`o.pdp_rating < 4.0`);
             else if (rating_bifurcation === 'NI') extraFilters.push(`o.pdp_rating >= 4.0 AND o.pdp_rating < 4.2`);
+        }
+        if (pareto_status) {
+            const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
+            if (paretoCond) extraFilters.push(paretoCond);
         }
         if (!date_from && !date_to && req.query.period_months) {
             const pm = Math.max(1, Math.min(parseInt(req.query.period_months, 10) || 6, 24));
@@ -460,6 +485,7 @@ export const getExecutiveHealth = async (req, res) => {
         }
 
         const baseWhere = baseFilters.join(' AND ');
+        const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
 
         const sql = `
             WITH -- latest pdp info per product
@@ -471,7 +497,8 @@ export const getExecutiveHealth = async (req, res) => {
                     argMax(price_sp, review_date) AS price_sp,
                     argMax(product_name, review_date) AS product_name,
                     argMax(product_category, review_date) AS category,
-                    argMax(star_distribution, review_date) AS star_distribution
+                    argMax(star_distribution, review_date) AS star_distribution,
+                    max(${olapParetoPriorityExpr('o', hasPareto)}) AS pareto_prio
                 FROM ${getOlapTable(req)} o
                 WHERE ${baseWhere} ${competitorFilter}
                   AND ${reviewScopeFilter}
@@ -495,7 +522,7 @@ export const getExecutiveHealth = async (req, res) => {
             ),
             product_health AS (
                 SELECT
-                    pl.web_pid, pl.platform, pl.product_name, pl.category,
+                    pl.web_pid, pl.platform, pl.product_name, pl.category, pl.pareto_prio,
                     pl.pdp_rating, pl.rating_count, pl.price_rp, pl.price_sp,
                     coalesce(toFloat64(JSONExtractString(pl.star_distribution, '1')), 0) / nullIf(pl.rating_count, 0) AS one_star_pct,
                     rs.primary_avg_rating AS scoped_avg_rating,
@@ -510,6 +537,7 @@ export const getExecutiveHealth = async (req, res) => {
                 WHERE 1=1 ${ratingFilter}
             )
             SELECT *,
+                ${olapParetoBucketFromPrioExpr('pareto_prio')} AS pareto_status,
                 CASE
                     WHEN pdp_rating IS NULL THEN 'NoRating'
                     WHEN one_star_pct > 0.15 THEN 'Critical'
@@ -527,17 +555,23 @@ export const getExecutiveHealth = async (req, res) => {
 
         const dedupedMap = new Map();
         for (const r of rows) {
+            const prio = getParetoPriority(r.pareto_status);
             const existing = dedupedMap.get(r.web_pid);
-            if (!existing) dedupedMap.set(r.web_pid, r);
+            if (!existing) {
+                r.pareto_prio = prio;
+                r.pareto_status = normalizeParetoStatus(r.pareto_status);
+                dedupedMap.set(r.web_pid, r);
+            } else if (prio > (existing.pareto_prio || 1)) {
+                existing.pareto_prio = prio;
+                existing.pareto_status = normalizeParetoStatus(r.pareto_status);
+            }
         }
         const dedupedRows = Array.from(dedupedMap.values());
 
-        // In OLAP table we have no pareto_status column — classify all as 'Non-Pareto'
-        // (extend later when pareto_status is added to the OLAP table)
         const buckets = { Pareto: {}, 'Non-Pareto': {}, NPD: {} };
 
         dedupedRows.forEach(r => {
-            const bucket = 'Non-Pareto'; // no pareto_status in OLAP v1
+            const bucket = normalizeParetoStatus(r.pareto_status);
             const status = r.health_status;
             if (!buckets[bucket][status]) buckets[bucket][status] = [];
             const recent = r.recent_avg_rating ? parseFloat(r.recent_avg_rating) : null;
@@ -608,7 +642,11 @@ export const getExecutiveHealth = async (req, res) => {
         const nonPareto = formatBucket('Non-Pareto', buckets['Non-Pareto']);
         const npd = formatBucket('NPD', buckets['NPD']);
         const allBucketSkus = new Set(dedupedRows.map(r => r.web_pid));
-        const catalogueCounts = { Pareto: 0, 'Non-Pareto': allBucketSkus.size, NPD: 0 };
+        const catalogueCounts = {
+            Pareto: pareto.total,
+            'Non-Pareto': nonPareto.total,
+            NPD: npd.total
+        };
 
         res.json({ pareto, nonPareto, npd, total: allBucketSkus.size, catalogueCounts, catalogueTotal: allBucketSkus.size });
     } catch (err) {
@@ -621,7 +659,7 @@ export const getExecutiveHealth = async (req, res) => {
 
 export const getRatingMismatch = async (req, res) => {
     try {
-        const { platform, category, web_pid, is_competitor, date_from, date_to, direction } = req.query;
+        const { platform, category, web_pid, is_competitor, pareto_status, date_from, date_to, direction } = req.query;
         const minGap = Math.max(1, Math.min(parseInt(req.query.min_gap, 10) || 2, 4));
         const limit = Math.max(1, Math.min(parseInt(req.query.limit, 10) || 100, 500));
 
@@ -637,6 +675,11 @@ export const getRatingMismatch = async (req, res) => {
         if (is_competitor === 'true' || is_competitor === 'false') { queryParams.isCompetitor = is_competitor === 'true' ? 1 : 0; baseWhere.push(`o.is_competitor = {isCompetitor:UInt8}`); }
         if (date_from) { queryParams.dateFrom = date_from; baseWhere.push(`o.review_date >= toDate({dateFrom:String})`); }
         if (date_to) { queryParams.dateTo = date_to; baseWhere.push(`o.review_date <= toDate({dateTo:String})`); }
+        if (pareto_status) {
+            const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
+            if (paretoCond) baseWhere.push(paretoCond);
+        }
 
         let dirClause = `abs(o.rating - o.ml_inferred_rating) >= {minGap:Float64}`;
         if (direction === 'star_high_text_low') dirClause = `(o.rating - o.ml_inferred_rating) >= {minGap:Float64}`;
@@ -775,9 +818,10 @@ export const getPriceVariance = async (req, res) => {
 
 export const getProductHealth = async (req, res) => {
     try {
-        const { category, web_pid, date_from, date_to, platform, period_months, price_mode, price_min, price_max, is_competitor, sentiment_category, brand, rating_bifurcation } = req.query;
+        const { category, web_pid, date_from, date_to, platform, period_months, price_mode, price_min, price_max, is_competitor, sentiment_category, brand, rating_bifurcation, pareto_status } = req.query;
         const trendPeriod = Math.max(1, Math.min(parseInt(period_months) || 3, 24));
         const queryParams = { companyId: String(req.companyId) };
+        const hasPareto = pareto_status ? await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req)) : false;
         const where = ['o.company_id = {companyId:String}', 'isNotNull(o.product_name)', 'isNotNull(o.review_date)'];
 
         if (is_competitor && is_competitor !== 'all') { where.push(`coalesce(o.is_competitor, 0) = {isCompetitor:UInt8}`); queryParams.isCompetitor = is_competitor === 'true' ? 1 : 0; }
@@ -802,6 +846,10 @@ export const getProductHealth = async (req, res) => {
             if (rating_bifurcation === 'NP') where.push(`o.pdp_rating >= 4.2`);
             else if (rating_bifurcation === 'Issue') where.push(`o.pdp_rating < 4.0`);
             else if (rating_bifurcation === 'NI') where.push(`o.pdp_rating >= 4.0 AND o.pdp_rating < 4.2`);
+        }
+        if (pareto_status) {
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
+            if (paretoCond) where.push(paretoCond);
         }
 
         let recentPeriodFilter, priorPeriodFilter, combinedWindowFilter;
@@ -871,6 +919,10 @@ export const getProductHealth = async (req, res) => {
             if (price_max !== undefined && price_max !== '') {
                 const pe = price_mode === 'rp' ? 'o.price_rp' : 'o.price_sp';
                 mWhere.push(`${pe} <= {priceMax:Float64}`); mParams.priceMax = Number(price_max);
+            }
+            if (pareto_status) {
+                const paretoCondM = buildOlapParetoFilter(pareto_status, 'o', mParams, hasPareto);
+                if (paretoCondM) mWhere.push(paretoCondM);
             }
 
             const monthSql = `
@@ -1037,12 +1089,13 @@ export const getBenchmarkData = async (req, res) => {
 
 export const getCategoryHealth = async (req, res) => {
     try {
-        const { date_from, date_to, platform, brand, period_months, price_mode, price_min, price_max, is_competitor, sentiment_category, category, rating_bifurcation, web_pid } = req.query;
+        const { date_from, date_to, platform, brand, period_months, price_mode, price_min, price_max, is_competitor, sentiment_category, category, rating_bifurcation, web_pid, pareto_status } = req.query;
         const trendPeriod = parseInt(period_months) || 3;
         
         console.log('[OLAP] getCategoryHealth invoked with query:', req.query);
 
         const queryParams = { companyId: String(req.companyId) };
+        const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
 
         // Build flat WHERE conditions
         const baseWhereParts = [`company_id = {companyId:String}`];
@@ -1074,6 +1127,11 @@ export const getCategoryHealth = async (req, res) => {
         else if (rating_bifurcation === 'Issue') baseWhereParts.push(`pdp_rating < 4.0`);
         else if (rating_bifurcation === 'NI') baseWhereParts.push(`pdp_rating >= 4.0 AND pdp_rating < 4.2`);
 
+        if (pareto_status) {
+            const paretoCond = buildOlapParetoFilter(pareto_status, '', queryParams, hasPareto);
+            if (paretoCond) baseWhereParts.push(paretoCond);
+        }
+
         // Date range
         let recentDateFilter, priorDateFilter, combinedDateFilter;
         if (date_from && date_to) {
@@ -1091,29 +1149,68 @@ export const getCategoryHealth = async (req, res) => {
 
         const baseWhere = baseWhereParts.join(' AND ');
 
-        // Single clean query
+        // Deduplicate per (category, web_pid) for Pareto/NPD/Non-Pareto counts alongside category metrics
         const sql = `
+            WITH base_rows AS (
+                SELECT
+                    multiIf(trim(lower(category)) IN ('other','others'), 'Others', initcap(trim(category))) AS norm_category,
+                    web_pid,
+                    rating,
+                    ml_inferred_rating,
+                    sentiment,
+                    review_date,
+                    pdp_rating,
+                    pdp_rating_count,
+                    ${olapParetoPriorityExpr('', hasPareto)} AS pareto_prio
+                FROM ${getOlapTable(req)}
+                WHERE ${baseWhere}
+                  AND category != ''
+                  AND ${combinedDateFilter}
+            ),
+            cat_sku_pareto AS (
+                SELECT
+                    norm_category,
+                    web_pid,
+                    max(pareto_prio) AS max_prio
+                FROM base_rows
+                GROUP BY norm_category, web_pid
+            ),
+            cat_pareto_counts AS (
+                SELECT
+                    norm_category,
+                    countIf(max_prio = 3) AS pareto_count,
+                    countIf(max_prio = 2) AS npd_count,
+                    countIf(max_prio = 1) AS non_pareto_count
+                FROM cat_sku_pareto
+                GROUP BY norm_category
+            ),
+            cat_metrics AS (
+                SELECT
+                    norm_category AS category,
+                    count() AS review_count,
+                    count(DISTINCT web_pid) AS sku_count,
+                    round(avg(rating), 2) AS avg_review_rating,
+                    round(avg(ml_inferred_rating), 2) AS avg_ml_rating,
+                    countIf(sentiment = 'positive') AS positive_count,
+                    countIf(sentiment = 'negative') AS negative_count,
+                    countIf(sentiment = 'neutral') AS neutral_count,
+                    countIf(${recentDateFilter}) AS recent_reviews,
+                    countIf(${priorDateFilter}) AS prior_reviews,
+                    round(avgIf(rating, ${recentDateFilter}), 2) AS recent_rating,
+                    round(avgIf(rating, ${priorDateFilter}), 2) AS prior_rating,
+                    toUInt64(sum(toUInt64(coalesce(pdp_rating_count, 0)))) AS total_ratings,
+                    round(sum(pdp_rating * toUInt64(coalesce(pdp_rating_count, 0))) / nullIf(sum(toUInt64(coalesce(pdp_rating_count, 0))), 0), 2) AS avg_platform_rating
+                FROM base_rows
+                GROUP BY norm_category
+            )
             SELECT
-                multiIf(trim(lower(category)) IN ('other','others'), 'Others', initcap(trim(category))) AS category,
-                count() AS review_count,
-                count(DISTINCT web_pid) AS sku_count,
-                round(avg(rating), 2) AS avg_review_rating,
-                round(avg(ml_inferred_rating), 2) AS avg_ml_rating,
-                countIf(sentiment = 'positive') AS positive_count,
-                countIf(sentiment = 'negative') AS negative_count,
-                countIf(sentiment = 'neutral') AS neutral_count,
-                countIf(${recentDateFilter}) AS recent_reviews,
-                countIf(${priorDateFilter}) AS prior_reviews,
-                round(avgIf(rating, ${recentDateFilter}), 2) AS recent_rating,
-                round(avgIf(rating, ${priorDateFilter}), 2) AS prior_rating,
-                toUInt64(sum(toUInt64(coalesce(pdp_rating_count, 0)))) AS total_ratings,
-                round(sum(pdp_rating * toUInt64(coalesce(pdp_rating_count, 0))) / nullIf(sum(toUInt64(coalesce(pdp_rating_count, 0))), 0), 2) AS avg_platform_rating
-            FROM ${getOlapTable(req)}
-            WHERE ${baseWhere}
-              AND category != ''
-              AND ${combinedDateFilter}
-            GROUP BY category
-            ORDER BY review_count DESC
+                m.*,
+                coalesce(p.pareto_count, 0) AS pareto_count,
+                coalesce(p.npd_count, 0) AS npd_count,
+                coalesce(p.non_pareto_count, 0) AS non_pareto_count
+            FROM cat_metrics m
+            LEFT JOIN cat_pareto_counts p ON p.norm_category = m.category
+            ORDER BY m.review_count DESC
             SETTINGS max_memory_usage = 2000000000;
         `;
 
@@ -1125,12 +1222,17 @@ export const getCategoryHealth = async (req, res) => {
             const skuCnt = Number(r.sku_count || 0);
             const revCnt = Number(r.review_count || 0);
             const totRat = Number(r.total_ratings || 0);
+            const paretoCnt = Number(r.pareto_count || 0);
+            const nonParetoCnt = Number(r.non_pareto_count || 0);
+            const npdCnt = Number(r.npd_count || 0);
             totals.skuCount += skuCnt;
             totals.catalogueSkuCount += skuCnt;
             totals.reviewSkuCount += skuCnt;
             totals.totalRatings += totRat;
             totals.reviewCount += revCnt;
-            totals.nonParetoCount += skuCnt;
+            totals.paretoCount += paretoCnt;
+            totals.nonParetoCount += nonParetoCnt;
+            totals.npdCount += npdCnt;
             if (r.avg_platform_rating !== null && totRat > 0) {
                 totals.totalAvgPlatformRatingNumerator += Number(r.avg_platform_rating) * totRat;
                 totals.totalAvgPlatformRatingDenominator += totRat;
@@ -1150,7 +1252,7 @@ export const getCategoryHealth = async (req, res) => {
                 neutralCount: Number(r.neutral_count || 0),
                 totalRatings: totRat,
                 avgPlatformRating: r.avg_platform_rating !== null ? Number(r.avg_platform_rating) : null,
-                paretoCount: 0, nonParetoCount: skuCnt, npdCount: 0,
+                paretoCount: paretoCnt, nonParetoCount: nonParetoCnt, npdCount: npdCnt,
                 growthPct: Number(r.prior_reviews) > 0 ? Math.round(((Number(r.recent_reviews) - Number(r.prior_reviews)) / Number(r.prior_reviews)) * 100) : (Number(r.recent_reviews) > 0 ? 100 : 0),
                 recentReviewCount: Number(r.recent_reviews || 0),
                 priorReviewCount: Number(r.prior_reviews || 0),
@@ -1174,7 +1276,7 @@ export const getCategoryHealth = async (req, res) => {
 
 export const getStarDistribution = async (req, res) => {
     try {
-        const { category, platform, web_pid } = req.query;
+        const { category, platform, web_pid, pareto_status } = req.query;
         const queryParams = { companyId: String(req.companyId) };
         const conditions = [
             'o.company_id = {companyId:String}',
@@ -1187,6 +1289,11 @@ export const getStarDistribution = async (req, res) => {
         if (web_pid) {
             const cond = buildWebPidCondition(web_pid, 'o.web_pid', queryParams, 'webPid');
             if (cond) conditions.push(cond);
+        }
+        if (pareto_status) {
+            const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
+            if (paretoCond) conditions.push(paretoCond);
         }
 
         // Deduplicate to latest row per (web_pid, platform)

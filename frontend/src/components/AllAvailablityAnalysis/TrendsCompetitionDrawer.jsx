@@ -916,12 +916,9 @@ export default function TrendsCompetitionDrawer({
   }, []);
   const isDrl = (() => {
     const db = (sessionStorage.getItem('activeWorkspaceDb') || drlUser?.dbName || drlUser?.db_name || drlUser?.database || '').toLowerCase();
-    return db === 'drl' || db === 'prestige';
+    return db === 'drl';
   })();
-  const isDrlUser = (() => {
-    const db = (sessionStorage.getItem('activeWorkspaceDb') || drlUser?.dbName || drlUser?.db_name || drlUser?.database || '').toLowerCase();
-    return db === 'drl' || db === 'prestige';
-  })();
+  const isDrlUser = isDrl;
   const userManuallyChangedResellerRef = useRef(false);
 
   const isBuymoreOption = (opt) => {
@@ -947,7 +944,7 @@ export default function TrendsCompetitionDrawer({
   const [resellerOptions, setResellerOptions] = useState([]);
   const selectedPlatformLower = (drawerFilters.Platform || '').toLowerCase();
   const isEcommPlatform = selectedPlatformLower === 'amazon' || selectedPlatformLower === 'flipkart';
-  const shouldShowResellerFilter = isDrlUser && isEcommPlatform;
+  const shouldShowResellerFilter = showResellerFilter && isDrlUser && isEcommPlatform;
 
   // Fetch reseller name options dynamically from ClickHouse for Amazon/Flipkart (DRL only)
   useEffect(() => {
@@ -3544,7 +3541,7 @@ export default function TrendsCompetitionDrawer({
             value={range}
           />
           {/* Reseller Filter Chip */}
-          {showResellerFilter && drawerFilters.ResellerName !== 'All' && (
+          {shouldShowResellerFilter && drawerFilters.ResellerName !== 'All' && (
             <SelectedFilterChip
               label="Reseller"
               value={drawerFilters.ResellerName}

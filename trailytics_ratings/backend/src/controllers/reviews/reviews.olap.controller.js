@@ -5,7 +5,13 @@
  */
 
 import clickhouse from '../../config/clickhouse.js';
-import { getOlapTableName, buildWebPidCondition } from '../../utils/olapResolver.js';
+import {
+    getOlapTableName,
+    buildWebPidCondition,
+    hasParetoStatusColumn,
+    olapNormalizedParetoExpr,
+    buildOlapParetoFilter
+} from '../../utils/olapResolver.js';
 
 const getTargetDb = (req) =>
     req.query.db_name || req.headers['x-db-name'] || req.headers['x-database-name'] ||
@@ -23,6 +29,8 @@ export const getReviews = async (req, res) => {
                 limit: queryLimit, offset: queryOffset, price_mode, price_min, price_max,
                 rating_bifurcation } = req.query;
 
+        const db = getTargetDb(req);
+        const hasPareto = await hasParetoStatusColumn(db, getOlapTable(req));
         let where = ['o.company_id = {companyId:String}'];
         let params = { companyId: String(req.companyId) };
 
@@ -57,6 +65,10 @@ export const getReviews = async (req, res) => {
         if (rating_bifurcation === 'NP') where.push(`o.pdp_rating >= 4.2`);
         else if (rating_bifurcation === 'Issue') where.push(`o.pdp_rating < 4.0`);
         else if (rating_bifurcation === 'NI') where.push(`o.pdp_rating >= 4.0 AND o.pdp_rating < 4.2`);
+        if (pareto_status) {
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', params, hasPareto);
+            if (paretoCond) where.push(paretoCond);
+        }
 
         const limit = queryLimit === undefined ? 100000 : Math.max(0, parseInt(queryLimit, 10) || 0);
         const offset = queryOffset === undefined ? 0 : Math.max(0, parseInt(queryOffset, 10) || 0);
@@ -73,7 +85,7 @@ export const getReviews = async (req, res) => {
                 initcap(o.sentiment) AS sentiment, o.sentiment_category, o.sentiment_subcategory,
                 o.sentiment_score, o.quality_score, o.specific_issue,
                 o.product_category AS category,
-                o.is_competitor, '' AS pareto_status,
+                o.is_competitor, ${olapNormalizedParetoExpr('o', hasPareto)} AS pareto_status,
                 initcap(o.sentiment) AS ml_sentiment, o.specific_issue AS ml_issue,
                 o.product_category AS ml_category,
                 o.price_rp, o.price_sp,
@@ -86,7 +98,6 @@ export const getReviews = async (req, res) => {
         `;
         const countSql = `SELECT count() AS count FROM ${getOlapTable(req)} o WHERE ${whereStr}`;
 
-        const db = getTargetDb(req);
         const [rowsRes, countRes] = await Promise.all([
             clickhouse.query({ database: db, query: sql, query_params: params, format: 'JSONEachRow' }).then(r => r.json()),
             clickhouse.query({ database: db, query: countSql, query_params: params, format: 'JSONEachRow' }).then(r => r.json())
@@ -105,9 +116,11 @@ export const getReviews = async (req, res) => {
 
 export const searchReviews = async (req, res) => {
     try {
-        const { q, platform, brand_scope, date_from, date_to, rating_min, rating_max, sentiment, limit = 100, offset = 0 } = req.query;
+        const { q, platform, brand_scope, pareto_status, date_from, date_to, rating_min, rating_max, sentiment, limit = 100, offset = 0 } = req.query;
         if (!q || String(q).trim().length < 2) return res.status(400).json({ error: 'Query must be at least 2 chars' });
 
+        const db = getTargetDb(req);
+        const hasPareto = await hasParetoStatusColumn(db, getOlapTable(req));
         let where = ['company_id = {companyId:String}'];
         let params = { companyId: String(req.companyId), term: `%${String(q).trim()}%` };
         where.push('(ilike(review_text, {term:String}) OR ilike(review_title, {term:String}) OR ilike(product_name, {term:String}))');
@@ -119,14 +132,17 @@ export const searchReviews = async (req, res) => {
         if (rating_min) { where.push(`rating >= {ratingMin:Float64}`); params.ratingMin = Number(rating_min); }
         if (rating_max) { where.push(`rating <= {ratingMax:Float64}`); params.ratingMax = Number(rating_max); }
         if (sentiment) { where.push(`sentiment = {sentiment:String}`); params.sentiment = sentiment; }
+        if (pareto_status) {
+            const paretoCond = buildOlapParetoFilter(pareto_status, '', params, hasPareto);
+            if (paretoCond) where.push(paretoCond);
+        }
 
         const lim = Math.min(parseInt(limit, 10) || 100, 500);
         const off = Math.max(parseInt(offset, 10) || 0, 0);
         const whereStr = where.join(' AND ');
-        const db = getTargetDb(req);
 
         const [results, countRows] = await Promise.all([
-            clickhouse.query({ database: db, query: `SELECT toString(review_id) AS id, web_pid, product_name, brand, platform, rating, review_title, review_text, review_date, initcap(sentiment) AS sentiment, specific_issue, is_competitor FROM ${getOlapTable(req)} WHERE ${whereStr} ORDER BY review_date DESC LIMIT ${lim} OFFSET ${off}`, query_params: params, format: 'JSONEachRow' }).then(r => r.json()),
+            clickhouse.query({ database: db, query: `SELECT toString(review_id) AS id, web_pid, product_name, brand, platform, rating, review_title, review_text, review_date, initcap(sentiment) AS sentiment, specific_issue, is_competitor, ${olapNormalizedParetoExpr('', hasPareto)} AS pareto_status FROM ${getOlapTable(req)} WHERE ${whereStr} ORDER BY review_date DESC LIMIT ${lim} OFFSET ${off}`, query_params: params, format: 'JSONEachRow' }).then(r => r.json()),
             clickhouse.query({ database: db, query: `SELECT COUNT(*) AS count FROM ${getOlapTable(req)} WHERE ${whereStr}`, query_params: params, format: 'JSONEachRow' }).then(r => r.json())
         ]);
 
