@@ -84,9 +84,16 @@ def call_platform_api(
         try:
             current_timeout = timeout + (attempt * 30)
             response = requests.get(url, params=query_params, headers=headers, timeout=current_timeout)
+            if response.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
+                time.sleep(2 * (attempt + 1))
+                continue
             response.raise_for_status()
             return response.json()
-        except (requests.exceptions.ReadTimeout, requests.exceptions.ConnectionError) as e:
+        except (
+            requests.exceptions.ReadTimeout,
+            requests.exceptions.ConnectionError,
+            requests.exceptions.ChunkedEncodingError,
+        ) as e:
             last_exc = e
             if attempt < max_retries:
                 time.sleep(2 * (attempt + 1))

@@ -412,6 +412,31 @@ def get_segment_info(segment_id: str, client: Optional[str] = None) -> Dict[str,
 
 
 
+def _resolve_canonical_platform(raw_plat: str, client: Optional[str] = None) -> str:
+
+    """Resolves a platform slug dynamically against client DB platforms without losing underscores/casing."""
+
+    raw = (raw_plat or "").strip()
+
+    if not raw or raw.lower() == "all":
+
+        return "all"
+
+    import re
+
+    compact = re.sub(r"[^a-z0-9]", "", raw.lower())
+
+    for p in get_platforms_for_client(client):
+
+        p_clean = p.strip().lower()
+
+        if re.sub(r"[^a-z0-9]", "", p_clean) == compact:
+
+            return p_clean
+
+    return raw.lower()
+
+
 def _get_segment_info(segment_id: str, client: Optional[str] = None) -> Dict[str, Any]:
 
     seg_clean = segment_id.lower().strip()
@@ -464,11 +489,23 @@ def _get_segment_info(segment_id: str, client: Optional[str] = None) -> Dict[str
 
 
 
-    # Dynamic platform segment from ID, e.g. 'pricing_overview_blinkit'
+    # Check client dynamic segments FIRST so exact DB platform identifiers (e.g. '1_mg') are preserved
+
+    for s in get_segments(client):
+
+        if s["id"] == seg_clean or s["label"].lower() == seg_clean:
+
+            return s
+
+
+
+    # Dynamic platform segment from ID, e.g. 'pricing_overview_blinkit' or 'pricing_overview_1_mg'
 
     if seg_clean.startswith("pricing_overview_"):
 
-        plat = seg_clean.replace("pricing_overview_", "").replace("_", " ").strip()
+        raw_plat = seg_clean.replace("pricing_overview_", "").strip()
+
+        plat = _resolve_canonical_platform(raw_plat, client=client)
 
         return {
 
@@ -488,7 +525,9 @@ def _get_segment_info(segment_id: str, client: Optional[str] = None) -> Dict[str
 
     if seg_clean.startswith("pricing overview (") and seg_clean.endswith(")"):
 
-        plat = seg_clean[18:-1].strip()
+        raw_plat = seg_clean[18:-1].strip()
+
+        plat = _resolve_canonical_platform(raw_plat, client=client)
 
         return {
 
@@ -501,16 +540,6 @@ def _get_segment_info(segment_id: str, client: Optional[str] = None) -> Dict[str
             "platform": plat,
 
         }
-
-
-
-    # Check client dynamic segments
-
-    for s in get_segments(client):
-
-        if s["id"] == seg_clean or s["label"].lower() == seg_clean:
-
-            return s
 
 
 
@@ -550,7 +579,11 @@ def get_channel_for_platform(client: str, platform: str) -> Optional[str]:
 
     db_name = client or "drl"
 
+    import re
+
     plat_norm = platform.lower().strip()
+
+    plat_compact = re.sub(r"[^a-z0-9]", "", plat_norm)
 
 
 
@@ -558,7 +591,7 @@ def get_channel_for_platform(client: str, platform: str) -> Optional[str]:
 
     try:
 
-        query = f"SELECT DISTINCT channel FROM {db_name}.rca_sku_dim WHERE lower(platform) = '{plat_norm}' AND channel IS NOT NULL AND channel != '' LIMIT 1"
+        query = f"SELECT DISTINCT channel FROM {db_name}.rca_sku_dim WHERE (lower(platform) = '{plat_norm}' OR lower(replaceRegexpAll(toString(platform), '[\\\\s_-]+', '')) = '{plat_compact}') AND channel IS NOT NULL AND channel != '' LIMIT 1"
 
         rows = execute_select_query(query, database=db_name)
 
@@ -578,7 +611,7 @@ def get_channel_for_platform(client: str, platform: str) -> Optional[str]:
 
         ch_col = resolve_table_column(db_name, "rb_pdp_olap", "channel") or "channel"
 
-        query = f"SELECT DISTINCT {ch_col} FROM {db_name}.rb_pdp_olap WHERE lower(Platform) = '{plat_norm}' AND {ch_col} IS NOT NULL AND {ch_col} != '' LIMIT 1"
+        query = f"SELECT DISTINCT {ch_col} FROM {db_name}.rb_pdp_olap WHERE (lower(Platform) = '{plat_norm}' OR lower(replaceRegexpAll(toString(Platform), '[\\\\s_-]+', '')) = '{plat_compact}') AND {ch_col} IS NOT NULL AND {ch_col} != '' LIMIT 1"
 
         rows = execute_select_query(query, database=db_name)
 
@@ -862,7 +895,31 @@ def step1_fetch(segment: str, period: Any, client: Optional[str] = None) -> Dict
 
         if plat and plat != "all":
 
-            api_params["platform"] = plat.capitalize()
+            api_plat = _resolve_canonical_platform(plat, client=db_name)
+
+            try:
+
+                import re
+
+                plat_compact = re.sub(r"[^a-z0-9]", "", api_plat.lower())
+
+                pdp_plats = execute_select_query(
+
+                    f"SELECT DISTINCT Platform FROM {db_name}.rb_pdp_olap WHERE lower(replaceRegexpAll(toString(Platform), '[\\\\s_-]+', '')) = '{plat_compact}' LIMIT 1",
+
+                    database=db_name,
+
+                )
+
+                if pdp_plats and pdp_plats[0] and pdp_plats[0][0]:
+
+                    api_plat = str(pdp_plats[0][0]).strip()
+
+            except Exception:
+
+                pass
+
+            api_params["platform"] = api_plat
 
 
 
@@ -1128,7 +1185,11 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
 
         if plat and plat != "all":
 
-            plat_filter = f"AND lower(p.Platform) = '{plat.lower()}'"
+            import re
+
+            plat_compact = re.sub(r"[^a-z0-9]", "", plat.lower())
+
+            plat_filter = f"AND lower(replaceRegexpAll(toString(p.Platform), '[\\\\s_-]+', '')) = '{plat_compact}'"
 
 
 
@@ -1262,12 +1323,20 @@ def step3_ui(
 
 
 
-    # 1. Apply channel & platform / filter reset first
-
-    try:
-        apply_dashboard_channel(driver, "all")
-    except Exception:
-        pass
+    # 1. Resolve dynamic channel for the target platform before applying platform filter (no hardcoding)
+    plat = info.get("platform") or "all"
+    if section == "overview" and plat != "all":
+        try:
+            target_ch = get_channel_for_platform(client or "drl", plat)
+            if target_ch:
+                apply_dashboard_channel(driver, target_ch)
+        except Exception:
+            pass
+    else:
+        try:
+            apply_dashboard_channel(driver, "all")
+        except Exception:
+            pass
 
 
     if section == "overview":
@@ -1372,7 +1441,51 @@ def step3_ui(
 
     elif section == "platform_overview":
 
-        results = read_platform_overview(driver, headless=headless)
+        # Platform Overview table in UI is filtered by the active sidebar channel tab (EComm / QComm / etc.).
+        # Dynamically discover all channels for this client and merge rows across every channel tab.
+        db_name = client or "drl"
+        dyn_channels: List[str] = []
+        try:
+            ch_rows = execute_select_query(
+                f"SELECT DISTINCT channel FROM {db_name}.rca_sku_dim WHERE channel IS NOT NULL AND channel != ''",
+                database=db_name,
+            )
+            dyn_channels = [str(r[0]).strip() for r in ch_rows if r and r[0]]
+        except Exception:
+            pass
+        if not dyn_channels:
+            try:
+                ch_col = resolve_table_column(db_name, "rb_pdp_olap", "channel") or "channel"
+                ch_rows = execute_select_query(
+                    f"SELECT DISTINCT {ch_col} FROM {db_name}.rb_pdp_olap WHERE {ch_col} IS NOT NULL AND {ch_col} != ''",
+                    database=db_name,
+                )
+                dyn_channels = [str(r[0]).strip() for r in ch_rows if r and r[0]]
+            except Exception:
+                pass
+
+        # Deduplicate channels case-insensitively while preserving order
+        unique_channels: List[str] = []
+        seen_ch = set()
+        for ch in dyn_channels:
+            cl = ch.lower().strip()
+            if cl and cl != "all" and cl not in seen_ch:
+                seen_ch.add(cl)
+                unique_channels.append(ch)
+
+        results = read_platform_overview(driver, headless=headless) or {}
+        if unique_channels:
+            for ch in unique_channels:
+                try:
+                    apply_dashboard_channel(driver, ch)
+                    time.sleep(0.35)
+                    wait_for_loading_complete(driver, timeout=20)
+                    ch_res = read_platform_overview(driver, headless=headless) or {}
+                    for k, v in ch_res.items():
+                        if v is not None and not results.get(k):
+                            results[k] = v
+                except Exception:
+                    pass
 
     else:
 
