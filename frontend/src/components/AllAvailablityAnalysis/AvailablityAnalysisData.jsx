@@ -178,11 +178,14 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
         const token = sessionStorage.getItem('token');
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
+        const shouldFetchSubCategory = Boolean(apiData?.platformKpi?.hasSubCategory ?? apiData?.subCategoryKpi?.hasSubCategory);
         const [resPlatform, resFormat, resCity, resSubCategory] = await Promise.all([
           fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Platform')}`, { headers }).then(r => r.json()),
           fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Format')}`, { headers }).then(r => r.json()),
           fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('City')}`, { headers }).then(r => r.json()),
-          fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Sub-Category')}`, { headers }).then(r => r.json()),
+          shouldFetchSubCategory
+            ? fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Sub-Category')}`, { headers }).then(r => r.json())
+            : Promise.resolve(null),
         ]);
 
         if (!isMounted) return;
@@ -285,6 +288,32 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
   };
 
   // ---------------- TABS ----------------
+  const hasSubCategoryTab = Boolean(
+    effectiveApiData?.platformKpi?.hasSubCategory ??
+    effectiveApiData?.subCategoryKpi?.hasSubCategory
+  );
+
+  useEffect(() => {
+    if (activeTab === "subCategory" && !hasSubCategoryTab) {
+      setActiveTab("platform");
+    }
+  }, [activeTab, hasSubCategoryTab]);
+
+  const matrixFilterSections = useMemo(() => {
+    const sections = [
+      { id: "categories", label: "Format / Category", apiType: "categories" },
+    ];
+    if (hasSubCategoryTab) {
+      sections.push({ id: "subCategories", label: "Sub-Category", apiType: "subCategories" });
+    }
+    sections.push(
+      { id: "cities", label: "City", apiType: "cities" },
+      { id: "brands", label: "Brand", apiType: "brands" },
+      { id: "months", label: "Month", apiType: "months" },
+    );
+    return sections;
+  }, [hasSubCategoryTab]);
+
   const tabs = useMemo(() => {
     const context = { selectedChannel, globalPlatform, selectedBrand, selectedLocation, timeStart, timeEnd };
 
@@ -417,13 +446,16 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
       };
     };
 
-    return [
+    const baseTabs = [
       { key: "platform", label: "Platform", data: filterTabDataForTenant(platformData) },
       { key: "format", label: "Category", data: filterTabDataForTenant(formatData) },
       { key: "city", label: "City", data: filterTabDataForTenant(cityData) },
-      { key: "subCategory", label: "Sub-Category", data: filterTabDataForTenant(subCategoryData) },
     ];
-  }, [olaMode, selectedChannel, globalPlatform, selectedBrand, selectedLocation, timeStart, timeEnd, effectiveApiData]);
+    if (hasSubCategoryTab) {
+      baseTabs.push({ key: "subCategory", label: "Sub-Category", data: filterTabDataForTenant(subCategoryData) });
+    }
+    return baseTabs;
+  }, [olaMode, selectedChannel, globalPlatform, selectedBrand, selectedLocation, timeStart, timeEnd, effectiveApiData, hasSubCategoryTab]);
 
   const active = tabs.find((t) => t.key === activeTab) ?? tabs[0];
 
@@ -458,13 +490,7 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
         data={active.data}
         title={active.label}
         loading={effectiveLoading}
-        filterSections={[
-          { id: "categories", label: "Format / Category", apiType: "categories" },
-          { id: "subCategories", label: "Sub-Category", apiType: "subCategories", extraParams: "includeProductSubcategory=true" },
-          { id: "cities", label: "City", apiType: "cities" },
-          { id: "brands", label: "Brand", apiType: "brands" },
-          { id: "months", label: "Month", apiType: "months" },
-        ]}
+        filterSections={matrixFilterSections}
         onFilterChange={handleMatrixFilterChange}
         selectedLevel={activeTab}
       />
