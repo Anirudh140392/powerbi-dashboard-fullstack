@@ -1,4 +1,4 @@
-import { getActiveBrandName } from '../utils/tenant';
+import { getActiveBrandName, resolveDbName } from '../utils/tenant';
 import React, { useEffect, useMemo, useRef, useState, lazy } from 'react';
 import {
     AlertTriangle,
@@ -198,6 +198,15 @@ const SectionLoadingState: React.FC<{ label: string }> = ({ label }) => (
 
 const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competitorReviews = [], onCharacteristicClick, onProductClick, serverTrends, serverTrendsLoading = false, serverProductHealth, serverProductHealthLoading = false, onRequestHeavyData, onCategorySelect, externalSelectedCategory, globalParetoStatus, globalRatingBifurcation, externalClassification, globalPlatform, globalTrendPeriodMonths, globalDateFrom, globalDateTo, globalPriceMode, globalPriceRange, globalBrandScope, globalBrand, globalSentimentCategory, globalSku, headlineMetrics }) => {
     const selectedPeriod = globalTrendPeriodMonths || 6;
+    const isPrestige = (() => {
+        try {
+            const activeWs = typeof window !== 'undefined' ? window.sessionStorage.getItem('activeWorkspaceDb') : '';
+            const db = (activeWs || resolveDbName() || getActiveBrandName() || '').toLowerCase();
+            return db.includes('prestige');
+        } catch {
+            return false;
+        }
+    })();
     const [expandedProduct, setExpandedProduct] = useState<string | null>(null);
     const [productHealthTab, setProductHealthTab] = useState<'declining' | 'improving'>('declining');
     const [healthPage, setHealthPage] = useState(1);
@@ -1879,7 +1888,8 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                     )}
                 </motion.div>
 
-                {/* AI Recommendations */}
+                {/* AI Recommendations (hidden for Prestige) */}
+                {!isPrestige && (
                 <motion.div
                     initial={{ opacity: 0, y: 20 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -1997,6 +2007,7 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                         )}
                     </div>
                 </motion.div>
+                )}
             </div>
 
             {/* Issue Slider Panel */}

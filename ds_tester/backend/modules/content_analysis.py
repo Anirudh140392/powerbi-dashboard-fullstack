@@ -352,14 +352,20 @@ def get_kpis_for_segment(segment_id: str, client: Optional[str] = None) -> List[
 
 def call_content_dashboard_api(company: str, platform: Optional[str] = None) -> Dict[str, Any]:
     """
-    Calls the dedicated content dashboard API on port 8000 (or via port 9500 proxy).
+    Calls the dedicated content dashboard API on configured CONTENT_API_URL (default localhost:8000) or FRONTEND_URL proxy.
     Content Analysis operates on the active catalog snapshot, so no date filtering is required.
     """
     params = {"company": company, "page": "1", "limit": "1"}
     if platform and platform.lower() != "all":
         params["platform"] = format_platform_label(platform)
 
-    for base_url in ("http://localhost:8000", "http://localhost:9500"):
+    candidate_urls: List[str] = []
+    for u in (os.getenv("CONTENT_API_URL") or "http://localhost:8000", FRONTEND_URL):
+        clean_u = (u or "").strip().rstrip("/")
+        if clean_u and clean_u not in candidate_urls:
+            candidate_urls.append(clean_u)
+
+    for base_url in candidate_urls:
         try:
             r = requests.get(f"{base_url}/api/content-dashboard", params=params, timeout=12)
             if r.status_code == 200:

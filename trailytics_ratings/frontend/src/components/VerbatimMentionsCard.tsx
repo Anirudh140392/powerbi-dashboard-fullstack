@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { MessageSquare, TrendingUp, TrendingDown, ChevronRight, ExternalLink } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { CompetitorMention } from '../types';
@@ -11,21 +11,30 @@ interface VerbatimMentionsCardProps {
     onMentionClick?: (mention: CompetitorMention) => void;
     maxMentions?: number;
     /** Optional filters (forwarded to the server endpoint) */
+    category?: string;
     platform?: string;
     dateFrom?: string;
     dateTo?: string;
+    periodMonths?: number;
 }
 
 const VerbatimMentionsCard: React.FC<VerbatimMentionsCardProps> = ({
     onMentionClick,
     maxMentions = 5,
+    category,
     platform,
     dateFrom,
     dateTo,
+    periodMonths,
 }) => {
     const [showAll, setShowAll] = useState(false);
+
+    useEffect(() => {
+        setShowAll(false);
+    }, [category, platform, dateFrom, dateTo, periodMonths]);
+
     const { data, loading, error } = useCompetitorMentions({
-        platform, dateFrom, dateTo,
+        category, platform, dateFrom, dateTo, periodMonths,
         limit: 200,
     });
 
@@ -59,7 +68,11 @@ const VerbatimMentionsCard: React.FC<VerbatimMentionsCardProps> = ({
                     </div>
                     <div>
                         <h3 className="font-bold text-slate-900 dark:text-white">🎯 Competitor Mentions</h3>
-                        <p className="text-xs text-slate-500">Brands mentioned across all reviews (server-side scan)</p>
+                        <p className="text-xs text-slate-500">
+                            {category
+                                ? `Brands mentioned in ${category} reviews (server-side scan)`
+                                : 'Brands mentioned across all reviews (server-side scan)'}
+                        </p>
                     </div>
                 </div>
                 <span className="text-xs bg-purple-100 dark:bg-purple-500/20 text-purple-600 px-2 py-1 rounded-full">

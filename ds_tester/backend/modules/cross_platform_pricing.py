@@ -486,6 +486,7 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
                   AND {date_col} >= '{start_date}' AND {date_col} <= '{end_date}'
                   AND lower({location_col}) = '{c['rawName']}'
                 GROUP BY product_name, weight, platform 
+                ORDER BY product_name ASC, weight ASC, platform ASC
                 LIMIT 1000
             """
             rows = execute_select_query(q, database=db_name)
@@ -556,6 +557,7 @@ def step2_logic(segment: str, period: Any, client: Optional[str] = None) -> Dict
               AND {date_col} >= '{start_date}' AND {date_col} <= '{end_date}'
               {city_filter}
             GROUP BY product_name, weight, platform 
+            ORDER BY product_name ASC, weight ASC, platform ASC
             LIMIT 1000
         """
         rows = execute_select_query(query, database=db_name)
@@ -675,46 +677,63 @@ def step3_ui(
     results: Dict[str, Optional[str]] = {}
 
     if section == "city_overview":
-        # Scrape all unique city pills
-        city_data = driver.execute_script("""
-            const pills = Array.from(document.querySelectorAll("div")).filter(el => {
-                const style = window.getComputedStyle(el);
-                const has24Radius = style.borderRadius === '24px' || el.style.borderRadius === '24px';
-                const hasWarning = el.querySelector("svg[data-testid='WarningAmberIcon'], svg[data-testid='WarningIcon']");
-                const hasText = el.innerText && el.innerText.trim().length > 0;
-                return has24Radius && hasWarning && hasText;
-            });
-            const res = {};
-            const seen = new Set();
-            let total = 0;
-            let cityCount = 0;
-            for (const p of pills) {
-                const text = p.innerText || '';
-                const lines = text.split('\\n').map(l => l.trim()).filter(Boolean);
-                if (lines.length >= 2) {
-                    const cityName = lines[0].toLowerCase().trim();
-                    const count = parseInt(lines[1], 10);
-                    if (!isNaN(count) && cityName.length > 2 && cityName.length < 25 && !cityName.includes('breach')) {
-                        let norm = cityName.replace(/\\s+/g, '_');
-                        if (norm === 'bangalore') norm = 'bengaluru';
+        # Poll until skeletons resolve and tier-1 city breach pills render in DOM
+        city_data: Dict[str, Any] = {}
+        start_poll = time.time()
+        while time.time() - start_poll < 20.0:
+            has_skel = driver.execute_script(
+                "return Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role=\"progressbar\"], .animate-pulse')).some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));"
+            )
+            if has_skel:
+                time.sleep(0.4)
+                continue
 
-                        if (!seen.has(norm)) {
-                            seen.add(norm);
-                            total += count;
-                            cityCount += 1;
-                            res[norm + '_breaches'] = String(count);
-                            if (norm === 'bengaluru') {
-                                res['bangalore_breaches'] = String(count);
+            city_data = driver.execute_script("""
+                const pills = Array.from(document.querySelectorAll("div")).filter(el => {
+                    if (el.offsetParent === null) return false;
+                    const style = window.getComputedStyle(el);
+                    const br = parseFloat(style.borderRadius || '0') || 0;
+                    const hasRoundedPill = br >= 16 || style.borderRadius === '24px' || el.style.borderRadius === '24px' || (el.className || '').includes('rounded');
+                    const hasWarning = el.querySelector("svg[data-testid='WarningAmberIcon'], svg[data-testid='WarningIcon']");
+                    const hasText = el.innerText && el.innerText.trim().length > 0;
+                    return hasRoundedPill && hasWarning && hasText;
+                });
+                const res = {};
+                const seen = new Set();
+                let total = 0;
+                let cityCount = 0;
+                for (const p of pills) {
+                    const text = p.innerText || '';
+                    const lines = text.split('\\n').map(l => l.trim()).filter(Boolean);
+                    if (lines.length >= 2) {
+                        const cityName = lines[0].toLowerCase().trim();
+                        const count = parseInt(lines[1], 10);
+                        if (!isNaN(count) && cityName.length > 2 && cityName.length < 25 && !cityName.includes('breach')) {
+                            let norm = cityName.replace(/\\s+/g, '_');
+                            if (norm === 'bangalore') norm = 'bengaluru';
+
+                            if (!seen.has(norm)) {
+                                seen.add(norm);
+                                total += count;
+                                cityCount += 1;
+                                res[norm + '_breaches'] = String(count);
+                                if (norm === 'bengaluru') {
+                                    res['bangalore_breaches'] = String(count);
+                                }
+                                p.style.outline = '3px solid #22c55e';
                             }
-                            p.style.outline = '3px solid #22c55e';
                         }
                     }
                 }
-            }
-            res['total_breaches'] = String(total);
-            res['total_cities'] = String(cityCount);
-            return res;
-        """)
+                if (cityCount > 0) {
+                    res['total_breaches'] = String(total);
+                    res['total_cities'] = String(cityCount);
+                }
+                return res;
+            """) or {}
+            if isinstance(city_data, dict) and int(city_data.get("total_cities") or 0) > 0:
+                break
+            time.sleep(0.4)
         if isinstance(city_data, dict):
             results.update(city_data)
 

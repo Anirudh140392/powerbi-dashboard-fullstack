@@ -311,21 +311,29 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
         conditions.push(`trim(BOTH '\t\n ' FROM toString(${prefix}${actualWeightCol})) IN (${uniqueGArr.map(g => `'${escapeStr(g)}'`).join(',')})`);
     }
 
-    // SKU filter (Web_Pid based)
-    const sArr = [];
-    const parseSku = (val) => {
-        if (!val) return;
-        const items = Array.isArray(val) ? val : String(val).split(/[,|]/);
-        items.forEach(v => {
-            const trimmed = v.trim();
-            if (trimmed && trimmed !== 'All' && trimmed !== 'all') {
-                sArr.push(trimmed);
+    const parseDelimitedValues = (val, splitOnComma = true) => {
+        if (!val || val === 'All' || val === 'all') return [];
+        let items;
+        if (Array.isArray(val)) {
+            items = val;
+        } else {
+            const rawStr = String(val);
+            if (rawStr.includes(';;') || rawStr.includes('|')) {
+                items = rawStr.split(/;;|\|/);
+            } else {
+                items = splitOnComma ? rawStr.split(',') : [rawStr];
             }
-        });
+        }
+        return items
+            .map(v => String(v || '').trim())
+            .filter(v => v && v !== 'All' && v !== 'all');
     };
 
-    if (sku) parseSku(sku);
-    if (skus) parseSku(skus);
+    // SKU filter (Web_Pid or Product name based)
+    const sArr = [
+        ...parseDelimitedValues(sku, true),
+        ...parseDelimitedValues(skus, true)
+    ];
 
     if (sArr.length > 0) {
         const uniqueSArr = [...new Set(sArr)];
@@ -336,38 +344,43 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
         conditions.push(`(${prefix}Web_Pid IN (${pidConds}) OR ${nameConds})`);
     }
 
-    // SKU name filter (Product name based - from drawer skuName param)
+    // SKU name filter (Product name based - from drawer skuName param; preserve commas inside names)
     if (filters.skuName && filters.skuName !== 'All') {
-        const snArr = Array.isArray(filters.skuName) ? filters.skuName.filter(v => v !== 'All') : [filters.skuName];
+        const snArr = [...new Set(parseDelimitedValues(filters.skuName, false))];
         if (snArr.length > 0) {
             const snConds = snArr.map(s => `${prefix}Product ILIKE '%${escapeStr(s)}%'`).join(' OR ');
             conditions.push(`(${snConds})`);
         }
     }
 
+    const effectivePrefix = prefix || (tableAlias ? `${tableAlias}.` : 'rb_pdp_olap.');
+
+    // Explicit Web_Pid filter (from drawer skuCode / skuCode[] param)
+    const skuCodeArr = [
+        ...parseDelimitedValues(filters.skuCode, true),
+        ...parseDelimitedValues(filters['skuCode[]'], true)
+    ];
+
+    if (skuCodeArr.length > 0) {
+        const actualPidCol = columnExists(pdpColsMap, 'Web_Pid')
+            ? resolveColumn(pdpColsMap, 'Web_Pid', 'Web_Pid')
+            : 'sku_code';
+        const uniquePidArr = [...new Set(skuCodeArr)];
+        conditions.push(`toString(${effectivePrefix}${actualPidCol}) IN (${uniquePidArr.map(s => `'${escapeStr(s)}'`).join(',')})`);
+    }
+
     // SAP Code filter (for DRL client or any table with sap_code column)
-    const sapArr = [];
-    const parseSap = (val) => {
-        if (!val) return;
-        const items = Array.isArray(val) ? val : String(val).split(/[,|]/);
-        items.forEach(v => {
-            const trimmed = v.trim();
-            if (trimmed && trimmed !== 'All' && trimmed !== 'all') {
-                sapArr.push(trimmed);
-            }
-        });
-    };
-    if (filters.sapCode) parseSap(filters.sapCode);
-    if (filters.sapCodes) parseSap(filters.sapCodes);
-    if (filters.sap_code) parseSap(filters.sap_code);
-    if (filters.skuCode) parseSap(filters.skuCode);
+    const sapArr = [
+        ...parseDelimitedValues(filters.sapCode, true),
+        ...parseDelimitedValues(filters.sapCodes, true),
+        ...parseDelimitedValues(filters.sap_code, true)
+    ];
 
     if (sapArr.length > 0) {
         const actualSapCol = columnExists(pdpColsMap, 'sap_code')
             ? resolveColumn(pdpColsMap, 'sap_code', 'sap_code')
             : (columnExists(pdpColsMap, 'Web_Pid') ? resolveColumn(pdpColsMap, 'Web_Pid', 'Web_Pid') : 'sku_code');
         const uniqueSapArr = [...new Set(sapArr)];
-        const effectivePrefix = prefix || (tableAlias ? `${tableAlias}.` : 'rb_pdp_olap.');
         conditions.push(`toString(${effectivePrefix}${actualSapCol}) IN (${uniqueSapArr.map(s => `'${escapeStr(s)}'`).join(',')})`);
     }
 
@@ -453,8 +466,8 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
     }
 
     // Reseller_Name filter (DRL DB context only)
-    const dbName = getCurrentDbName();
-    if (dbName === 'drl' || dbName === 'prestige') {
+    const dbName = String(getCurrentDbName() || '').toLowerCase();
+    if (dbName === 'drl') {
         const resellerVal = filters.resellerName || filters.resellerNames;
         if (resellerVal && resellerVal !== 'All' && resellerVal !== 'all') {
             const rArr = Array.isArray(resellerVal) ? resellerVal : [resellerVal];
@@ -2817,8 +2830,8 @@ const getAvailabilityFilterOptions = async ({ filterType, platform, brand, categ
             }
 
             if (filterType === 'resellerNames') {
-                const dbName = getCurrentDbName();
-                if (dbName === 'drl' || dbName === 'prestige') {
+                const dbName = String(getCurrentDbName() || '').toLowerCase();
+                if (dbName === 'drl') {
                     const resellerConditions = [
                         `Reseller_Name IS NOT NULL AND Reseller_Name != ''`,
                         `Comp_flag = 0`

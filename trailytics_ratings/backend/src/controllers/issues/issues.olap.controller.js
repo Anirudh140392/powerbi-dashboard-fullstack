@@ -7,7 +7,7 @@
  */
 
 import clickhouse from '../../config/clickhouse.js';
-import { getOlapTableName, buildWebPidCondition } from '../../utils/olapResolver.js';
+import { getOlapTableName, buildWebPidCondition, hasParetoStatusColumn, buildOlapParetoFilter } from '../../utils/olapResolver.js';
 
 const getTargetDb = (req) =>
     req.query.db_name || req.headers['x-db-name'] || req.headers['x-database-name'] ||
@@ -17,7 +17,7 @@ const getTargetDb = (req) =>
 const getOlapTable = (req) => getOlapTableName(getTargetDb(req));
 
 // shared filter builder
-function buildFilters(req, alias = 'o') {
+async function buildFilters(req, alias = 'o') {
     const a = alias;
     const { category: filterCategory, rating_bifurcation, platform, date_from, date_to,
             period_months, price_mode, price_min, price_max, is_competitor,
@@ -56,6 +56,11 @@ function buildFilters(req, alias = 'o') {
         const pe = price_mode === 'rp' ? `${a}.price_rp` : `${a}.price_sp`;
         extraFilters.push(`${pe} <= {priceMax:Float64}`); queryParams.priceMax = Number(price_max);
     }
+    if (pareto_status) {
+        const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+        const paretoCond = buildOlapParetoFilter(pareto_status, a, queryParams, hasPareto);
+        if (paretoCond) extraFilters.push(paretoCond);
+    }
     return { extraFilters, queryParams };
 }
 
@@ -72,7 +77,7 @@ const formatStakeholder = (name) => {
 
 export const getIssuesBreakdown = async (req, res) => {
     try {
-        const { extraFilters, queryParams } = buildFilters(req);
+        const { extraFilters, queryParams } = await buildFilters(req);
         const extraWhere = extraFilters.length > 0 ? `AND ${extraFilters.join(' AND ')}` : '';
 
         const sql = `
@@ -166,7 +171,7 @@ export const getIssueDetail = async (req, res) => {
 export const getReviewsByIssue = async (req, res) => {
     try {
         const { web_pid, subcategory, limit = 50, offset = 0, sort = 'rating_asc',
-                date_from, date_to, period_months, is_competitor, platform,
+                date_from, date_to, period_months, is_competitor, platform, pareto_status,
                 category, price_mode, price_min, price_max, rating_bifurcation, sentiment_category } = req.query;
         if (!web_pid || !subcategory) return res.status(400).json({ error: 'web_pid and subcategory required' });
 
@@ -200,6 +205,11 @@ export const getReviewsByIssue = async (req, res) => {
             where.push(`${pe} <= {priceMax:Float64}`); queryParams.priceMax = Number(price_max);
         }
         if (sentiment_category) { where.push(`ilike(o.sentiment_category, {sentimentCategory:String})`); queryParams.sentimentCategory = sentiment_category; }
+        if (pareto_status) {
+            const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
+            if (paretoCond) where.push(paretoCond);
+        }
 
         const whereStr = where.join(' AND ');
         const sql = `
@@ -232,7 +242,7 @@ export const getReviewsByIssue = async (req, res) => {
 
 export const getAsinIssues = async (req, res) => {
     try {
-        const { web_pid, platform, category, date_from, date_to, period_months,
+        const { web_pid, platform, category, pareto_status, date_from, date_to, period_months,
                 is_competitor, sentiment_category, price_mode, price_min, price_max, rating_bifurcation } = req.query;
         if (!web_pid) return res.status(400).json({ error: 'web_pid param required' });
 
@@ -279,6 +289,11 @@ export const getAsinIssues = async (req, res) => {
             where.push(`${pe} <= {priceMax:Float64}`); queryParams.priceMax = Number(price_max);
         }
         if (sentiment_category) { where.push(`ilike(o.sentiment_category, {sentimentCategory:String})`); queryParams.sentimentCategory = sentiment_category; }
+        if (pareto_status) {
+            const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
+            if (paretoCond) where.push(paretoCond);
+        }
 
         const whereStr = where.join(' AND ');
 

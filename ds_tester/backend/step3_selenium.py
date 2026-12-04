@@ -339,23 +339,28 @@ def highlight_element(driver: webdriver.Chrome, selector_or_elem: Any, duration_
 
 
 
-def wait_for_loading_complete(driver: webdriver.Chrome, timeout: float = 3.0):
+def wait_for_loading_complete(driver: webdriver.Chrome, timeout: float = 15.0):
     """
-    Waits for active loading spinners, progress bars, or MUI skeletons to disappear.
-    Excludes permanent status indicators (such as .animate-pulse dots/badges).
-    Returns immediately if no loaders are active.
+    Waits for active loading spinners, progress bars, or MUI/Tailwind skeletons to disappear.
+    Excludes tiny status dot pulses (checks dimensions > 20x14px).
     """
-    effective_timeout = min(float(timeout), 10.0)
+    effective_timeout = min(max(float(timeout), 1.0), 60.0)
     start_time = time.time()
-    time.sleep(0.04)
+    time.sleep(0.12)
     while time.time() - start_time < effective_timeout:
         try:
             has_loader = driver.execute_script("""
                 const loaders = document.querySelectorAll(
-                    ".MuiSkeleton-root, .MuiCircularProgress-root, [role='progressbar'], .animate-spin"
+                    ".MuiSkeleton-root, .MuiCircularProgress-root, [role='progressbar'], .animate-spin, [class*='skeleton' i]"
                 );
                 for (const el of loaders) {
                     if (el.offsetParent !== null && el.offsetWidth > 0 && el.offsetHeight > 0) {
+                        return true;
+                    }
+                }
+                const pulses = document.querySelectorAll(".animate-pulse");
+                for (const el of pulses) {
+                    if (el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14)) {
                         return true;
                     }
                 }
@@ -365,7 +370,7 @@ def wait_for_loading_complete(driver: webdriver.Chrome, timeout: float = 3.0):
                 break
         except Exception:
             break
-        time.sleep(0.05)
+        time.sleep(0.15)
 
 
 
@@ -607,8 +612,61 @@ def apply_dashboard_channel(driver: webdriver.Chrome, channel_name: str) -> Tupl
 
     try:
 
-        # Step 1: Check if already selected or click the trigger
+        # Step 1: Check sidebar channel pills / FilterContext or header CHANNEL dropdown
+        sidebar_res = driver.execute_script("""
+            const isQc = arguments[0];
+            const isEcom = arguments[1];
+            const rawTarget = arguments[2];
 
+            function matchesChannel(txt) {
+                const t = (txt || '').toLowerCase().trim();
+                if (!t) return false;
+                if (isQc && (t.includes('quick') || t.includes('qcomm'))) return true;
+                if (isEcom && (t.includes('ecommerce') || t.includes('ecom'))) return true;
+                return t === rawTarget || t.includes(rawTarget);
+            }
+
+            // Try sidebar/tab channel buttons first (visible only, matching dynamically)
+            const btns = Array.from(document.querySelectorAll("button, [role='tab'], div[role='button']")).filter(b => b.offsetParent !== null);
+            const chBtn = btns.find(b => {
+                const txt = (b.innerText || '').trim();
+                return txt.length > 0 && txt.length <= 24 && matchesChannel(txt);
+            });
+            if (chBtn) {
+                chBtn.click();
+                return { success: true, method: 'sidebarButton' };
+            }
+
+            // Fallback: update FilterContext dynamically using FilterContext.channels
+            const fc = window.__filterContext;
+            if (fc && typeof fc.setSelectedChannel === 'function') {
+                const fcChannels = Array.isArray(fc.channels) ? fc.channels : [];
+                const matchedCh = fcChannels.find(c => matchesChannel(String(c)));
+                const nextCh = matchedCh || (isQc ? 'Quick Commerce' : (isEcom ? 'Ecommerce' : rawTarget));
+                fc.setSelectedChannel(nextCh);
+                return { success: true, method: 'filterContext' };
+            }
+            return { success: false };
+        """, is_qc, is_ecom, ch_norm)
+
+        if sidebar_res and sidebar_res.get("success"):
+            # Reactively wait up to 8s for FilterContext platform list for the new channel to finish fetching
+            ch_wait_start = time.time()
+            while time.time() - ch_wait_start < 8.0:
+                ready = driver.execute_script("""
+                    const fc = window.__filterContext;
+                    if (!fc) return true;
+                    const plats = Array.isArray(fc.platforms) ? fc.platforms : [];
+                    return (fc.platformsFetched !== false) && plats.length > 0;
+                """)
+                if ready:
+                    break
+                time.sleep(0.25)
+            time.sleep(0.35)
+            wait_for_loading_complete(driver, timeout=20.0)
+            return True, None
+
+        # Step 1b: Legacy header "CHANNEL" dropdown check
         trigger_res = driver.execute_script("""
 
             const isQc = arguments[0];
@@ -799,7 +857,35 @@ def apply_segment_platform(driver: webdriver.Chrome, segment: str):
             wait_for_loading_complete(driver, timeout=20)
         except Exception:
             pass
+        # Some pages (e.g. Visibility/Pricing/Availability) reset platform to first platform on Reset;
+        # enforce 'All' via FilterContext when All Platforms is requested.
+        try:
+            driver.execute_script("""
+                const fc = window.__filterContext;
+                if (fc && typeof fc.setPlatform === 'function') {
+                    const cur = Array.isArray(fc.platform) ? fc.platform.join(',') : String(fc.platform || '');
+                    if (cur.toLowerCase() !== 'all') {
+                        fc.setPlatform('All');
+                    }
+                }
+            """)
+            time.sleep(0.35)
+            wait_for_loading_complete(driver, timeout=20)
+        except Exception:
+            pass
         return True, None
+
+    # Wait briefly for FilterContext platform options to finish hydrating after navigation/channel switch
+    pre_wait = time.time()
+    while time.time() - pre_wait < 5.0:
+        plats_ready = driver.execute_script("""
+            const fc = window.__filterContext;
+            if (!fc) return true;
+            return (fc.platformsFetched !== false) && Array.isArray(fc.platforms) && fc.platforms.length > 0;
+        """)
+        if plats_ready:
+            break
+        time.sleep(0.25)
 
     # Step 1: Execute platform switch in browser using dynamic matching from window.__filterContext
     driver.execute_script('''
@@ -819,10 +905,10 @@ def apply_segment_platform(driver: webdriver.Chrome, segment: str):
         }
         window.dispatchEvent(new CustomEvent('trailytics:setPlatform', { detail: finalTarget }));
         
-        // Also click sidebar carousel squircle if available to trigger onPlatformChange / onFiltersChange
+        // Also click visible sidebar carousel squircle if available to trigger onPlatformChange / onFiltersChange
         const collapse = document.querySelector(".MuiCollapse-root");
         if (collapse) {
-            const imgs = Array.from(collapse.querySelectorAll("img"));
+            const imgs = Array.from(collapse.querySelectorAll("img")).filter(i => i.offsetParent !== null);
             const targetImg = imgs.find(i => {
                 const alt = (i.alt || '').toLowerCase().replace(/[^a-z0-9]/g, '');
                 return alt === targetClean || alt.includes(targetClean);
@@ -834,27 +920,28 @@ def apply_segment_platform(driver: webdriver.Chrome, segment: str):
         }
     ''', seg)
 
-    # Step 2: Reactive wait loop - wait for FilterContext.platform to reflect the target platform
+    # Step 2: Reactive wait loop - wait for FilterContext.platform or __pricingData to reflect the target platform
     target_clean = seg.replace(" ", "").replace("_", "").replace("-", "")
     start_wait = time.time()
-    while time.time() - start_wait < 8:
+    while time.time() - start_wait < 12:
         curr = driver.execute_script('''
+            const asStr = (v) => Array.isArray(v) ? String(v[0] || '') : String(v || '');
             const fc = window.__filterContext;
             const pd = window.__pricingData;
             return {
-                fcPlat: fc ? (fc.platform || '') : '',
-                pdPlat: pd ? (pd.platform || '') : ''
+                fcPlat: fc ? asStr(fc.platform) : '',
+                pdPlat: pd ? asStr(pd.platform) : ''
             };
         ''')
         fc_p = str(curr.get("fcPlat") or "").lower().replace(" ", "").replace("_", "").replace("-", "")
         pd_p = str(curr.get("pdPlat") or "").lower().replace(" ", "").replace("_", "").replace("-", "")
-        if target_clean in fc_p or target_clean in pd_p or fc_p in target_clean:
+        if (fc_p and (target_clean in fc_p or fc_p in target_clean)) or (pd_p and (target_clean in pd_p or pd_p in target_clean)):
             break
-        time.sleep(0.2)
+        time.sleep(0.25)
 
-    # Step 3: Wait for spinners/skeletons to resolve
-    time.sleep(0.25)
-    wait_for_loading_complete(driver, timeout=20)
+    # Step 3: Wait for React state fetch & spinners/skeletons to resolve
+    time.sleep(0.4)
+    wait_for_loading_complete(driver, timeout=25)
     return True, None
 
 def apply_dashboard_period(driver: webdriver.Chrome, period: Any):
@@ -1023,15 +1110,16 @@ def read_pricing_overview(driver: webdriver.Chrome, headless: bool = False, targ
 
     driver.execute_script("window.scrollTo({top: 0, behavior: 'smooth'});")
 
-    # Reactive polling loop up to 15s to ensure async cards have loaded and skeletons resolved
+    # Reactive polling loop up to 30s to ensure async cards have loaded and skeletons resolved
     start_time = time.time()
     results: Dict[str, Optional[str]] = {"discount": None, "weighted_discount": None, "asp": None}
 
-    while time.time() - start_time < 15:
+    while time.time() - start_time < 30:
         scraped = driver.execute_script('''
+            const asStr = (v) => Array.isArray(v) ? (v.length > 0 ? String(v[0] || 'all') : 'all') : String(v || 'all');
             const targetClean = (arguments[0] || 'all').toLowerCase().replace(/[^a-z0-9]/g, '');
             const fc = window.__filterContext;
-            const curPlat = fc ? (fc.platform || 'all').toLowerCase().replace(/[^a-z0-9]/g, '') : 'all';
+            const curPlat = fc ? asStr(fc.platform).toLowerCase().replace(/[^a-z0-9]/g, '') : 'all';
 
             // Platform alignment guard: if target platform is specified (not 'all'),
             // ensure the dashboard is actually showing the target platform
@@ -1045,8 +1133,8 @@ def read_pricing_overview(driver: webdriver.Chrome, headless: bool = False, targ
             // Check window.__pricingData first
             const pd = window.__pricingData;
             if (pd && !pd.loading && pd.kpiData) {
-                const pdPlat = (pd.platform || 'all').toLowerCase().replace(/[^a-z0-9]/g, '');
-                const matchesPlat = (targetClean === 'all' || pdPlat === targetClean || pdPlat.includes(targetClean) || targetClean.includes(pdPlat));
+                const pdPlat = asStr(pd.platform).toLowerCase().replace(/[^a-z0-9]/g, '');
+                const matchesPlat = (targetClean === 'all' || pdPlat === 'all' || pdPlat === targetClean || pdPlat.includes(targetClean) || targetClean.includes(pdPlat));
                 if (matchesPlat) {
                     const k = pd.kpiData;
                     const dVal = k.discount && k.discount.value !== null && k.discount.value !== undefined ? String(k.discount.value) : null;
@@ -1179,6 +1267,24 @@ def read_insights(driver: webdriver.Chrome, headless: bool = False) -> Dict[str,
 
 
 
+    # Wait up to 25s for Insights counts & loading skeletons to settle before reading counts
+    start_ins = time.time()
+    while time.time() - start_ins < 25.0:
+        ins_state = driver.execute_script("""
+            const pd = window.__pricingData;
+            const loading = Boolean(pd && (pd.ecpLoading || pd.loading));
+            const hasSkel = Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role="progressbar"], .animate-pulse'))
+                .some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));
+            const btns = Array.from(document.querySelectorAll('button')).filter(b => {
+                const t = (b.innerText || '');
+                return b.offsetParent !== null && (t.includes('Price Drop') || t.includes('Price Increase'));
+            });
+            return { loading, hasSkel, btnCount: btns.length };
+        """) or {}
+        if not ins_state.get("loading") and not ins_state.get("hasSkel") and int(ins_state.get("btnCount") or 0) >= 2:
+            break
+        time.sleep(0.4)
+
     try:
 
         buttons = driver.find_elements(
@@ -1285,67 +1391,82 @@ def read_platform_overview(driver: webdriver.Chrome, headless: bool = False) -> 
 
     try:
 
-        extracted = driver.execute_script("""
+        start_po = time.time()
+        while time.time() - start_po < 20.0:
+            has_skel = driver.execute_script(
+                "return Array.from(document.querySelectorAll('.MuiSkeleton-root, .animate-spin, [role=\"progressbar\"], .animate-pulse')).some(el => el.offsetParent !== null && (el.offsetWidth > 20 || el.offsetHeight > 14));"
+            )
+            if has_skel:
+                time.sleep(0.4)
+                continue
 
-            const results = {};
+            extracted = driver.execute_script("""
 
-            const rows = Array.from(document.querySelectorAll("div.space-y-1 > div, div.group"));
+                const results = {};
 
-            for (const r of rows) {
+                const rows = Array.from(document.querySelectorAll("div.space-y-1 > div, div.group"));
 
-                const nameEl = r.querySelector("span[class*='capitalize'], div.w-56 span");
+                for (const r of rows) {
 
-                if (!nameEl) continue;
+                    if (r.offsetParent === null) continue;
 
-                const platName = (nameEl.innerText || nameEl.getAttribute('title') || '').trim().toLowerCase();
+                    const nameEl = r.querySelector("span[class*='capitalize'], div.w-56 span");
 
-                if (!platName || platName.length > 25) continue;
+                    if (!nameEl) continue;
 
+                    const platName = (nameEl.innerText || nameEl.getAttribute('title') || '').trim().toLowerCase();
 
-
-                r.style.outline = '2px solid #6366f1';
-
-                const keyP = platName.replace(/[\\s-]+/g, '_');
-
-                const buttons = Array.from(r.querySelectorAll("button"));
-
-                for (const btn of buttons) {
-
-                    const title = (btn.getAttribute('title') || '').toLowerCase();
-
-                    const valEl = btn.querySelector("div.tabular-nums, div[class*='tabular-nums']");
-
-                    const val = valEl ? valEl.innerText.trim() : '';
-
-                    if (!val || val === '-' || val === 'N/A') continue;
+                    if (!platName || platName.length > 25) continue;
 
 
 
-                    if (title.includes('discount') && !results[keyP + '_discount']) {
+                    r.style.outline = '2px solid #6366f1';
 
-                        results[keyP + '_discount'] = val;
+                    const keyP = platName.replace(/[\\s-]+/g, '_');
 
-                    } else if ((title.includes('selling price') || title.includes('asp')) && !title.includes('unit') && !results[keyP + '_asp']) {
+                    const buttons = Array.from(r.querySelectorAll("button"));
 
-                        results[keyP + '_asp'] = val;
+                    for (const btn of buttons) {
+
+                        const title = (btn.getAttribute('title') || '').toLowerCase();
+
+                        const valEl = btn.querySelector("div.tabular-nums, div[class*='tabular-nums']");
+
+                        const val = valEl ? valEl.innerText.trim() : '';
+
+                        if (!val || val === '-' || val === 'N/A') continue;
+
+
+
+                        if (title.includes('discount') && !results[keyP + '_discount']) {
+
+                            results[keyP + '_discount'] = val;
+
+                        } else if ((title.includes('selling price') || title.includes('asp')) && !title.includes('unit') && !results[keyP + '_asp']) {
+
+                            results[keyP + '_asp'] = val;
+
+                        }
 
                     }
 
                 }
 
-            }
+                return results;
 
-            return results;
+            """)
 
-        """)
+            if isinstance(extracted, dict) and len(extracted) > 0:
 
-        if isinstance(extracted, dict):
+                for k, v in extracted.items():
 
-            for k, v in extracted.items():
+                    if v:
 
-                if v:
+                        results[k] = str(v).strip()
 
-                    results[k] = str(v).strip()
+                break
+
+            time.sleep(0.4)
 
 
 

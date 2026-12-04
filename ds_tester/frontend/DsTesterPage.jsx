@@ -142,7 +142,6 @@ const MODULE_DISPLAY_NAMES = {
   review_rating: "Review & Rating",
   primary_summary: "Primary Summary",
   secondary_summary: "Secondary Summary",
-  geo_intelligence: "India Overview",
   insights: "Insights",
   content_analysis: "Content Analysis",
   content_score: "Content Score",
@@ -194,7 +193,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
     } catch (e) { }
     return "drl";
   });
-  const [watchLiveBrowser, setWatchLiveBrowser] = useState(true); // User toggle: true = visible Chrome window, false = headless background
+  const [watchLiveBrowser, setWatchLiveBrowser] = useState(false); // Default headless background (matches production; toggle ON to watch Chrome live)
   const [runsMap, setRunsMap] = useState({}); // key: `${module}:${segment}:${client}` -> run result object
   const [activeRunId, setActiveRunId] = useState(null);
   const [activeRunData, setActiveRunData] = useState(null);
@@ -224,9 +223,21 @@ export default function DsTesterPage({ isEmbedded = false }) {
   const [sentinelFilterMode, setSentinelFilterMode] = useState("default"); // "default" | "custom"
   const [sentinelFilterModalOpen, setSentinelFilterModalOpen] = useState(false);
   const sentinelTimerRef = useRef(null);
+  const [sessionId] = useState(() => {
+    try {
+      let sid = sessionStorage.getItem("ds_tester_session_id");
+      if (!sid) {
+        sid = `sess_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        sessionStorage.setItem("ds_tester_session_id", sid);
+      }
+      return sid;
+    } catch (e) {
+      return `sess_${Date.now().toString(36)}`;
+    }
+  });
   const [emailModalConfig, setEmailModalConfig] = useState({
     open: false,
-    client: "prestige",
+    client: "all",
     selectedAnomaly: null,
     anomalies: [],
   });
@@ -297,9 +308,9 @@ export default function DsTesterPage({ isEmbedded = false }) {
     sentinelTimerRef.current = setInterval(async () => {
       try {
         const [statusRes, runsRes, activeRes, anomsRes] = await Promise.all([
-          axios.get(`${DS_TESTER_API}/anomaly/status`),
-          axios.get(`${DS_TESTER_API}/runs`).catch(() => ({ data: [] })),
-          axios.get(`${DS_TESTER_API}/active`).catch(() => ({ data: null })),
+          axios.get(`${DS_TESTER_API}/anomaly/status`, { params: { session_id: sessionId } }),
+          axios.get(`${DS_TESTER_API}/runs`, { params: { session_id: sessionId } }).catch(() => ({ data: [] })),
+          axios.get(`${DS_TESTER_API}/active`, { params: { session_id: sessionId } }).catch(() => ({ data: null })),
           axios.get(`${DS_TESTER_API}/anomaly/results`, { params: { limit: 300 } }).catch(() => null),
         ]);
 
@@ -307,10 +318,10 @@ export default function DsTesterPage({ isEmbedded = false }) {
         setSentinelStatus(statusData);
 
         if (anomsRes?.data?.anomalies) {
-          setSentinelAnomalies(anomsRes.data.anomalies);
+          setSentinelAnomalies(anomsRes.data.anomalies.filter((a) => String(a.module || "").toLowerCase() !== "geo_intelligence"));
         }
 
-        // Rebuild runsMap from latest runs
+        // Rebuild runsMap from latest runs scoped to this session
         const newMap = {};
         if (Array.isArray(runsRes.data)) {
           runsRes.data.forEach((r) => {
@@ -320,18 +331,15 @@ export default function DsTesterPage({ isEmbedded = false }) {
           });
         }
 
-        // 2. Overlay the currently active run so live step, running status, and screenshot update live
+        // Overlay ONLY this session's currently active run (never hijack another user's UI)
         if (activeRes.data?.has_active_run && activeRes.data.run) {
           const r = activeRes.data.run;
-          setActiveRunId(r.run_id);
-          setActiveRunData(r);
-          const c = r.client || selectedClient;
-          const key = `${r.module.toLowerCase()}:${r.segment.toLowerCase()}:${c.toLowerCase()}`;
-          newMap[key] = r;
-
-          // Auto-switch selectedModule to follow the active test when Selenium is working
-          if (r.module && (r.status === "running" || r.overall === "RUNNING")) {
-            setSelectedModule(r.module);
+          if (!r.session_id || r.session_id === sessionId) {
+            setActiveRunId(r.run_id);
+            setActiveRunData(r);
+            const c = r.client || selectedClient;
+            const key = `${r.module.toLowerCase()}:${r.segment.toLowerCase()}:${c.toLowerCase()}`;
+            newMap[key] = r;
           }
         }
 
@@ -348,6 +356,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
           clearInterval(sentinelTimerRef.current);
           sentinelTimerRef.current = null;
           setSentinelScanning(false);
+          setActiveRunId(null);
           await fetchSentinelAnomalies();
           await fetchSessionRuns();
           setTimeout(() => {
@@ -393,7 +402,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
 
   const fetchSentinelStatus = async () => {
     try {
-      const res = await axios.get(`${DS_TESTER_API}/anomaly/status`);
+      const res = await axios.get(`${DS_TESTER_API}/anomaly/status`, { params: { session_id: sessionId } });
       const data = res.data;
       setSentinelStatus(data);
       if (isBatchMode && batchQueue.length > 0) {
@@ -415,7 +424,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
   const fetchSentinelAnomalies = async () => {
     try {
       const res = await axios.get(`${DS_TESTER_API}/anomaly/results`, { params: { limit: 300 } });
-      setSentinelAnomalies(res.data.anomalies || []);
+      setSentinelAnomalies((res.data.anomalies || []).filter((a) => String(a.module || "").toLowerCase() !== "geo_intelligence"));
     } catch (err) {
       // Background poll
     }
@@ -528,12 +537,26 @@ export default function DsTesterPage({ isEmbedded = false }) {
 
   const handleCopyAssignedReport = async () => {
     try {
+      let currentUserEmail = "";
+      try {
+        currentUserEmail = JSON.parse(sessionStorage.getItem("user") || "{}").email || "";
+      } catch (e) {}
+      const derivedRecipients = Array.from(
+        new Set(
+          assignedAnomalies
+            .map((a) => a.assigned_to)
+            .filter(Boolean)
+            .flatMap((s) => String(s).split(/[,;]+/).map((x) => x.trim()))
+            .filter(Boolean)
+        )
+      );
       const res = await axios.post(`${DS_TESTER_API}/anomaly/preview-email`, {
-        client: selectedClient || "boat",
-        recipients: ["abhishek.j@trailytics.com"],
+        client: selectedClient || "all",
+        recipients: derivedRecipients.length > 0 ? derivedRecipients : (currentUserEmail ? [currentUserEmail] : []),
         anomaly_ids: assignedAnomalies.map((a) => a.id).filter(Boolean),
         priority: "P1 - Critical",
-        from_email: "shushant@trailytics.com",
+        from_email: currentUserEmail || undefined,
+        mark_assigned: false,
       });
       if (res.data?.html) {
         if (navigator.clipboard && window.ClipboardItem) {
@@ -571,6 +594,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
         clients: sentinelTargetClient === "all" ? null : [sentinelTargetClient],
         headless: !watchLiveBrowser,
         custom_filters: activeCustom,
+        session_id: sessionId,
       });
 
       if (res.data?.status === "busy") {
@@ -836,14 +860,17 @@ export default function DsTesterPage({ isEmbedded = false }) {
     try {
       const c = clientOverride || selectedClient;
       const res = await axios.get(`${DS_TESTER_API}/modules?client=${c}`);
-      if (Array.isArray(res.data) && res.data.length > 0) {
-        setModules(res.data);
-        const validIds = res.data.map((m) => m.id);
-        if (!selectedModule || !validIds.includes(selectedModule)) {
-          setSelectedModule(res.data[0].id);
-        }
-        if (anomalyModuleFilter !== "all" && anomalyModuleFilter !== "assigned" && !validIds.includes(anomalyModuleFilter)) {
-          setAnomalyModuleFilter("all");
+      if (Array.isArray(res.data)) {
+        const filteredMods = res.data.filter((m) => String(m.id || "").toLowerCase() !== "geo_intelligence");
+        if (filteredMods.length > 0) {
+          setModules(filteredMods);
+          const validIds = filteredMods.map((m) => m.id);
+          if (!selectedModule || !validIds.includes(selectedModule)) {
+            setSelectedModule(filteredMods[0].id);
+          }
+          if (anomalyModuleFilter !== "all" && anomalyModuleFilter !== "assigned" && !validIds.includes(anomalyModuleFilter)) {
+            setAnomalyModuleFilter("all");
+          }
         }
       }
     } catch (err) {
@@ -853,7 +880,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
 
   const fetchSessionRuns = async () => {
     try {
-      const res = await axios.get(`${DS_TESTER_API}/runs`);
+      const res = await axios.get(`${DS_TESTER_API}/runs`, { params: { session_id: sessionId } });
       if (Array.isArray(res.data)) {
         const map = {};
         let runningRun = null;
@@ -861,7 +888,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
           const c = r.client || selectedClient;
           const key = `${r.module.toLowerCase()}:${r.segment.toLowerCase()}:${c.toLowerCase()}`;
           map[key] = r;
-          if (r.status === "running" || r.overall === "RUNNING") {
+          if ((!r.session_id || r.session_id === sessionId) && (r.status === "running" || r.overall === "RUNNING")) {
             runningRun = r;
           }
         });
@@ -875,18 +902,20 @@ export default function DsTesterPage({ isEmbedded = false }) {
         }
       }
 
-      // Check active endpoint to catch running background tests immediately upon page reload
+      // Check active endpoint scoped to this session to reattach only this user's running tests
       try {
-        const activeRes = await axios.get(`${DS_TESTER_API}/active`);
+        const activeRes = await axios.get(`${DS_TESTER_API}/active`, { params: { session_id: sessionId } });
         if (activeRes.data?.has_active_run && activeRes.data.run) {
           const r = activeRes.data.run;
-          setActiveRunId(r.run_id);
-          setActiveRunData(r);
-          const c = r.client || selectedClient;
-          const key = `${r.module.toLowerCase()}:${r.segment.toLowerCase()}:${c.toLowerCase()}`;
-          setRunsMap((prev) => ({ ...prev, [key]: r }));
-          // User selectedClient and selectedModule preserved
-          if (r.module && !selectedModule) setSelectedModule(r.module);
+          if (!r.session_id || r.session_id === sessionId) {
+            setActiveRunId(r.run_id);
+            setActiveRunData(r);
+            const c = r.client || selectedClient;
+            const key = `${r.module.toLowerCase()}:${r.segment.toLowerCase()}:${c.toLowerCase()}`;
+            setRunsMap((prev) => ({ ...prev, [key]: r }));
+            // User selectedClient and selectedModule preserved
+            if (r.module && !selectedModule) setSelectedModule(r.module);
+          }
         }
       } catch (err) {
         // Non-blocking
@@ -899,8 +928,8 @@ export default function DsTesterPage({ isEmbedded = false }) {
   const handleCancelRun = async () => {
     setCancelling(true);
     try {
-      await axios.post(`${DS_TESTER_API}/cancel`);
-      await axios.post(`${DS_TESTER_API}/anomaly/cancel`).catch(() => { });
+      await axios.post(`${DS_TESTER_API}/cancel`, { session_id: sessionId, run_id: activeRunId });
+      await axios.post(`${DS_TESTER_API}/anomaly/cancel`, { session_id: sessionId }).catch(() => { });
       if (pollingTimerRef.current) clearInterval(pollingTimerRef.current);
       if (sentinelTimerRef.current) {
         clearInterval(sentinelTimerRef.current);
@@ -931,13 +960,26 @@ export default function DsTesterPage({ isEmbedded = false }) {
     pollingTimerRef.current = setInterval(async () => {
       try {
         const [runsRes, activeRes, anomsRes] = await Promise.all([
-          axios.get(`${DS_TESTER_API}/runs`).catch(() => ({ data: [] })),
-          axios.get(`${DS_TESTER_API}/runs/${activeRunId}`).catch(() => null),
+          axios.get(`${DS_TESTER_API}/runs`, { params: { session_id: sessionId } }).catch(() => ({ data: [] })),
+          axios.get(`${DS_TESTER_API}/runs/${activeRunId}`).catch((err) => ({
+            data: null,
+            _notFound: err?.response?.status === 404,
+          })),
           axios.get(`${DS_TESTER_API}/anomaly/results`, { params: { limit: 300 } }).catch(() => null),
         ]);
 
+        if (activeRes?._notFound) {
+          clearInterval(pollingTimerRef.current);
+          setActiveRunId(null);
+          setActiveRunData(null);
+          setBatchQueue([]);
+          setIsBatchMode(false);
+          fetchSessionRuns();
+          return;
+        }
+
         if (anomsRes?.data?.anomalies) {
-          setSentinelAnomalies(anomsRes.data.anomalies);
+          setSentinelAnomalies(anomsRes.data.anomalies.filter((a) => String(a.module || "").toLowerCase() !== "geo_intelligence"));
         }
 
         const runData = activeRes?.data;
@@ -1111,6 +1153,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
       client: selectedClient,
       headless: !watchLiveBrowser,
       filters: activeFilters,
+      session_id: sessionId,
     };
 
     try {
@@ -1222,6 +1265,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
       client: selectedClient,
       headless: !watchLiveBrowser,
       filters: activeFilters,
+      session_id: sessionId,
     };
 
     try {
@@ -1339,6 +1383,7 @@ export default function DsTesterPage({ isEmbedded = false }) {
       client: selectedClient,
       headless: !watchLiveBrowser,
       filters: activeFilters,
+      session_id: sessionId,
     };
 
     try {
@@ -1897,11 +1942,15 @@ export default function DsTesterPage({ isEmbedded = false }) {
                   variant="outlined"
                   size="small"
                   onClick={() => {
+                    const isAllTarget = sentinelTargetClient === "all";
+                    const scopedAnomalies = isAllTarget
+                      ? sentinelAnomalies
+                      : sentinelAnomalies.filter((a) => normalizeClientStr(a.client) === normalizeClientStr(sentinelTargetClient));
                     setEmailModalConfig({
                       open: true,
-                      client: sentinelTargetClient !== "all" ? sentinelTargetClient : selectedClient,
+                      client: isAllTarget ? "all" : sentinelTargetClient,
                       selectedAnomaly: null,
-                      anomalies: sentinelAnomalies.length > 0 ? sentinelAnomalies : brandAnomalies,
+                      anomalies: scopedAnomalies.length > 0 ? scopedAnomalies : brandAnomalies,
                     });
                   }}
                   startIcon={<EmailIcon fontSize="small" />}
@@ -5084,26 +5133,55 @@ export default function DsTesterPage({ isEmbedded = false }) {
           </Box>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             {sentinelAnomalies.length > 0 && (
-              <Button
-                size="small"
-                variant="outlined"
-                color="error"
-                onClick={() => handleClearAnomalies("all")}
-                startIcon={<DeleteOutlineIcon />}
-                sx={{
-                  fontSize: "11px",
-                  fontWeight: 700,
-                  textTransform: "none",
-                  borderColor: "#fecaca",
-                  color: "#dc2626",
-                  borderRadius: "8px",
-                  py: "2px",
-                  px: 1,
-                  "&:hover": { bgcolor: "#fee2e2", borderColor: "#f87171" },
-                }}
-              >
-                Clear Store
-              </Button>
+              <>
+                <Button
+                  size="small"
+                  variant="contained"
+                  onClick={() => {
+                    setEmailModalConfig({
+                      open: true,
+                      client: "all",
+                      selectedAnomaly: null,
+                      anomalies: sentinelAnomalies,
+                    });
+                  }}
+                  startIcon={<EmailIcon />}
+                  sx={{
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    textTransform: "none",
+                    bgcolor: "#0078d4",
+                    color: "#ffffff",
+                    borderRadius: "8px",
+                    py: "3px",
+                    px: 1.2,
+                    boxShadow: "none",
+                    "&:hover": { bgcolor: "#005a9e" },
+                  }}
+                >
+                  Forward All ({sentinelAnomalies.length})
+                </Button>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  onClick={() => handleClearAnomalies("all")}
+                  startIcon={<DeleteOutlineIcon />}
+                  sx={{
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    textTransform: "none",
+                    borderColor: "#fecaca",
+                    color: "#dc2626",
+                    borderRadius: "8px",
+                    py: "2px",
+                    px: 1,
+                    "&:hover": { bgcolor: "#fee2e2", borderColor: "#f87171" },
+                  }}
+                >
+                  Clear Store
+                </Button>
+              </>
             )}
             <Tooltip title={sentinelDrawerExpanded ? "Collapse Sidebar" : "Expand Sidebar (Wide Canvas View)"}>
               <IconButton size="small" onClick={() => setSentinelDrawerExpanded(!sentinelDrawerExpanded)} sx={{ color: "#64748b" }}>
@@ -5250,9 +5328,9 @@ export default function DsTesterPage({ isEmbedded = false }) {
       <AssignAnomalyEmailModal
         open={emailModalConfig.open}
         onClose={() => setEmailModalConfig((prev) => ({ ...prev, open: false }))}
-        client={emailModalConfig.client || selectedClient}
+        client={emailModalConfig.client || selectedClient || "all"}
         selectedAnomaly={emailModalConfig.selectedAnomaly}
-        anomalies={emailModalConfig.anomalies.length > 0 ? emailModalConfig.anomalies : brandAnomalies}
+        anomalies={emailModalConfig.selectedAnomaly ? [emailModalConfig.selectedAnomaly] : (emailModalConfig.anomalies?.length > 0 ? emailModalConfig.anomalies : brandAnomalies)}
         onAssigned={fetchSentinelAnomalies}
       />
 

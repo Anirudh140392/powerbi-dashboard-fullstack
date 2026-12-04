@@ -23,6 +23,58 @@ const parseFilter = (val) => {
     return val;
 };
 
+/**
+ * Parse SKU name filters without splitting on commas inside product names.
+ * Multi-select SKU names from TrendsCompetitionDrawer are joined with ';;' (or '|').
+ */
+const parseSkuNameFilter = (val) => {
+    if (!val || val === 'All' || val === 'all' || val === 'undefined') return 'All';
+    if (Array.isArray(val)) {
+        const cleaned = val
+            .map(v => String(v ?? '').trim())
+            .filter(v => v && v !== 'All' && v !== 'all' && v !== 'undefined');
+        return cleaned.length > 0 ? cleaned : 'All';
+    }
+    if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (!trimmed || trimmed === 'All' || trimmed === 'all' || trimmed === 'undefined') return 'All';
+        if (trimmed.includes(';;')) {
+            const parts = trimmed.split(';;').map(v => v.trim()).filter(v => v && v !== 'All' && v !== 'all');
+            return parts.length > 0 ? parts : 'All';
+        }
+        if (trimmed.includes('|')) {
+            const parts = trimmed.split('|').map(v => v.trim()).filter(v => v && v !== 'All' && v !== 'all');
+            return parts.length > 0 ? parts : 'All';
+        }
+        return [trimmed];
+    }
+    return val;
+};
+
+/**
+ * Resolve SAP code and Web_Pid (skuCode) separately.
+ * Legacy AvailablityAnalysis pages copy sapCode into skuCode when sapCode is set;
+ * only treat skuCode as a Web_Pid filter when sapCode is absent or differs from skuCode.
+ */
+const resolveSapAndSkuCodeFilters = (src = {}) => {
+    const sapCode = parseFilter(src.sapCode || src['sapCode[]']);
+    const rawSkuCode = parseFilter(src.skuCode || src['skuCode[]']);
+
+    if (rawSkuCode === 'All') {
+        return { sapCode, skuCode: 'All' };
+    }
+
+    const norm = (v) => (Array.isArray(v)
+        ? [...v].map(x => String(x).trim()).sort().join(',')
+        : String(v).trim());
+
+    if (sapCode !== 'All' && norm(sapCode) === norm(rawSkuCode)) {
+        return { sapCode, skuCode: 'All' };
+    }
+
+    return { sapCode, skuCode: rawSkuCode };
+};
+
 const getProductTypeFilter = (req) => parseFilter(req.query.productType || req.query.product_type || req.query['productType[]'] || req.query['product_type[]'] || req.body?.productType || req.body?.product_type);
 
 /**
@@ -463,6 +515,7 @@ export const getOsaDetailByCategory = async (req, res) => {
 export const getAvailabilityKpiTrends = async (req, res) => {
     try {
         const src = req.method === 'POST' ? { ...req.query, ...req.body } : req.query;
+        const { sapCode, skuCode } = resolveSapAndSkuCodeFilters(src);
         const filters = applyQcDateFilter({
             platform: parseFilter(src.platform),
             brand: parseFilter(src.brand),
@@ -470,8 +523,9 @@ export const getAvailabilityKpiTrends = async (req, res) => {
             location: parseFilter(src.location),
             category: parseFilter(src.category),
             productCategory: parseFilter(src.productCategory),
-            sku: parseFilter(src.sku),
-            skuName: parseFilter(src.skuName),
+            sku: parseSkuNameFilter(src.sku),
+            skuName: parseSkuNameFilter(src.skuName),
+            skuCode,
             period: src.period || '1M',
             timeStep: src.timeStep || 'Daily',
             channel: src.channel,
@@ -479,7 +533,7 @@ export const getAvailabilityKpiTrends = async (req, res) => {
             endDate: src.endDate,
             ownBrandsOnly: src.ownBrandsOnly,
             msl: src.msl,
-            sapCode: parseFilter(src.sapCode || src.skuCode || src['sapCode[]']),
+            sapCode,
             dimension: src.dimension,
             dimensionValue: src.dimensionValue,
             resellerName: parseFilter(src.resellerName),
