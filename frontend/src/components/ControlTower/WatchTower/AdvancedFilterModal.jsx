@@ -317,8 +317,9 @@ function MultiSelectDropdown({ label, icon: Icon, options, selected = [], onChan
 
 // MAIN ADVANCED FILTER MODAL
 // ========================================
-export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply, currentDimension = 'platform', brands = null, categories = null, platforms = null, skus = null, grammages = null, kpiOptions: propKpiOptions = null, platformScope, sapGroupedSkus = false }) {
+export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply, currentDimension = 'platform', brands = null, categories = null, platforms = null, skus = null, grammages = null, kpiOptions: propKpiOptions = null, platformScope, sapGroupedSkus = false, hideSapFilter = false }) {
     const isDrlUser = useMemo(() => isDrlAccount(), []);
+    const showSapFilter = isDrlUser && !hideSapFilter;
 
     const isBoatUser = useMemo(() => {
         try {
@@ -481,7 +482,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                     ? localFilters.subBrands
                     : (selectedSubBrand && selectedSubBrand !== 'All' ? (Array.isArray(selectedSubBrand) ? selectedSubBrand : [selectedSubBrand]) : []);
 
-                const activeSapCodes = localFilters.sapCodes && localFilters.sapCodes.length > 0
+                const activeSapCodes = showSapFilter && localFilters.sapCodes && localFilters.sapCodes.length > 0
                     ? localFilters.sapCodes
                     : [];
 
@@ -589,7 +590,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                     rawSapOpts.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 
                     // Bidirectional cross-filtering between SKUs and SAP Codes
-                    const selectedSapSet = new Set((localFilters.sapCodes || []).map(s => String(s).toLowerCase().trim()));
+                    const selectedSapSet = new Set(activeSapCodes.map(s => String(s).toLowerCase().trim()));
                     const filteredSkus = (selectedSapSet.size > 0)
                         ? rawSkus.filter(s => s.sapCode && selectedSapSet.has(String(s.sapCode).toLowerCase().trim()))
                         : rawSkus;
@@ -623,6 +624,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
     }, [
         isOpen,
         sapGroupedSkus,
+        showSapFilter,
         localFilters.brands,
         localFilters.categories,
         localFilters.platforms,
@@ -824,7 +826,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
             categories: localFilters.categories.map(c => typeof c === 'string' ? c.toLowerCase() : c),
             subBrands: (localFilters.subBrands || []).map(s => typeof s === 'string' ? s.toLowerCase() : s),
             skus: localFilters.skus.map(s => typeof s === 'string' ? s.toLowerCase() : s),
-            sapCodes: localFilters.sapCodes || [],
+            sapCodes: showSapFilter ? localFilters.sapCodes || [] : [],
             skuName: localFilters.skus.map(s => typeof s === 'string' ? s.toLowerCase() : s),
             skuCode: localFilters.skus
                 .map(s => dynamicSkus.find(opt => String(opt.id).toLowerCase() === String(s).toLowerCase() || String(opt.name).toLowerCase() === String(s).toLowerCase())?.webPid)
@@ -850,7 +852,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         showCategoryFilter && localFilters.categories.length > 0,
         showPlatformFilter && localFilters.platforms.length > 0,
         showSkuFilter && localFilters.skus.length > 0,
-        (isDrlUser || sapGroupedSkus) && localFilters.sapCodes && localFilters.sapCodes.length > 0,
+        showSapFilter && localFilters.sapCodes && localFilters.sapCodes.length > 0,
         localFilters.grammages && localFilters.grammages.length > 0,
         localFilters.msl === '1',
     ].filter(Boolean).length
@@ -972,10 +974,10 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                                 selected={localFilters.skus}
                                                 onChange={(val) => updateFilter('skus', val)}
                                                 placeholder="All Skus"
-                                                showSapCode={isDrlUser}
+                                                showSapCode={showSapFilter}
                                             />
                                         )}
-                                        {(isDrlUser || sapGroupedSkus) && (
+                                        {showSapFilter && (
                                             <MultiSelectDropdown
                                                 label="SAP Code"
                                                 icon={Hash}

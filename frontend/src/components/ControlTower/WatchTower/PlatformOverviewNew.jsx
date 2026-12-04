@@ -444,7 +444,6 @@ const PlatformOverviewNew = ({
     // An unset tab uses every available platform; an empty selection requests the combined view.
     const [platformSelections, setPlatformSelections] = useState({})
     const [collapsedByTab, setCollapsedByTab] = useState({})
-    const [layoutsByTab, setLayoutsByTab] = useState({})
     const [dimension, setDimension] = useState('platform')
     const selectYearToDate = () => {
         const end = maxDate || dayjs()
@@ -465,7 +464,6 @@ const PlatformOverviewNew = ({
     const comparisonTab = ['brand', 'location', 'month', 'category'].includes(dimension) || isMaricoSku
     const setComparisonPlatforms = values => setPlatformSelections(prev => ({ ...prev, [dimension]: values }))
     const collapsedPlatforms = collapsedByTab[dimension] || {}
-    const brandLayout = layoutsByTab[dimension] || 'table'
     const [localPlatformFilter, setLocalPlatformFilter] = useState('All')
     const [skuPlatformFilter, setSkuPlatformFilter] = useState('All')
     const [toastMessage, setToastMessage] = useState('');
@@ -508,7 +506,6 @@ const PlatformOverviewNew = ({
                 const dimLabel = currentDimension?.label || 'Entity';
                 rowObj[dimLabel] = e.name || e.key || '';
                 if (isMaricoSku) {
-                    rowObj['SAP Code'] = e.sapCode;
                     rowObj['Total Sales'] = e.totalSales;
                 }
 
@@ -897,7 +894,7 @@ const PlatformOverviewNew = ({
         const reqLocation = selectedLocation === 'All' ? 'All' : (Array.isArray(selectedLocation) ? selectedLocation.join(',') : selectedLocation);
 
         const reqChannel = selectedChannel === 'All' ? undefined : selectedChannel;
-        const reqSapCode = advancedFilters.sapCodes?.length > 0 ? advancedFilters.sapCodes.join(',') : '';
+        const reqSapCode = dimension !== 'sku' && advancedFilters.sapCodes?.length > 0 ? advancedFilters.sapCodes.join(',') : '';
         const reqSubBrand = advancedFilters.subBrands?.length > 0
             ? advancedFilters.subBrands.join(',')
             : (selectedSubBrand === 'All' ? 'All' : (Array.isArray(selectedSubBrand) ? selectedSubBrand.join(',') : selectedSubBrand));
@@ -924,7 +921,6 @@ const PlatformOverviewNew = ({
                 subBrands: advancedFilters.subBrands,
                 skuName: advancedFilters.skuName,
                 skuCode: advancedFilters.skuCode,
-                sapCodes: advancedFilters.sapCodes,
                 filterLogic: advancedFilters.filterLogic,
                 msl: advancedFilters.msl
             },
@@ -1068,7 +1064,7 @@ const PlatformOverviewNew = ({
         comparisonTab ? chosenBrandPlatforms.length > 0 : advancedFilters.platforms?.length > 0,
         advancedFilters.subBrands?.length > 0,
         advancedFilters.skus?.length > 0,
-        advancedFilters.sapCodes?.length > 0,
+        dimension !== 'sku' && advancedFilters.sapCodes?.length > 0,
         advancedFilters.skuName?.length > 0,
         advancedFilters.skuCode?.length > 0,
         advancedFilters.msl === '1',
@@ -1080,7 +1076,7 @@ const PlatformOverviewNew = ({
     const kpiCount = selectedKpis.length
     const displayKpis = comparedPlatforms ? comparedPlatforms.flatMap(platform => {
         const summary = isMaricoSku ? skuSummaryKpis : dimension === 'location' ? citySummaryKpis : summaryKpis
-        const metrics = brandLayout === 'table' && collapsedPlatforms[platform] !== false ? summary : selectedKpis
+        const metrics = collapsedPlatforms[platform] !== false ? summary : selectedKpis
         return metrics.map(kpi => ({
             key: platformMetricKey(platform, kpi.key),
             metricKey: kpi.key,
@@ -1116,8 +1112,7 @@ const PlatformOverviewNew = ({
                     logoSrc,
                     color,
                     offtakeShare: apiEntity.offtakeShare,
-                    sapCode: apiEntity.sapCode,
-                    totalSales: apiEntity.totalSales,
+                    totalSales: isMaricoSku ? apiEntity.totalSales : undefined,
                     page_url: apiEntity.page_url || null,
                     data: mapApiEntityToFrontend(apiEntity, dimension)
                 }
@@ -1461,26 +1456,22 @@ const PlatformOverviewNew = ({
                     ) : entities.length === 0 && apiData[dimension] !== undefined ? (
                         /* No data state - only show if fetch completed and returned nothing */
                         <div className="rounded-2xl bg-slate-50 border border-dashed border-slate-200 p-8 flex flex-col items-center justify-center min-h-[150px] gap-2">
-                            <p className="text-sm text-slate-400 font-medium">{isMaricoSku ? 'No SKUs with matching SAP codes and web PIDs for the current selection' : 'No data available for the current selection'}</p>
+                            <p className="text-sm text-slate-400 font-medium">No data available for the current selection</p>
                         </div>
                     ) : dimension === 'brand' || comparedPlatforms || isMaricoSku ? (
                         <BrandKpiViews
                             entityLabel={currentDimension.label}
                             brands={paginatedEntities}
-                            count={entities.length}
                             kpis={selectedKpis}
                             columns={displayKpis}
                             platforms={comparedPlatforms}
                             collapsedPlatforms={collapsedPlatforms}
                             onTogglePlatform={platform => setCollapsedByTab(prev => ({ ...prev, [dimension]: { ...prev[dimension], [platform]: prev[dimension]?.[platform] === false } }))}
-                            layout={brandLayout}
-                            onLayoutChange={layout => setLayoutsByTab(prev => ({ ...prev, [dimension]: layout }))}
                             sortConfig={sortConfig}
                             onSort={handleSort}
                             onTrend={isMaricoSku ? undefined : name => onViewTrends(name, currentDimension.label, drlSource, chosenBrandPlatforms.join(',') || undefined)}
                             onCopy={handleCopy}
                             getFullValue={getFullDisplayValue}
-                            comparison={dimension === 'month' ? 'previous month' : compareStart && compareEnd && `${compareStart.format('D MMM YYYY')} – ${compareEnd.format('D MMM YYYY')}`}
                         />
                     ) : (
                         /* Normal data grid */
@@ -1797,6 +1788,7 @@ const PlatformOverviewNew = ({
                         filters={{ ...advancedFilters, ...(comparisonTab && { platforms: chosenBrandPlatforms }), kpis: glanceKpis }}
                         onApply={handleApplyFilters}
                         currentDimension={dimension}
+                        hideSapFilter={dimension === 'sku'}
                         sapGroupedSkus={isMaricoSku}
                         platformScope={comparisonTab ? brandPlatformOptions : undefined}
                         brands={brandOptions}
