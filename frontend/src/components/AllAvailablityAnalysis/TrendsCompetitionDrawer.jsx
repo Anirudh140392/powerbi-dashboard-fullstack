@@ -790,7 +790,7 @@ export default function TrendsCompetitionDrawer({
     }
   }, [open, initialAudience]);
 
-  const { maxDate, platform: globalPlatform, selectedBrand: globalBrand, selectedLocation: globalLocation, selectedCategory: globalCategory, selectedSubCategory, selectedMsl, subBrands, selectedSubBrand, msls: contextMsls } = React.useContext(FilterContext);
+  const { maxDate, platform: globalPlatform, selectedBrand: globalBrand, selectedLocation: globalLocation, selectedCategory: globalCategory, selectedSubCategory, selectedAvailSubCategory, selectedMsl, subBrands, selectedSubBrand, msls: contextMsls } = React.useContext(FilterContext);
   const maxDateStr = useMemo(() => maxDate?.format('YYYY-MM-DD'), [maxDate]);
 
   const [view, setView] = useState(defaultView);
@@ -1022,7 +1022,9 @@ export default function TrendsCompetitionDrawer({
   const getBaselineFilters = useCallback(() => {
     let targetDimensionKey = "Platform";
     const lvl = selectedLevel ? String(selectedLevel).toLowerCase() : "";
-    if (lvl.includes("category") || lvl.includes("format") || lvl.includes("subcategory")) {
+    if (lvl.includes("sub-category") || lvl.includes("subcategory") || lvl.includes("sub_category")) {
+      targetDimensionKey = "SubCategory";
+    } else if (lvl.includes("category") || lvl.includes("format")) {
       targetDimensionKey = "Format";
     } else if (lvl.includes("brand")) {
       targetDimensionKey = "Brand";
@@ -1036,7 +1038,9 @@ export default function TrendsCompetitionDrawer({
       targetDimensionKey = "Month";
     } else {
       const aud = (initialAudience || allTrendMeta?.context?.audience || "Platform").toLowerCase();
-      if (aud.includes("category") || aud.includes("format") || aud.includes("subcategory")) {
+      if (aud.includes("sub-category") || aud.includes("subcategory") || aud.includes("sub_category")) {
+        targetDimensionKey = "SubCategory";
+      } else if (aud.includes("category") || aud.includes("format")) {
         targetDimensionKey = "Format";
       } else if (aud.includes("brand")) {
         targetDimensionKey = "Brand";
@@ -1054,6 +1058,7 @@ export default function TrendsCompetitionDrawer({
       City: "All",
       Brand: "All",
       Format: "All",
+      SubCategory: "All",
       SKU: "All",
       SKUWebPid: "All",
       SapCode: "All",
@@ -1081,6 +1086,10 @@ export default function TrendsCompetitionDrawer({
     const normGlobalCat = normalizeToString(globalCategory);
     if (normGlobalCat !== 'All') {
       baseline.Format = normGlobalCat;
+    }
+    const normGlobalSubCat = normalizeToString(dynamicKey === 'availability' ? selectedAvailSubCategory : selectedSubCategory);
+    if (normGlobalSubCat !== 'All') {
+      baseline.SubCategory = normGlobalSubCat;
     }
     const normGlobalSubBrand = normalizeToString(selectedSubBrand);
     if (normGlobalSubBrand !== 'All') {
@@ -1110,7 +1119,7 @@ export default function TrendsCompetitionDrawer({
     }
 
     return { baseline, targetDimensionKey };
-  }, [selectedLevel, initialAudience, allTrendMeta?.context?.audience, initialPlatform, globalPlatform, globalBrand, globalLocation, globalCategory, selectedSubBrand, selectedMsl, selectedColumn, isDrlUser, drlSource, resellerOptions, getDefaultResellerValue]);
+  }, [selectedLevel, initialAudience, allTrendMeta?.context?.audience, initialPlatform, globalPlatform, globalBrand, globalLocation, globalCategory, dynamicKey, selectedAvailSubCategory, selectedSubCategory, selectedSubBrand, selectedMsl, selectedColumn, isDrlUser, drlSource, resellerOptions, getDefaultResellerValue]);
 
   const handleClearDrawerFilters = useCallback(() => {
     userManuallyChangedResellerRef.current = false;
@@ -1534,6 +1543,7 @@ export default function TrendsCompetitionDrawer({
     setTrendError(null);
     try {
       const isFormatFiltered = drawerFilters.Format && drawerFilters.Format !== 'All';
+      const isSubCategoryFiltered = drawerFilters.SubCategory && drawerFilters.SubCategory !== 'All';
       const isBrandFiltered = drawerFilters.Brand && drawerFilters.Brand !== 'All';
       const isPlatformFiltered = drawerFilters.Platform && drawerFilters.Platform !== 'All';
       const isCityFiltered = drawerFilters.City && drawerFilters.City !== 'All';
@@ -1544,7 +1554,9 @@ export default function TrendsCompetitionDrawer({
       let shouldSendDimensionValue = true;
       const lvl = selectedLevel ? String(selectedLevel).toLowerCase() : '';
 
-      if (lvl.includes('category') || lvl.includes('format') || lvl.includes('subcategory')) {
+      if (lvl.includes('sub-category') || lvl.includes('subcategory') || lvl.includes('sub_category')) {
+        if (isSubCategoryFiltered) shouldSendDimensionValue = false;
+      } else if (lvl.includes('category') || lvl.includes('format')) {
         if (isFormatFiltered) shouldSendDimensionValue = false;
       } else if (lvl.includes('city') || lvl.includes('location') || lvl.includes('region')) {
         if (isCityFiltered) shouldSendDimensionValue = false;
@@ -1624,6 +1636,7 @@ export default function TrendsCompetitionDrawer({
         setKpiAvailability(null); // Market share doesn't use kpiAvailability
       } else if (dynamicKey === "availability") {
         // Use availability-specific API (includes PSL)
+        const isAvailabilityContext = typeof window !== 'undefined' && (window.location.pathname + window.location.hash).includes('availability');
         const params = {
           period: range,
           timeStep: timeStep,
@@ -1636,6 +1649,9 @@ export default function TrendsCompetitionDrawer({
           brand: toApiParam(drawerFilters.Brand),
           subBrand: toApiParam(drawerFilters.SubBrand),
           category: toApiParam(drawerFilters.Format),
+          subCategory: toApiParam(drawerFilters.SubCategory) || (isAvailabilityContext && selectedAvailSubCategory && selectedAvailSubCategory !== 'All'
+            ? (Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(",") : selectedAvailSubCategory)
+            : undefined),
           sku: toApiParam(drawerFilters.SKU),
           skuName: toApiParam(drawerFilters.SKU),
           skuCode: toApiParam(drawerFilters.SKUWebPid === 'All' ? undefined : drawerFilters.SKUWebPid),
@@ -1700,7 +1716,7 @@ export default function TrendsCompetitionDrawer({
     } finally {
       setLoading(false);
     }
-  }, [view, range, drawerFilters, timeStep, customStart, customEnd, open, dynamicKey, selectedColumn, selectedLevel, allTrendMeta, derivedChannel, selectedSubCategory, isDrl, drlSource]);
+  }, [view, range, drawerFilters, timeStep, customStart, customEnd, open, dynamicKey, selectedColumn, selectedLevel, allTrendMeta, derivedChannel, selectedSubCategory, selectedAvailSubCategory, isDrl, drlSource]);
 
   useEffect(() => {
     if (view !== "Trends" || !open) return;
@@ -3518,6 +3534,13 @@ export default function TrendsCompetitionDrawer({
             value={drawerFilters.Format}
             color={drawerFilters.Format !== 'All' ? "#0ea5e9" : "#64748B"}
           />
+          {drawerFilters.SubCategory && drawerFilters.SubCategory !== 'All' && (
+            <SelectedFilterChip
+              label="Sub-Category"
+              value={drawerFilters.SubCategory}
+              color="#0ea5e9"
+            />
+          )}
           <SelectedFilterChip
             label="Brand"
             value={drawerFilters.Brand}

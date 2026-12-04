@@ -76,6 +76,7 @@ const resolveSapAndSkuCodeFilters = (src = {}) => {
 };
 
 const getProductTypeFilter = (req) => parseFilter(req.query.productType || req.query.product_type || req.query['productType[]'] || req.query['product_type[]'] || req.body?.productType || req.body?.product_type);
+const getSubCategoryFilter = (req) => parseFilter(req.query.subCategory || req.query.sub_category || req.query['subCategory[]'] || req.query['sub_category[]'] || req.body?.subCategory || req.body?.sub_category);
 
 /**
  * Helper to escape SQL single quotes
@@ -161,6 +162,7 @@ export const getAvailabilityOverview = async (req, res) => {
             msl: req.query.msl,
             sapCode: parseFilter(req.query.sapCode || req.query.skuCode || req.query['sapCode[]']),
             subBrand: parseFilter(req.query.subBrand || req.query.sub_brand || req.query['subBrand[]'] || req.query['sub_brand[]']),
+            subCategory: getSubCategoryFilter(req),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== AVAILABILITY OVERVIEW API ==========');
@@ -210,6 +212,7 @@ export const getPlatformKpiMatrix = async (req, res) => {
             msl: req.query.msl,
             sapCode: parseFilter(req.query.sapCode || req.query.skuCode || req.query['sapCode[]']),
             subBrand: parseFilter(req.query.subBrand || req.query.sub_brand || req.query['subBrand[]'] || req.query['sub_brand[]']),
+            subCategory: getSubCategoryFilter(req),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== PLATFORM KPI MATRIX API ==========');
@@ -261,6 +264,7 @@ export const getStandaloneKpiMatrix = async (req, res) => {
             msl: req.query.msl,
             sapCode: parseFilter(req.query.sapCode || req.query.skuCode || req.query['sapCode[]']),
             subBrand: parseFilter(req.query.subBrand || req.query.sub_brand || req.query['subBrand[]'] || req.query['sub_brand[]']),
+            subCategory: getSubCategoryFilter(req),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== STANDALONE KPI MATRIX API (OSA + Market Share) ==========');
@@ -313,6 +317,7 @@ export const getOsaPercentageDetail = async (req, res) => {
             weight: parseFilter(req.query.weight),
             resellerName: parseFilter(req.query.resellerName),
             resellerNames: parseFilter(req.query.resellerNames),
+            subCategory: getSubCategoryFilter(req),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== OSA PERCENTAGE DETAIL API ==========');
@@ -360,6 +365,7 @@ export const getDOI = async (req, res) => {
             msl: req.query.msl,
             sapCode: parseFilter(req.query.sapCode || req.query.skuCode || req.query['sapCode[]']),
             subBrand: parseFilter(req.query.subBrand || req.query.sub_brand || req.query['subBrand[]'] || req.query['sub_brand[]']),
+            subCategory: getSubCategoryFilter(req),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== DOI (DAYS OF INVENTORY) API ==========');
@@ -406,6 +412,7 @@ export const getMetroCityStockAvailability = async (req, res) => {
             msl: req.query.msl,
             sapCode: parseFilter(req.query.sapCode || req.query.skuCode || req.query['sapCode[]']),
             subBrand: parseFilter(req.query.subBrand || req.query.sub_brand || req.query['subBrand[]'] || req.query['sub_brand[]']),
+            subCategory: getSubCategoryFilter(req),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== METRO CITY STOCK AVAILABILITY API ==========');
@@ -438,7 +445,10 @@ export const getAvailabilityFilterOptions = async (req, res) => {
             filterType: filterType || 'platforms',
             platform: parseFilter(platform),
             brand: parseFilter(brand),
+            subBrand: parseFilter(req.query.subBrand || req.query.sub_brand),
             category: parseFilter(category || format),
+            subCategory: getSubCategoryFilter(req),
+            includeProductSubcategory: req.query.includeProductSubcategory === 'true',
             productCategory: parseFilter(productCategory),
             city: parseFilter(city),
             location: parseFilter(location),
@@ -491,6 +501,7 @@ export const getOsaDetailByCategory = async (req, res) => {
             msl: req.query.msl,
             sapCode: parseFilter(req.query.sapCode || req.query.skuCode || req.query['sapCode[]']),
             subBrand: parseFilter(req.query.subBrand || req.query.sub_brand || req.query['subBrand[]'] || req.query['sub_brand[]']),
+            subCategory: getSubCategoryFilter(req),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== OSA DETAIL BY CATEGORY API ==========');
@@ -537,6 +548,7 @@ export const getAvailabilityKpiTrends = async (req, res) => {
             dimension: src.dimension,
             dimensionValue: src.dimensionValue,
             resellerName: parseFilter(src.resellerName),
+            subCategory: parseFilter(src.subCategory || src.sub_category || src['subCategory[]'] || src['sub_category[]']),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== AVAILABILITY KPI TRENDS API ==========');
@@ -574,6 +586,7 @@ export const getAvailabilityCompetition = async (req, res) => {
             msl: req.query.msl,
             sapCode: parseFilter(req.query.sapCode || req.query.skuCode || req.query['sapCode[]']),
             resellerName: parseFilter(req.query.resellerName),
+            subCategory: getSubCategoryFilter(req),
             productType: getProductTypeFilter(req)
         }, req);
         console.log('\n========== AVAILABILITY COMPETITION API ==========');
@@ -759,6 +772,7 @@ export const getSignalLabData = async (req, res) => {
             const locationFilter = processFilter(location);
             const brandFilter = processFilter(brand);
             const categoryFilter = processFilter(category);
+            const subCategoryFilter = processFilter(req.query.subCategory || req.query.sub_category);
             const keywordFilter = processFilter(keyword);
 
             // Dynamically determine if rb_location_darkstore table exists and has tier data
@@ -804,6 +818,17 @@ export const getSignalLabData = async (req, res) => {
                         conditions.push(`LOWER(${p}${catCol}) IN (${categoryFilter.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
                     } else {
                         conditions.push(`${p}${catCol} ILIKE '${escapeStr(categoryFilter)}'`);
+                    }
+                }
+
+                const hasSubCatCol = pdpCols.has('sub_category') || pdpCols.has('subcategory');
+                if (subCategoryFilter && hasSubCatCol) {
+                    const actualSubCatCol = pdpCols.has('sub_category') ? resolveColumn(pdpCols, 'sub_category') : resolveColumn(pdpCols, 'subcategory');
+                    const scList = (Array.isArray(subCategoryFilter) ? subCategoryFilter : [subCategoryFilter])
+                        .map(s => String(s || '').trim().toLowerCase())
+                        .filter(Boolean);
+                    if (scList.length > 0) {
+                        conditions.push(`LOWER(trim(BOTH '\t\n ' FROM toString(${p}${actualSubCatCol}))) IN (${scList.map(s => `'${escapeStr(s)}'`).join(', ')})`);
                     }
                 }
 
@@ -1643,6 +1668,7 @@ export const getCityDetailsForProduct = async (req, res) => {
             const brandFilter = processFilter(req.query.brand);
             const locationFilter = processFilter(req.query.location);
             const categoryFilter = processFilter(req.query.category);
+            const subCategoryFilter = processFilter(req.query.subCategory || req.query.sub_category);
 
             // Dynamically determine if rb_location_darkstore table exists
             let hasTierFilter = false;
@@ -1688,6 +1714,16 @@ export const getCityDetailsForProduct = async (req, res) => {
                     if (Array.isArray(categoryFilter)) conds.push(`LOWER(${catCol}) IN (${categoryFilter.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
                     else conds.push(`${catCol} ILIKE '${escapeStr(categoryFilter)}'`);
                 }
+                const hasSubCatCol = pdpCols.has('sub_category') || pdpCols.has('subcategory');
+                if (subCategoryFilter && hasSubCatCol) {
+                    const actualSubCatCol = pdpCols.has('sub_category') ? resolveColumn(pdpCols, 'sub_category') : resolveColumn(pdpCols, 'subcategory');
+                    const scList = (Array.isArray(subCategoryFilter) ? subCategoryFilter : [subCategoryFilter])
+                        .map(s => String(s || '').trim().toLowerCase())
+                        .filter(Boolean);
+                    if (scList.length > 0) {
+                        conds.push(`LOWER(trim(BOTH '\t\n ' FROM toString(${actualSubCatCol}))) IN (${scList.map(s => `'${escapeStr(s)}'`).join(', ')})`);
+                    }
+                }
 
                 // Exclude 'Nation', 'National', 'All India', 'Pan India' rollup locations
                 conds.push(`Location NOT IN ('Nation', 'National', 'All India', 'Pan India', 'all india', 'pan india', 'nation', 'national')`);
@@ -1718,6 +1754,15 @@ export const getCityDetailsForProduct = async (req, res) => {
                     const catCol = dynamicCatCol;
                     if (Array.isArray(categoryFilter)) conds.push(`LOWER(${p}${catCol}) IN (${categoryFilter.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
                     else conds.push(`${p}${catCol} ILIKE '${escapeStr(categoryFilter)}'`);
+                }
+                if (subCategoryFilter && (pdpCols.has('sub_category') || pdpCols.has('subcategory'))) {
+                    const actualSubCatCol = pdpCols.has('sub_category') ? resolveColumn(pdpCols, 'sub_category') : resolveColumn(pdpCols, 'subcategory');
+                    const scList = (Array.isArray(subCategoryFilter) ? subCategoryFilter : [subCategoryFilter])
+                        .map(s => String(s || '').trim().toLowerCase())
+                        .filter(Boolean);
+                    if (scList.length > 0) {
+                        conds.push(`LOWER(trim(BOTH '\t\n ' FROM toString(${p}${actualSubCatCol}))) IN (${scList.map(s => `'${escapeStr(s)}'`).join(', ')})`);
+                    }
                 }
                 conds.push(`${p}Location NOT IN ('Nation', 'National', 'All India', 'Pan India', 'all india', 'pan india', 'nation', 'national')`);
                 return conds.join(' AND ');
@@ -2015,6 +2060,8 @@ export const getBrandSkuCityDayLevel = async (req, res) => {
             brand: parseFilter(req.query.brand),
             cities: parseFilter(req.query.cities),
             categories: parseFilter(req.query.categories),
+            category: parseFilter(req.query.category),
+            subCategory: getSubCategoryFilter(req),
             zones: parseFilter(req.query.zones),
             metroFlag: parseFilter(req.query.metroFlag),
             months: parseFilter(req.query.months),
@@ -2027,6 +2074,29 @@ export const getBrandSkuCityDayLevel = async (req, res) => {
     } catch (error) {
         console.error('[Controller] getBrandSkuCityDayLevel error:', error);
         res.status(500).json({ error: 'Internal Server Error', message: error.message });
+    }
+};
+
+/**
+ * Get distinct sub-category options from rb_pdp_olap if sub_category column exists
+ */
+export const getSubCategories = async (req, res) => {
+    try {
+        const filters = applyQcDateFilter({
+            platform: parseFilter(req.query.platform),
+            channel: req.query.channel,
+            category: parseFilter(req.query.category || req.query.format),
+            brand: parseFilter(req.query.brand),
+            subBrand: parseFilter(req.query.subBrand || req.query.sub_brand),
+            location: parseFilter(req.query.location || req.query.city),
+            resellerName: parseFilter(req.query.resellerName),
+            ownBrandsOnly: req.query.ownBrandsOnly
+        }, req);
+        const subCategories = await availabilityService.getSubCategories(filters);
+        res.json(subCategories);
+    } catch (error) {
+        console.error('[Controller] getSubCategories error:', error);
+        res.json([]);
     }
 };
 

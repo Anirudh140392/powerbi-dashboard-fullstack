@@ -178,10 +178,11 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
         const token = sessionStorage.getItem('token');
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
-        const [resPlatform, resFormat, resCity] = await Promise.all([
+        const [resPlatform, resFormat, resCity, resSubCategory] = await Promise.all([
           fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Platform')}`, { headers }).then(r => r.json()),
           fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Format')}`, { headers }).then(r => r.json()),
           fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('City')}`, { headers }).then(r => r.json()),
+          fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Sub-Category')}`, { headers }).then(r => r.json()),
         ]);
 
         if (!isMounted) return;
@@ -202,7 +203,8 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
         setLocalMatrixData({
           platformKpi: filterRows(resPlatform),
           formatKpi: filterRows(resFormat),
-          cityKpi: filterRows(resCity)
+          cityKpi: filterRows(resCity),
+          subCategoryKpi: filterRows(resSubCategory)
         });
       } catch (err) {
         console.error('❌ [Platform KPI Matrix] Local fetch error:', err);
@@ -231,6 +233,7 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
     if (matrixFilters.metroFlags) mappedFilters.metroFlags = matrixFilters.metroFlags;
     if (matrixFilters.cities) mappedFilters.cities = matrixFilters.cities;
     if (matrixFilters.formats) mappedFilters.formats = matrixFilters.formats;
+    if (matrixFilters.subCategories) mappedFilters.subCategory = matrixFilters.subCategories;
 
     setLocalMatrixFilters(mappedFilters);
   };
@@ -380,6 +383,31 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
     // Debug log to trace what data we are passing into CityKpiTrendShowcase
     console.log("TabbedHeatmapTable platformData:", platformData);
 
+    // ---- Sub-Category tab (strictly from rb_pdp_olap) ----
+    const normalizeDynamicMatrix = (kpiObj) => {
+      const { columns: origCols, rows: origRows } = kpiObj;
+      const normalizedCols = origCols.map((col, idx) => (idx === 0 ? "kpi" : col));
+      const mappedRows = [];
+      if (Array.isArray(origRows)) {
+        origRows.forEach((rowData) => {
+          if (!rowData || !rowData.kpi) return;
+          mappedRows.push({
+            ...rowData,
+            trend: rowData.trend || {},
+            series: rowData.series || {},
+          });
+        });
+      }
+      return { columns: normalizedCols, rows: mappedRows };
+    };
+
+    const subCategoryData =
+      effectiveApiData?.subCategoryKpi &&
+      Array.isArray(effectiveApiData.subCategoryKpi?.columns) &&
+      Array.isArray(effectiveApiData.subCategoryKpi?.rows)
+        ? normalizeDynamicMatrix(effectiveApiData.subCategoryKpi)
+        : { columns: ["kpi"], rows: [] };
+
     const isPrestige = isPrestigeAccount();
     const filterTabDataForTenant = (tabData) => {
       if (!isPrestige || !tabData?.rows) return tabData;
@@ -393,6 +421,7 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
       { key: "platform", label: "Platform", data: filterTabDataForTenant(platformData) },
       { key: "format", label: "Category", data: filterTabDataForTenant(formatData) },
       { key: "city", label: "City", data: filterTabDataForTenant(cityData) },
+      { key: "subCategory", label: "Sub-Category", data: filterTabDataForTenant(subCategoryData) },
     ];
   }, [olaMode, selectedChannel, globalPlatform, selectedBrand, selectedLocation, timeStart, timeEnd, effectiveApiData]);
 
@@ -429,6 +458,13 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
         data={active.data}
         title={active.label}
         loading={effectiveLoading}
+        filterSections={[
+          { id: "categories", label: "Format / Category", apiType: "categories" },
+          { id: "subCategories", label: "Sub-Category", apiType: "subCategories", extraParams: "includeProductSubcategory=true" },
+          { id: "cities", label: "City", apiType: "cities" },
+          { id: "brands", label: "Brand", apiType: "brands" },
+          { id: "months", label: "Month", apiType: "months" },
+        ]}
         onFilterChange={handleMatrixFilterChange}
         selectedLevel={activeTab}
       />
@@ -1593,40 +1629,30 @@ export const AvailablityAnalysisData = ({ apiData, loading: parentLoading, apiEr
 
         {!apiData?.platformKpi ? (
           <PlatformKpiMatrixSkeleton />
-        ) : (
-          <TabbedHeatmapTable
-            olaMode={availability}
-            loading={isLoading}
-            apiData={{
-              ...apiData,
-              platformKpi: {
-                ...apiData?.platformKpi,
-                rows: apiData?.platformKpi?.rows?.filter(row => {
-                  if (isPrestige && isPrestigeHiddenKpi(row.kpi)) return false;
-                  if (isQuickCom) return ['OSA', 'DOI', 'PSL'].includes(row.kpi);
-                  return ['OSA', 'DOI', 'PSL', 'BUY BOX %', 'DELIVERY TIME', 'SKU COUNT'].includes(row.kpi);
-                }) || []
-              },
-              formatKpi: {
-                ...apiData?.formatKpi,
-                rows: apiData?.formatKpi?.rows?.filter(row => {
-                  if (isPrestige && isPrestigeHiddenKpi(row.kpi)) return false;
-                  if (isQuickCom) return ['OSA', 'DOI', 'PSL'].includes(row.kpi);
-                  return ['OSA', 'DOI', 'PSL', 'BUY BOX %', 'DELIVERY TIME', 'SKU COUNT'].includes(row.kpi);
-                }) || []
-              },
-              cityKpi: {
-                ...apiData?.cityKpi,
-                rows: apiData?.cityKpi?.rows?.filter(row => {
-                  if (isPrestige && isPrestigeHiddenKpi(row.kpi)) return false;
-                  if (isQuickCom) return ['OSA', 'DOI', 'PSL'].includes(row.kpi);
-                  return ['OSA', 'DOI', 'PSL', 'BUY BOX %', 'DELIVERY TIME', 'SKU COUNT'].includes(row.kpi);
-                }) || []
-              }
-            }}
-            filters={props.filters}
-          />
-        )}
+        ) : (() => {
+          const filterMatrixSection = (section) => ({
+            ...section,
+            rows: section?.rows?.filter(row => {
+              if (isPrestige && isPrestigeHiddenKpi(row.kpi)) return false;
+              if (isQuickCom) return ['OSA', 'DOI', 'PSL'].includes(row.kpi);
+              return ['OSA', 'DOI', 'PSL', 'BUY BOX %', 'DELIVERY TIME', 'SKU COUNT'].includes(row.kpi);
+            }) || []
+          });
+          return (
+            <TabbedHeatmapTable
+              olaMode={availability}
+              loading={isLoading}
+              apiData={{
+                ...apiData,
+                platformKpi: filterMatrixSection(apiData?.platformKpi),
+                formatKpi: filterMatrixSection(apiData?.formatKpi),
+                cityKpi: filterMatrixSection(apiData?.cityKpi),
+                subCategoryKpi: filterMatrixSection(apiData?.subCategoryKpi)
+              }}
+              filters={props.filters}
+            />
+          );
+        })()}
         {!apiData?.osaDetail ? (
           <OsaDetailViewSkeleton />
         ) : (
