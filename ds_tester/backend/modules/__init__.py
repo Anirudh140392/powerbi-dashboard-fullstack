@@ -12,7 +12,6 @@ from .performance_marketing import PerformanceMarketingModule
 from .review_rating import ReviewRatingModule
 from .primary_summary import PrimarySummaryModule
 from .secondary_summary import SecondarySummaryModule
-from .geo_intelligence import GeoIntelligenceModule
 from .insights import InsightsModule
 
 MODULES: Dict[str, Any] = {
@@ -29,7 +28,6 @@ MODULES: Dict[str, Any] = {
     "review_rating": ReviewRatingModule,
     "primary_summary": PrimarySummaryModule,
     "secondary_summary": SecondarySummaryModule,
-    "geo_intelligence": GeoIntelligenceModule,
     "insights": InsightsModule,
 }
 

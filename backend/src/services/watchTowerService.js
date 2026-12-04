@@ -5345,6 +5345,7 @@ const getCrossPlatformPricing = async (filters = {}) => {
             FROM rb_pdp_olap
             ${whereClause}
             GROUP BY product_name, weight, platform
+            ORDER BY product_name ASC, weight ASC, platform ASC
             LIMIT 1000
         `;
         let rows = await queryClickHouse(skuQuery);

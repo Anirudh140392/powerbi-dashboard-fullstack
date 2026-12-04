@@ -1,3 +1,5 @@
+import json
+import logging
 import threading
 import os
 import sys
@@ -6,9 +8,11 @@ from urllib.parse import quote
 import time
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Literal
-from fastapi import FastAPI, APIRouter, HTTPException, status
+from fastapi import FastAPI, APIRouter, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger("ds_tester.routes")
 
 from .modules import MODULES
 from .step1_api import call_platform_api
@@ -17,7 +21,9 @@ from .anomaly_engine import anomaly_sentinel
 from .anomaly_mailer import (
     render_anomaly_email_html,
     send_anomaly_assignment_email,
-    DEFAULT_FROM_EMAIL
+    resolve_module_display_name,
+    resolve_client_display_name,
+    DEFAULT_FROM_EMAIL,
 )
 from .runner import (
     start_test_run,
@@ -25,6 +31,7 @@ from .runner import (
     get_run,
     get_latest_runs,
     is_runner_busy,
+    get_concurrency_status,
     get_active_run,
     cancel_active_run,
     clear_all_runs,
@@ -59,6 +66,7 @@ class RunRequest(BaseModel):
     client: Optional[str] = Field("drl", description="Target client database, e.g. 'drl', 'prestige', 'boat', 'pidilite', 'mars'")
     headless: Optional[bool] = Field(False, description="Whether to run Selenium invisibly in headless mode (False = visible live Chrome)")
     filters: Optional[Dict[str, Any]] = Field(None, description="Active custom filters (e.g. brandName, retailerName, product, division, zone)")
+    session_id: Optional[str] = Field(None, description="Browser tab/user session identifier for concurrent multi-user isolation")
 
 
 class StepStatus(BaseModel):
@@ -79,6 +87,8 @@ class KpiResult(BaseModel):
 
 class RunResult(BaseModel):
     run_id: str
+    session_id: Optional[str] = None
+    batch_id: Optional[str] = None
     module: str
     segment: str
     period: Any
@@ -107,8 +117,13 @@ class BatchRunRequest(BaseModel):
     client: Optional[str] = Field("drl", description="Target client database, e.g. 'drl', 'prestige', 'boat', 'pidilite', 'mars'")
     headless: Optional[bool] = Field(False, description="Whether to run Selenium invisibly in headless mode")
     segments: Optional[List[str]] = Field(None, description="Optional subset of segment IDs; if omitted, runs all segments")
-
     filters: Optional[Dict[str, Any]] = Field(None, description="Active custom filters (e.g. brandName, retailerName, product, division, zone)")
+    session_id: Optional[str] = Field(None, description="Browser tab/user session identifier for concurrent multi-user isolation")
+
+
+class CancelRequest(BaseModel):
+    session_id: Optional[str] = None
+    run_id: Optional[str] = None
 
 
 class BatchRunResponse(BaseModel):
@@ -223,7 +238,6 @@ MODULE_PERMISSION_KEY_MAP = {
     "content_analysis": ["Content Analysis"],
     "content_score": ["Content Score"],
     "pds_score": ["PDS Score"],
-    "geo_intelligence": ["India Overview", "Geo Intelligence"],
     "insights": ["Insights"],
     "primary_summary": ["Primary Summary", "Primary Sales"],
     "secondary_summary": ["Secondary Summary", "Secondary Sales"],
@@ -231,19 +245,21 @@ MODULE_PERMISSION_KEY_MAP = {
 
 _client_perms_cache: Dict[str, Dict[str, Any]] = {}
 _client_perms_cache_time: float = 0.0
+_client_perms_fail_time: float = 0.0
 
 def get_client_permissions(client_db: str) -> Optional[Dict[str, Any]]:
     """
     Fetches real tab permissions for a client from admin_master.tb_user joined with admin_master.tb_database.
     Caches results in-memory with a 1-hour TTL for ultra-fast, dynamic module resolution.
     """
-    global _client_perms_cache, _client_perms_cache_time
+    global _client_perms_cache, _client_perms_cache_time, _client_perms_fail_time
     now = time.time()
     c = client_db.lower().strip()
 
     if _client_perms_cache and (now - _client_perms_cache_time < 3600):
-        if c in _client_perms_cache:
-            return _client_perms_cache[c]
+        return _client_perms_cache.get(c)
+    if _client_perms_fail_time and (now - _client_perms_fail_time < 30):
+        return _client_perms_cache.get(c)
 
     try:
         from .step2_logic import execute_select_query
@@ -267,8 +283,10 @@ def get_client_permissions(client_db: str) -> Optional[Dict[str, Any]]:
         if new_cache:
             _client_perms_cache = new_cache
             _client_perms_cache_time = now
+            _client_perms_fail_time = 0.0
             return _client_perms_cache.get(c)
     except Exception as e:
+        _client_perms_fail_time = now
         logger.warning(f"Error fetching dynamic client tab permissions: {e}")
 
     return _client_perms_cache.get(c)
@@ -507,8 +525,8 @@ def list_modules(client: Optional[str] = "drl"):
 @router.post("/run", response_model=RunResponse)
 def trigger_run(payload: RunRequest):
     """
-    Starts a test run for a module, segment, period, and client in a background worker.
-    Returns 409 Conflict if a test is already running.
+    Starts an isolated test run for a module, segment, period, and client in a background worker.
+    Supports concurrent users via bounded worker pool and session isolation.
     """
     mod_name = payload.module.lower()
     if mod_name not in MODULES:
@@ -524,6 +542,7 @@ def trigger_run(payload: RunRequest):
         client=normalize_client_db(payload.client),
         headless=bool(payload.headless),
         filters=payload.filters,
+        session_id=payload.session_id,
     )
     if res.get("busy"):
         raise HTTPException(
@@ -537,8 +556,8 @@ def trigger_run(payload: RunRequest):
 @router.post("/run-all", response_model=BatchRunResponse)
 def trigger_batch_run(payload: BatchRunRequest):
     """
-    Starts a sequential batch run for ALL segments in the module with the given filters.
-    Executes in a single continuous Selenium Chrome session for maximum speed.
+    Starts an isolated sequential batch run for ALL segments in the module with the given filters.
+    Supports concurrent users without blocking other sessions.
     """
     mod_name = payload.module.lower()
     if mod_name not in MODULES:
@@ -554,6 +573,7 @@ def trigger_batch_run(payload: BatchRunRequest):
         headless=bool(payload.headless),
         segments=payload.segments,
         filters=payload.filters,
+        session_id=payload.session_id,
     )
     if res.get("busy"):
         raise HTTPException(
@@ -584,40 +604,44 @@ def get_run_status(run_id: str):
 
 
 @router.get("/runs", response_model=List[RunResult])
-def list_latest_runs():
+def list_latest_runs(session_id: Optional[str] = None):
     """
-    Retrieves the latest result per module+segment in the current session.
+    Retrieves the latest result per module+segment scoped to the caller session when provided.
     """
-    return get_latest_runs()
+    return [r for r in get_latest_runs(session_id=session_id) if str(r.get("module", "")).lower() != "geo_intelligence"]
 
 
 @router.get("/active")
-def get_active_test_status():
+def get_active_test_status(session_id: Optional[str] = None):
     """
-    Checks if a test is currently running and returns the active run data if present.
-    Allows reconnected browser tabs to seamlessly attach to running tests.
+    Checks if a test is currently running for the given session_id and returns the active run data.
     """
-    active_run = get_active_run()
+    active_run = get_active_run(session_id=session_id)
+    conc = get_concurrency_status()
     return {
         "busy": is_runner_busy(),
+        "active_workers": conc["active_workers"],
+        "max_concurrent_runs": conc["max_concurrent_runs"],
         "has_active_run": active_run is not None,
         "run": active_run,
     }
 
 
 @router.post("/cancel")
-def cancel_active_test():
+def cancel_active_test(payload: Optional[CancelRequest] = None, session_id: Optional[str] = None, run_id: Optional[str] = None):
     """
-    Cancels any active running test run, immediately terminating Selenium Chrome
-    and releasing the runner mutex so a new test can be started right away.
+    Cancels only the caller's active test run/session (or all if neither session_id nor run_id is specified),
+    without disrupting other concurrent users.
     """
-    return cancel_active_run()
+    eff_session = (payload.session_id if payload else None) or session_id
+    eff_run = (payload.run_id if payload else None) or run_id
+    return cancel_active_run(session_id=eff_session, run_id=eff_run)
 
 
 @router.post("/runs/clear")
-def clear_session_runs():
-    """Clears all session run history for a clean test restart from 0."""
-    return clear_all_runs()
+def clear_session_runs(session_id: Optional[str] = None):
+    """Clears session run history for a clean test restart from 0."""
+    return clear_all_runs(session_id=session_id)
 
 
 
@@ -628,17 +652,18 @@ def clear_session_runs():
 # ---------------------------------------------------------------------------
 
 @router.get("/anomaly/status")
-def get_anomaly_status():
-    """Returns status of the 2-hour Anomaly Sentinel scheduler."""
+def get_anomaly_status(session_id: Optional[str] = None):
+    """Returns status of the Anomaly Sentinel pipeline scoped by session when supplied."""
     anomaly_sentinel.refresh_store()
-    return anomaly_sentinel.get_status()
+    return anomaly_sentinel.get_status(session_id=session_id)
 
 
 @router.post("/anomaly/cancel")
-def cancel_anomaly_scan():
-    """Cancels active Sentinel sweep immediately, terminates Chrome driver, and releases runner."""
-    anomaly_sentinel.cancel_pipeline()
-    return cancel_active_run()
+def cancel_anomaly_scan(payload: Optional[CancelRequest] = None, session_id: Optional[str] = None):
+    """Cancels active Sentinel sweep for this session (or all if omitted) without stopping other users."""
+    eff_session = (payload.session_id if payload else None) or session_id
+    anomaly_sentinel.cancel_pipeline(session_id=eff_session)
+    return cancel_active_run(session_id=eff_session)
 
 
 @router.post("/anomaly/clear")
@@ -658,21 +683,17 @@ def trigger_anomaly_scan(payload: Optional[Dict[str, Any]] = None):
     clients = payload.get("clients") if payload else None
     headless = payload.get("headless", True) if payload else True
     custom_filters = payload.get("custom_filters") if payload else None
-    if is_runner_busy():
-        return {
-            "status": "busy",
-            "message": "Another test run or sweep is currently active. Please stop it first or wait for completion."
-        }
-    anomaly_sentinel.last_pipeline_status = "Initializing 2-Stage Verification Pipeline..."
+    session_id = payload.get("session_id") if payload else None
     worker = threading.Thread(
         target=anomaly_sentinel.run_chained_pipeline,
-        args=(clients, headless, custom_filters),
+        args=(clients, headless, custom_filters, session_id),
         daemon=True,
-        name="ManualSentinelTriggerWorker"
+        name=f"ManualSentinelTriggerWorker_{session_id or 'global'}"
     )
     worker.start()
     return {
         "status": "started",
+        "session_id": session_id,
         "message": "Full Fleet 2-Stage Pipeline (Stage 1 DS Tester -> Stage 2 Sentinel) initiated in background."
     }
 
@@ -686,7 +707,7 @@ def get_anomaly_results(
 ):
     """Fetches recorded anomalies with RCA, Playbook, and Hierarchical Breakdown."""
     anomaly_sentinel.refresh_store()
-    res = anomaly_sentinel.anomalies
+    res = [a for a in anomaly_sentinel.anomalies if str(a.get("module", "")).lower() != "geo_intelligence"]
     if client and client.lower() != "all":
         target_client = normalize_client_db(client)
         res = [a for a in res if normalize_client_db(a.get("client")) == target_client]
@@ -736,7 +757,7 @@ def get_anomaly_chart(
     )
 
 class EmailAssignRequest(BaseModel):
-    client: str = Field(..., description="Target client workspace, e.g. 'prestige', 'drl', 'boat'")
+    client: Optional[str] = Field("all", description="Target client workspace, or 'all' for cross-brand detected anomalies")
     recipients: Optional[List[str]] = Field(default=None, description="List of tester/engineer email addresses")
     anomaly_ids: Optional[List[str]] = Field(None, description="Optional subset of anomaly IDs")
     notes: Optional[str] = Field(None, description="Optional instructions or notes from assigner")
@@ -745,37 +766,89 @@ class EmailAssignRequest(BaseModel):
     from_password: Optional[str] = Field(None, description="Optional custom SMTP password")
     smtp_host: Optional[str] = Field(None, description="Optional custom SMTP host")
     smtp_port: Optional[int] = Field(None, description="Optional custom SMTP port")
+    mark_assigned: Optional[bool] = Field(False, description="Persist ASSIGNED state only when explicitly sending/assigning")
+
+
+def _resolve_email_anomalies(client: Optional[str], anomaly_ids: Optional[List[str]]):
+    """
+    Resolves ALL matching anomalies for preview or dispatch.
+    Supports client='all' (or empty) as well as explicit cross-brand anomaly_ids without dropping any anomaly.
+    """
+    anomaly_sentinel.refresh_store()
+    raw_client = (client or "all").strip()
+    is_all_clients = raw_client.lower() in ("", "all")
+    target_client = "all" if is_all_clients else normalize_client_db(raw_client)
+
+    all_store = list(anomaly_sentinel.anomalies)
+    if is_all_clients:
+        client_pool = all_store
+    else:
+        client_pool = [a for a in all_store if normalize_client_db(a.get("client")) == target_client]
+
+    if anomaly_ids:
+        id_set = set(anomaly_ids)
+        # Preserve exact ID selection; if caller explicitly passed IDs spanning multiple brands, match across full store
+        matched_global = [a for a in all_store if a.get("id") in id_set]
+        if matched_global:
+            selected_anoms = matched_global
+            distinct_clients = {normalize_client_db(a.get("client")) for a in selected_anoms if a.get("client")}
+            if len(distinct_clients) > 1:
+                target_client = "all"
+            elif len(distinct_clients) == 1:
+                target_client = next(iter(distinct_clients))
+        else:
+            selected_anoms = client_pool
+    else:
+        selected_anoms = client_pool
+
+    return target_client, selected_anoms
+
+
+def _resolve_public_dashboard_url(request: Request) -> str:
+    env_url = (os.getenv("PUBLIC_DASHBOARD_URL") or "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin.startswith("http://") or origin.startswith("https://"):
+        return origin
+    fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
+    if fwd_host:
+        fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+        return f"{fwd_proto}://{fwd_host}".rstrip("/")
+    return (os.getenv("FRONTEND_URL") or "http://localhost:9500").strip().rstrip("/")
 
 
 @router.post("/anomaly/preview-email")
-def preview_anomaly_email(payload: EmailAssignRequest):
-    """Generates and returns the full rendered Outlook HTML email for live preview before sending."""
-    anomaly_sentinel.refresh_store()
-    target_client = normalize_client_db(payload.client)
-    all_anoms = [a for a in anomaly_sentinel.anomalies if normalize_client_db(a.get("client")) == target_client]
-    
-    if payload.anomaly_ids:
-        selected_anoms = [a for a in all_anoms if a.get("id") in payload.anomaly_ids]
-    else:
-        selected_anoms = all_anoms
-
-    if not selected_anoms and all_anoms:
-        selected_anoms = all_anoms
-    elif not selected_anoms:
-        selected_anoms = []
+def preview_anomaly_email(payload: EmailAssignRequest, request: Request):
+    """Generates and returns the full rendered Outlook HTML email containing ALL selected/detected anomalies."""
+    target_client, selected_anoms = _resolve_email_anomalies(payload.client, payload.anomaly_ids)
 
     recip = ", ".join(payload.recipients).strip() if (payload.recipients and any(r.strip() for r in payload.recipients)) else "Unassigned"
     assigner = payload.from_email or DEFAULT_FROM_EMAIL
-    now_ts = datetime.now().strftime("%d %b %Y, %I:%M %p")
+
+    if payload.mark_assigned and selected_anoms:
+        now_ts = datetime.now().strftime("%d %b %Y, %I:%M %p")
+        with anomaly_sentinel._lock:
+            for a in selected_anoms:
+                a["assigned_to"] = recip
+                a["assigned_by"] = assigner
+                a["assigned_at"] = now_ts
+                a["priority"] = payload.priority or "P1 - Critical"
+                a["assignment_status"] = "ASSIGNED"
+                if payload.notes:
+                    a["notes"] = payload.notes
+            anomaly_sentinel._save_store()
+
+    seen_modules: List[str] = []
     for a in selected_anoms:
-        a["assigned_to"] = recip
-        a["assigned_by"] = assigner
-        a["assigned_at"] = now_ts
-        a["priority"] = payload.priority or "P1 - Critical"
-        a["assignment_status"] = "ASSIGNED"
-        if payload.notes:
-            a["notes"] = payload.notes
-    anomaly_sentinel._save_store()
+        m_lbl = resolve_module_display_name(a.get("module"), a)
+        if m_lbl not in seen_modules:
+            seen_modules.append(m_lbl)
+
+    client_display = resolve_client_display_name(target_client, selected_anoms)
+    mod_tag = seen_modules[0] if len(seen_modules) == 1 else (f"{len(seen_modules)} Modules" if seen_modules else "All Modules")
+    prio = (payload.priority or "P1 - Critical").upper()
+    subject = f"[{prio}] [{mod_tag}] Commercial Anomaly Assigned: {client_display} ({len(selected_anoms)} Issues)"
 
     html = render_anomaly_email_html(
         client=target_client,
@@ -784,11 +857,15 @@ def preview_anomaly_email(payload: EmailAssignRequest):
         priority=payload.priority or "P1 - Critical",
         from_email=assigner,
         assignee_email=recip,
+        target_host=_resolve_public_dashboard_url(request),
         embed_base64_charts=True
     )
     return {
         "success": True,
         "client": target_client,
+        "client_label": client_display,
+        "modules": seen_modules,
+        "subject": subject,
         "count": len(selected_anoms),
         "html": html
     }
@@ -872,23 +949,13 @@ def mark_anomaly_done_endpoint(payload: MarkAnomalyDoneRequest):
 
 
 @router.post("/anomaly/assign-email")
-def assign_anomaly_email_endpoint(payload: EmailAssignRequest):
+def assign_anomaly_email_endpoint(payload: EmailAssignRequest, request: Request):
     """
-    Dispatches Outlook-optimized HTML email with embedded trend chart to assigned tester(s).
+    Dispatches Outlook-optimized HTML email with ALL detected/selected anomalies and embedded trend charts.
     Also updates the anomaly store with assignment audit metadata.
     """
-    anomaly_sentinel.refresh_store()
-    target_client = normalize_client_db(payload.client)
-    all_anoms = [a for a in anomaly_sentinel.anomalies if normalize_client_db(a.get("client")) == target_client]
-    
-    if payload.anomaly_ids:
-        selected_anoms = [a for a in all_anoms if a.get("id") in payload.anomaly_ids]
-    else:
-        selected_anoms = all_anoms
-
-    if not selected_anoms and all_anoms:
-        selected_anoms = all_anoms
-    elif not selected_anoms:
+    target_client, selected_anoms = _resolve_email_anomalies(payload.client, payload.anomaly_ids)
+    if not selected_anoms:
         return {
             "success": False,
             "error": f"No active anomalies found for client '{target_client}' to forward."
@@ -903,7 +970,8 @@ def assign_anomaly_email_endpoint(payload: EmailAssignRequest):
         from_email=payload.from_email or DEFAULT_FROM_EMAIL,
         from_password=payload.from_password,
         smtp_host=payload.smtp_host,
-        smtp_port=payload.smtp_port
+        smtp_port=payload.smtp_port,
+        target_host=_resolve_public_dashboard_url(request)
     )
     return res
 
