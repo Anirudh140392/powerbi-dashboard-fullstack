@@ -43,26 +43,45 @@ logger = logging.getLogger("ds_tester.anomaly_engine")
 
 ANOMALY_THRESHOLD_PCT = 10.0  # Strict maximum threshold constraint
 CHECK_INTERVAL_SECONDS = 7200  # 2 hours
+_cached_enterprise_clients: List[str] = []
+_cached_enterprise_clients_time: float = 0.0
+
+
 def get_all_enterprise_clients() -> List[str]:
     """Dynamically queries all active enterprise client databases from ClickHouse."""
+    global _cached_enterprise_clients, _cached_enterprise_clients_time
+    now = time.time()
+    if _cached_enterprise_clients and (now - _cached_enterprise_clients_time < 3600):
+        return _cached_enterprise_clients
+
     ignored = {"demo", "testing", "mamaearth_testing", "trailytics", "system", "default", "information_schema"}
     try:
-        rows = execute_select_query("SELECT DISTINCT db_name FROM admin_master.tb_database WHERE status = 'active' ORDER BY db_name")
+        rows = execute_select_query(
+            "SELECT DISTINCT db_name FROM admin_master.tb_database WHERE status = 'active' ORDER BY db_name",
+            database="admin_master",
+        )
         clients = [str(r[0]).strip().lower() for r in rows if str(r[0]).strip().lower() not in ignored]
         if clients:
+            _cached_enterprise_clients = clients
+            _cached_enterprise_clients_time = now
             return clients
     except Exception as e:
         logger.error(f"Error fetching active enterprise clients from tb_database: {e}")
 
     try:
-        rows = execute_select_query("SHOW DATABASES")
+        rows = execute_select_query(
+            "SELECT name FROM system.databases ORDER BY name",
+            database="system",
+        )
         clients = [str(r[0]).strip().lower() for r in rows if str(r[0]).strip().lower() not in ignored and not str(r[0]).startswith("_")]
         if clients:
+            _cached_enterprise_clients = clients
+            _cached_enterprise_clients_time = now
             return clients
     except Exception as e:
         logger.error(f"Error fetching databases from ClickHouse: {e}")
 
-    return []
+    return _cached_enterprise_clients
 
 DEFAULT_CLIENTS = get_all_enterprise_clients()
 

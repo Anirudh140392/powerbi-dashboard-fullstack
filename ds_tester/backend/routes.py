@@ -269,7 +269,7 @@ def get_client_permissions(client_db: str) -> Optional[Dict[str, Any]]:
             JOIN admin_master.tb_database d ON toString(u.db_id) = toString(d.db_id) 
             WHERE u.tab_permissions != ''
             ORDER BY u.last_login DESC
-        """)
+        """, database="admin_master")
         new_cache: Dict[str, Dict[str, Any]] = {}
         for r in rows:
             db_name = str(r[0]).strip().lower()
