@@ -8,7 +8,7 @@ from urllib.parse import quote
 import time
 from datetime import datetime
 from typing import Dict, Any, List, Optional, Literal
-from fastapi import FastAPI, APIRouter, HTTPException, status
+from fastapi import FastAPI, APIRouter, HTTPException, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -804,8 +804,22 @@ def _resolve_email_anomalies(client: Optional[str], anomaly_ids: Optional[List[s
     return target_client, selected_anoms
 
 
+def _resolve_public_dashboard_url(request: Request) -> str:
+    env_url = (os.getenv("PUBLIC_DASHBOARD_URL") or "").strip().rstrip("/")
+    if env_url:
+        return env_url
+    origin = (request.headers.get("origin") or "").strip().rstrip("/")
+    if origin.startswith("http://") or origin.startswith("https://"):
+        return origin
+    fwd_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
+    if fwd_host:
+        fwd_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+        return f"{fwd_proto}://{fwd_host}".rstrip("/")
+    return (os.getenv("FRONTEND_URL") or "http://localhost:9500").strip().rstrip("/")
+
+
 @router.post("/anomaly/preview-email")
-def preview_anomaly_email(payload: EmailAssignRequest):
+def preview_anomaly_email(payload: EmailAssignRequest, request: Request):
     """Generates and returns the full rendered Outlook HTML email containing ALL selected/detected anomalies."""
     target_client, selected_anoms = _resolve_email_anomalies(payload.client, payload.anomaly_ids)
 
@@ -843,6 +857,7 @@ def preview_anomaly_email(payload: EmailAssignRequest):
         priority=payload.priority or "P1 - Critical",
         from_email=assigner,
         assignee_email=recip,
+        target_host=_resolve_public_dashboard_url(request),
         embed_base64_charts=True
     )
     return {
@@ -934,7 +949,7 @@ def mark_anomaly_done_endpoint(payload: MarkAnomalyDoneRequest):
 
 
 @router.post("/anomaly/assign-email")
-def assign_anomaly_email_endpoint(payload: EmailAssignRequest):
+def assign_anomaly_email_endpoint(payload: EmailAssignRequest, request: Request):
     """
     Dispatches Outlook-optimized HTML email with ALL detected/selected anomalies and embedded trend charts.
     Also updates the anomaly store with assignment audit metadata.
@@ -955,7 +970,8 @@ def assign_anomaly_email_endpoint(payload: EmailAssignRequest):
         from_email=payload.from_email or DEFAULT_FROM_EMAIL,
         from_password=payload.from_password,
         smtp_host=payload.smtp_host,
-        smtp_port=payload.smtp_port
+        smtp_port=payload.smtp_port,
+        target_host=_resolve_public_dashboard_url(request)
     )
     return res
 

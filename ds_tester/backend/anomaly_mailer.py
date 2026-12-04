@@ -204,7 +204,7 @@ def render_anomaly_email_html(
     priority: str = "P1 - Critical",
     from_email: str = DEFAULT_FROM_EMAIL,
     assignee_email: str = "",
-    target_host: str = "http://localhost:9500",
+    target_host: Optional[str] = None,
     embed_base64_charts: bool = False
 ) -> str:
     """
@@ -217,6 +217,7 @@ def render_anomaly_email_html(
     6. Role-Based Action Playbook & Bulletproof Outlook buttons.
     """
     client_label = resolve_client_display_name(client, anomalies)
+    target_host = (target_host or os.getenv("PUBLIC_DASHBOARD_URL") or "http://localhost:9500").strip().rstrip("/")
     now_str = datetime.now().strftime("%d %b %Y, %I:%M %p")
     total_anoms = len(anomalies)
     clean_assignee = html_lib.escape(assignee_email.strip() if (assignee_email and assignee_email.strip()) else "Unassigned")
@@ -729,12 +730,13 @@ def send_anomaly_assignment_email(
     from_password: Optional[str] = None,
     smtp_host: Optional[str] = None,
     smtp_port: Optional[int] = None,
-    target_host: str = "http://localhost:9500"
+    target_host: Optional[str] = None
 ) -> Dict[str, Any]:
     """
     Assembles MIME multipart email with inline embedded PNG chart images for ALL anomalies and dispatches via Outlook SMTP.
     Returns status dict with success boolean and details.
     """
+    resolved_target_host = (target_host or os.getenv("PUBLIC_DASHBOARD_URL") or "http://localhost:9500").strip().rstrip("/")
     if not recipients:
         return {"success": False, "error": "No recipient emails provided"}
 
@@ -767,7 +769,7 @@ def send_anomaly_assignment_email(
         priority=priority,
         from_email=sender_email,
         assignee_email=", ".join(recipients),
-        target_host=target_host
+        target_host=resolved_target_host
     )
 
     # Build MIME message with 'related' subtype for inline images
@@ -800,7 +802,7 @@ def send_anomaly_assignment_email(
     # Generate mailto fallback URL
     modules_line = ", ".join(seen_modules) if seen_modules else "All Modules"
     ws_qs = f"?client={client}" if (client and str(client).lower() != "all") else ""
-    mailto_body = f"Commercial Anomaly Assignment for {client_label}\nModule(s): {modules_line}\nPriority: {priority}\nTotal Issues: {len(anomalies)}\n\nPlease view the full interactive drill-down at: {target_host}/ds-tester{ws_qs}"
+    mailto_body = f"Commercial Anomaly Assignment for {client_label}\nModule(s): {modules_line}\nPriority: {priority}\nTotal Issues: {len(anomalies)}\n\nPlease view the full interactive drill-down at: {resolved_target_host}/ds-tester{ws_qs}"
     mailto_url = f"mailto:{quote(','.join(recipients))}?subject={quote(subject)}&body={quote(mailto_body)}"
 
     # Attempt SMTP dispatch
