@@ -129,6 +129,9 @@ export const FilterProvider = ({ children }) => {
     const [availSubCategories, setAvailSubCategories] = useState([]);
     const [selectedAvailSubCategory, setSelectedAvailSubCategory] = useState("All");
 
+    // Pricing Analysis Sub-category options state (from rb_pdp_olap if sub_category column exists)
+    const [pricingSubCategories, setPricingSubCategories] = useState([]);
+
     // Product Type filter state (for Mars DB Pricing Analysis)
     const [productTypes, setProductTypes] = useState(["Silver", "Bronze", "Gold"]);
     const [selectedProductType, setSelectedProductType] = useState("All");
@@ -191,6 +194,7 @@ export const FilterProvider = ({ children }) => {
             setSubCategories([]);
             setSelectedSubCategory("All");
             setAvailSubCategories([]);
+            setPricingSubCategories([]);
             setSelectedAvailSubCategory("All");
             setProductCategories([]);
             setSelectedProductCategory("All");
@@ -1117,7 +1121,22 @@ export const FilterProvider = ({ children }) => {
                 setAvailSubCategories([]);
             }
         };
+        const fetchPricingSubCategories = async () => {
+            try {
+                const res = await axiosInstance.get("/pricing-analysis/sub-categories");
+                if (res.data && Array.isArray(res.data)) {
+                    console.log("[FilterContext] Fetched Pricing Sub Categories:", res.data.length);
+                    setPricingSubCategories(res.data);
+                } else {
+                    setPricingSubCategories([]);
+                }
+            } catch (err) {
+                console.warn("[FilterContext] Failed to fetch Pricing Sub Categories:", err.message);
+                setPricingSubCategories([]);
+            }
+        };
         fetchAvailSubCategories();
+        fetchPricingSubCategories();
     }, [isAuthenticated]);
 
     return (
@@ -1128,6 +1147,8 @@ export const FilterProvider = ({ children }) => {
             setSelectedSubBrand,
             availSubCategories,
             setAvailSubCategories,
+            pricingSubCategories,
+            setPricingSubCategories,
             selectedAvailSubCategory,
             setSelectedAvailSubCategory,
             channels,

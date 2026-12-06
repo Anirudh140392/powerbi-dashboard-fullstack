@@ -6,6 +6,8 @@
 
 import { queryClickHouse } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
+import { getTableColumns } from '../utils/schemaHelper.js';
+import { buildSubCategoryCondition } from './pricingAnalysisService.js';
 
 // Helper to escape string for SQL
 const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -85,6 +87,13 @@ async function getEcpWeekdayWeekend(filters = {}) {
         if (ptArr) {
             const escaped = ptArr.map(v => `'${escapeStr(v.toLowerCase())}'`).join(',');
             conditions.push(`lower(trim(BOTH '\t\n ' FROM toString(Product_type))) IN (${escaped})`);
+        }
+
+        // Apply Sub Category filter (only if sub_category column exists in rb_pdp_olap)
+        const pdpCols = await getTableColumns('rb_pdp_olap');
+        const subCatCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, '');
+        if (subCatCond) {
+            conditions.push(subCatCond);
         }
 
         const whereClause = conditions.join(' AND ');

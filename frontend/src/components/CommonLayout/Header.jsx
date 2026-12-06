@@ -519,7 +519,7 @@ function WatchTowerFilterModal({
           </Box>
 
           {/* Tabs */}
-          <Box sx={{ pt: 1.5, pb: 1, flex: 1 }}>
+          <Box sx={{ pt: 1.5, pb: 1, flex: 1, overflowY: "auto" }}>
             {availableTabs.map(tab => {
               const isActive = activeTab === tab.key;
               const cnt = countFor(tab.key);
@@ -1085,7 +1085,7 @@ function MarketShareFilterModal({
           </Box>
 
           {/* Tabs */}
-          <Box sx={{ pt: 1.5, pb: 1, flex: 1 }}>
+          <Box sx={{ pt: 1.5, pb: 1, flex: 1, overflowY: "auto" }}>
             {availableTabs.map(tab => {
               const isActive = activeTab === tab.key;
               const cnt = countFor(tab.key);
@@ -2423,7 +2423,7 @@ function AvailabilityFilterModal({
             </Box>
           </Box>
 
-          <Box sx={{ pt: 1.5, pb: 1, flex: 1 }}>
+          <Box sx={{ pt: 1.5, pb: 1, flex: 1, overflowY: "auto" }}>
             {availableTabs.map(tab => {
               const isActive = activeTab === tab.key;
               const cnt = countFor(tab.key);
@@ -3134,6 +3134,7 @@ function PricingFilterModal({
   channels = [], selectedChannel, setSelectedChannel,
   platforms = [], platform, setPlatform,
   categories = [], selectedCategory, setSelectedCategory,
+  subCategories = [], selectedSubCategory = "All", setSelectedSubCategory,
   brands = [], selectedBrand, setSelectedBrand,
   subBrands = [], selectedSubBrand = "All", setSelectedSubBrand,
   locations = [], selectedLocation, setSelectedLocation,
@@ -3164,6 +3165,9 @@ function PricingFilterModal({
   const [draftSubBrand, setDraftSubBrand] = React.useState(selectedSubBrand);
   const [localSubBrands, setLocalSubBrands] = React.useState(subBrands);
 
+  const [draftSubCategory, setDraftSubCategory] = React.useState(selectedSubCategory);
+  const [localSubCategories, setLocalSubCategories] = React.useState(subCategories);
+
   const [draftProductType, setDraftProductType] = React.useState(selectedProductType);
   const [localProductTypes, setLocalProductTypes] = React.useState(productTypes && productTypes.length > 0 ? productTypes : ["Silver", "Bronze", "Gold"]);
 
@@ -3175,11 +3179,27 @@ function PricingFilterModal({
 
   const hasSubBrands = (localSubBrands && localSubBrands.length > 0) || (subBrands && subBrands.length > 0);
 
+  React.useEffect(() => {
+    setLocalSubCategories(Array.isArray(subCategories) ? subCategories : []);
+  }, [subCategories]);
+
+  // Only show Sub-category tab/page when sub_category column is present in rb_pdp_olap
+  const hasSubCategories = Array.isArray(subCategories) && subCategories.length > 0;
+
   const baseTabs = hideChannel ? PRICING_FILTER_TABS.filter(t => t.key !== "channel") : PRICING_FILTER_TABS;
   const tabsWithExtras = React.useMemo(() => {
     let nextTabs = [...baseTabs];
     if (!isDrlUser) {
       nextTabs = nextTabs.filter(t => t.key !== "sapCode");
+    }
+    if (hasSubCategories) {
+      const catIdx = nextTabs.findIndex(t => t.key === "category");
+      const subCatTab = { key: "subCategory", label: "Sub-category", icon: ListFilter };
+      if (catIdx !== -1) {
+        nextTabs.splice(catIdx + 1, 0, subCatTab);
+      } else {
+        nextTabs.unshift(subCatTab);
+      }
     }
     if (isMarsUser) {
       const catIdx = nextTabs.findIndex(t => t.key === "category");
@@ -3196,7 +3216,7 @@ function PricingFilterModal({
       }
     }
     return nextTabs;
-  }, [baseTabs, hasSubBrands, isMarsUser, isDrlUser]);
+  }, [baseTabs, hasSubCategories, hasSubBrands, isMarsUser, isDrlUser]);
 
   const availableTabs = tabsWithExtras;
   const [activeTab, setActiveTab] = React.useState(hideChannel ? "category" : "channel");
@@ -3228,6 +3248,7 @@ function PricingFilterModal({
       setDraftChannel(selectedChannel);
       setDraftPlatform(platform);
       setDraftCategory(selectedCategory);
+      setDraftSubCategory(selectedSubCategory);
       setDraftBrand(selectedBrand);
       setDraftSubBrand(selectedSubBrand);
       setDraftLocation(selectedLocation);
@@ -3237,6 +3258,7 @@ function PricingFilterModal({
 
       setLocalPlatforms(platforms);
       setLocalCategories(categories);
+      setLocalSubCategories(Array.isArray(subCategories) ? subCategories : []);
       setLocalBrands(brands);
       setLocalSubBrands(subBrands);
       setLocalSapCodes(sapCodes);
@@ -3363,6 +3385,43 @@ function PricingFilterModal({
       .catch(() => { });
   }, [draftPlatform, draftCategory, draftBrand, open]);
 
+  // CASCADE: draftChannel, draftPlatform, draftCategory, draftBrand, draftSubBrand → subCategories
+  React.useEffect(() => {
+    if (!open || !hasSubCategories) return;
+
+    const params = {};
+    if (draftChannel && draftChannel !== "All") {
+      params.channel = Array.isArray(draftChannel) ? draftChannel.join(",") : draftChannel;
+    }
+    if (draftPlatform && draftPlatform !== "All") {
+      params.platform = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
+    }
+    if (draftCategory && draftCategory !== "All") {
+      params.category = Array.isArray(draftCategory) ? draftCategory.join(",") : draftCategory;
+    }
+    if (draftBrand && draftBrand !== "All") {
+      params.brand = Array.isArray(draftBrand) ? draftBrand.join(",") : draftBrand;
+    }
+    if (draftSubBrand && draftSubBrand !== "All") {
+      params.subBrand = Array.isArray(draftSubBrand) ? draftSubBrand.join(",") : draftSubBrand;
+    }
+
+    axiosInstance.get("/pricing-analysis/sub-categories", { params })
+      .then(res => {
+        if (res.data && Array.isArray(res.data)) {
+          setLocalSubCategories(res.data);
+          setDraftSubCategory(prev => {
+            if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
+            const currList = Array.isArray(prev) ? prev : [prev];
+            const valid = currList.filter(s => res.data.some(opt => opt.toLowerCase() === String(s).toLowerCase()));
+            if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
+            return (valid.length === res.data.length && res.data.length > 0) ? "All" : (valid.length === 1 ? valid[0] : valid);
+          });
+        }
+      })
+      .catch(() => { });
+  }, [draftChannel, draftPlatform, draftCategory, draftBrand, draftSubBrand, open, hasSubCategories]);
+
   // CASCADE: draftPlatform, draftCategory, draftBrand, draftSubBrand → sapCodes
   React.useEffect(() => {
     if (!open || !isDrlUser) return;
@@ -3406,6 +3465,7 @@ function PricingFilterModal({
     channel: { options: channels, value: draftChannel, onChange: setDraftChannel },
     platform: { options: localPlatforms, value: draftPlatform, onChange: setDraftPlatform },
     category: { options: localCategories, value: draftCategory, onChange: setDraftCategory },
+    subCategory: { options: localSubCategories, value: draftSubCategory, onChange: setDraftSubCategory },
     productType: { options: localProductTypes && localProductTypes.length > 0 ? localProductTypes : ["Silver", "Bronze", "Gold"], value: draftProductType, onChange: setDraftProductType },
     brand: { options: localBrands, value: draftBrand, onChange: setDraftBrand },
     subBrand: { options: localSubBrands, value: draftSubBrand, onChange: setDraftSubBrand },
@@ -3414,9 +3474,10 @@ function PricingFilterModal({
     sapCode: { options: localSapCodes, value: draftSapCode, onChange: setDraftSapCode },
   };
 
-  const { options, value, onChange } = tabConfig[activeTab];
+  const { options = [], value, onChange } = tabConfig[activeTab] || {};
 
   const getSelected = (v, opts) => {
+    if (!opts) return [];
     if (v === "All" || (Array.isArray(v) && v.includes("All"))) return [...opts];
     if (Array.isArray(v)) return v;
     if (!v) return [];
@@ -3424,7 +3485,7 @@ function PricingFilterModal({
   };
 
   const selected = getSelected(value, options);
-  const filteredOptions = activeTab === "msl" ? options : options.filter(o => o.toLowerCase().includes(searchTerm.toLowerCase()));
+  const filteredOptions = activeTab === "msl" ? options : (options || []).filter(o => o.toLowerCase().includes(searchTerm.toLowerCase()));
 
   const toggle = (opt) => {
     let next;
@@ -3444,8 +3505,9 @@ function PricingFilterModal({
 
   const countFor = (key) => {
     const cfg = tabConfig[key];
+    if (!cfg) return 0;
     const v = cfg.value;
-    const opts = cfg.options;
+    const opts = cfg.options || [];
     if (v === "All" || (Array.isArray(v) && v.includes("All"))) return 0;
     if (Array.isArray(v) && v.length === opts.length && opts.length > 0) return 0;
     if (Array.isArray(v)) return v.length;
@@ -3457,6 +3519,7 @@ function PricingFilterModal({
     setSelectedChannel(draftChannel);
     setPlatform(draftPlatform);
     setSelectedCategory(draftCategory);
+    if (setSelectedSubCategory) setSelectedSubCategory(draftSubCategory);
     setSelectedBrand(draftBrand);
     if (setSelectedSubBrand) setSelectedSubBrand(draftSubBrand);
     setSelectedLocation(draftLocation);
@@ -3474,6 +3537,7 @@ function PricingFilterModal({
       setDraftPlatform("All");
     }
     setDraftCategory("All");
+    setDraftSubCategory("All");
     setDraftProductType("All");
     setDraftBrand("All");
     setDraftSubBrand("All");
@@ -3498,7 +3562,7 @@ function PricingFilterModal({
               <Typography sx={{ fontSize: "0.65rem", fontWeight: 500, color: "rgba(255,255,255,0.7)", fontFamily: "'Inter', 'Roboto', sans-serif", }}>{totalActiveCount > 0 ? `${totalActiveCount} active` : "None active"}</Typography>
             </Box>
           </Box>
-          <Box sx={{ pt: 1.5, pb: 1, flex: 1 }}>
+          <Box sx={{ pt: 1.5, pb: 1, flex: 1, overflowY: "auto" }}>
             {availableTabs.map(tab => {
               const isActive = activeTab === tab.key;
               const cnt = countFor(tab.key);
@@ -3762,7 +3826,7 @@ function PerformanceFilterModal({
               <Typography sx={{ fontSize: "0.65rem", fontWeight: 500, color: "rgba(255,255,255,0.7)", fontFamily: "'Inter', 'Roboto', sans-serif", }}>{totalActiveCount > 0 ? `${totalActiveCount} active` : "None active"}</Typography>
             </Box>
           </Box>
-          <Box sx={{ pt: 1.5, pb: 1, flex: 1 }}>
+          <Box sx={{ pt: 1.5, pb: 1, flex: 1, overflowY: "auto" }}>
             {availableTabs.map(tab => {
               const isActive = activeTab === tab.key;
               const cnt = countFor(tab.key);
@@ -4026,7 +4090,7 @@ function ContentFilterModal({
               <Typography sx={{ fontSize: "0.65rem", fontWeight: 500, color: "rgba(255,255,255,0.7)", fontFamily: "'Inter', 'Roboto', sans-serif", }}>{totalActiveCount > 0 ? `${totalActiveCount} active` : "None active"}</Typography>
             </Box>
           </Box>
-          <Box sx={{ pt: 1.5, pb: 1, flex: 1 }}>
+          <Box sx={{ pt: 1.5, pb: 1, flex: 1, overflowY: "auto" }}>
             {availableTabs.map(tab => {
               const isActive = activeTab === tab.key;
               const cnt = countFor(tab.key);
@@ -4423,7 +4487,7 @@ function InventoryFilterModal({
               <Typography sx={{ fontSize: "0.65rem", fontWeight: 500, color: "rgba(255,255,255,0.7)", fontFamily: "'Inter', 'Roboto', sans-serif", }}>{totalActiveCount > 0 ? `${totalActiveCount} active` : "None active"}</Typography>
             </Box>
           </Box>
-          <Box sx={{ pt: 1.5, pb: 1, flex: 1 }}>
+          <Box sx={{ pt: 1.5, pb: 1, flex: 1, overflowY: "auto" }}>
             {availableTabs.map(tab => {
               const isActive = activeTab === tab.key;
               const cnt = countFor(tab.key);
@@ -4573,6 +4637,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
     selectedSubCategory,
     setSelectedSubCategory,
     availSubCategories,
+    pricingSubCategories,
     selectedAvailSubCategory,
     setSelectedAvailSubCategory,
     maxDate,
@@ -5075,6 +5140,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                           if (selectedKeyword !== "All" && !(Array.isArray(selectedKeyword) && selectedKeyword.includes("All"))) count++;
                           if (selectedRank !== "All" && !(Array.isArray(selectedRank) && selectedRank.includes("All"))) count++;
                         } else if (title === "Pricing Analysis") {
+                          if (pricingSubCategories.length > 0 && selectedAvailSubCategory !== "All" && !(Array.isArray(selectedAvailSubCategory) && (selectedAvailSubCategory.includes("All") || selectedAvailSubCategory.length === pricingSubCategories.length))) count++;
                           if (selectedBrand !== "All" && !(Array.isArray(selectedBrand) && selectedBrand.includes("All"))) count++;
                           if (selectedLocation !== "All" && !(Array.isArray(selectedLocation) && selectedLocation.length === locations.length)) count++;
                           if (selectedMsl !== "All" && !(Array.isArray(selectedMsl) && selectedMsl.includes("All"))) count++;
@@ -5298,6 +5364,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       categories={categories}
                       selectedCategory={selectedCategory}
                       setSelectedCategory={setSelectedCategory}
+                      subCategories={pricingSubCategories}
+                      selectedSubCategory={selectedAvailSubCategory}
+                      setSelectedSubCategory={setSelectedAvailSubCategory}
                       brands={brands}
                       selectedBrand={selectedBrand}
                       setSelectedBrand={setSelectedBrand}

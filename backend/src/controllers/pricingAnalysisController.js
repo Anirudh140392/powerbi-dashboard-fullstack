@@ -8,6 +8,10 @@ import ecpWeekdayWeekendService from '../services/ecpWeekdayWeekendService.js';
 import { applyQcDateFilter } from '../helper/qcDateHelper.js';
 
 const getProductType = (req) => req.query.productType || req.query['productType[]'] || req.query.product_type || req.query['product_type[]'];
+const getSubCategory = (req) => {
+    const src = req.method === 'POST' ? { ...req.query, ...req.body } : req.query;
+    return src.subCategory || src['subCategory[]'] || src.sub_category || src['sub_category[]'];
+};
 
 /**
  * Get ECP and Discount data grouped by City and Brand
@@ -26,6 +30,7 @@ export const getEcpByCity = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -65,6 +70,7 @@ export const getPricingKpis = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -104,6 +110,7 @@ export const getPricingInsights = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -145,6 +152,7 @@ export const getDimensionOverview = async (req, res) => {
             skuCode: req.query.skuCode || req.query['skuCode[]'],
             msl: req.query.msl,
             grammage: req.query.grammage,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -182,6 +190,7 @@ export const getEcpComparison = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -216,6 +225,7 @@ export const getEcpByBrand = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -254,6 +264,7 @@ export const getDiscountByCategory = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -291,6 +302,7 @@ export const getDiscountByBrand = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -324,6 +336,7 @@ export const getEcpWeekdayWeekend = async (req, res) => {
             brand: req.query.brand,
             subBrand: req.query.subBrand || req.query['subBrand[]'] || req.query.sub_brand || req.query['sub_brand[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -358,6 +371,7 @@ export const getBrandPriceOverview = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -392,6 +406,7 @@ export const getBrandDiscountTrend = async (req, res) => {
             sapCode: req.query.sapCode || req.query['sapCode[]'],
             skuCode: req.query.skuCode || req.query['skuCode[]'] || req.query.sapCode || req.query['sapCode[]'],
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -433,6 +448,7 @@ export const getDimensionTrends = async (req, res) => {
             channel: src.channel,
             sku: src.sku || src.skuName,
             msl: src.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -467,6 +483,7 @@ export const getPricingCompetitionTrends = async (req, res) => {
             category: req.query.category,
             channel: req.query.channel,
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -499,6 +516,7 @@ export const getPricingCompetition = async (req, res) => {
             category: req.query.category,
             channel: req.query.channel,
             msl: req.query.msl,
+            subCategory: getSubCategory(req),
             productType: getProductType(req)
         }, req);
 
@@ -529,6 +547,29 @@ export const getPricingChannels = async (req, res) => {
         res.json(channels);
     } catch (error) {
         console.error('Error fetching pricing channels:', error);
+        res.json([]);
+    }
+};
+
+/**
+ * Get distinct sub-category options from rb_pdp_olap if sub_category column exists
+ * Endpoint: GET /api/pricing-analysis/sub-categories
+ */
+export const getPricingSubCategories = async (req, res) => {
+    try {
+        const filters = applyQcDateFilter({
+            platform: req.query.platform || req.query['platform[]'],
+            channel: req.query.channel || req.query['channel[]'],
+            category: req.query.category || req.query['category[]'] || req.query.format,
+            brand: req.query.brand || req.query['brand[]'],
+            subBrand: req.query.subBrand || req.query['subBrand[]'] || req.query.sub_brand || req.query['sub_brand[]'],
+            location: req.query.location || req.query['location[]'] || req.query.city,
+            ownBrandsOnly: req.query.ownBrandsOnly
+        }, req);
+        const subCategories = await pricingAnalysisService.getPricingSubCategories(filters);
+        res.json(subCategories);
+    } catch (error) {
+        console.error('Error fetching pricing sub-categories:', error);
         res.json([]);
     }
 };

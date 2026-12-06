@@ -370,7 +370,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         filterLogic: 'OR',
     })
 
-    const { maxDate, selectedChannel, selectedLocation, platform: globalPlatform, selectedBrand, selectedCategory, selectedMsl, selectedSubBrand, subBrands: subBrandsContext, timeStart, timeEnd } = useContext(FilterContext)
+    const { maxDate, selectedChannel, selectedLocation, platform: globalPlatform, selectedBrand, selectedCategory, selectedAvailSubCategory, selectedMsl, selectedSubBrand, subBrands: subBrandsContext, timeStart, timeEnd } = useContext(FilterContext)
     const maxDateStr = useMemo(() => maxDate?.format('YYYY-MM-DD'), [maxDate])
 
     const [dynamicBrands, setDynamicBrands] = useState([])
@@ -657,6 +657,10 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                 if (activeCategories.length > 0) params.append('category', activeCategories.join(','));
                 if (selectedChannel && selectedChannel !== 'All') params.append('channel', selectedChannel);
                 if (selectedLocation && selectedLocation !== 'All') params.append('location', selectedLocation);
+                if (selectedAvailSubCategory && selectedAvailSubCategory !== 'All') {
+                    const sc = Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(',') : selectedAvailSubCategory;
+                    if (sc) params.append('subCategory', sc);
+                }
                 if (startDate) params.append('startDate', startDate);
                 if (endDate) params.append('endDate', endDate);
 
@@ -691,6 +695,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         selectedLocation,
         globalPlatform,
         selectedCategory,
+        selectedAvailSubCategory,
     ])
 
     // Sync with parent filters + FilterContext when modal opens
@@ -826,6 +831,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         platform: 'Platform',
         brand: 'Brand',
         category: 'Category',
+        subCategory: 'Sub-Category',
         sku: 'Sku',
     }
 
@@ -880,10 +886,10 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                 <div>
                                     <div className="flex items-center gap-2 mb-3">
                                         <span className="text-xs text-slate-500 uppercase tracking-[0.1em] font-bold">
-                                            Filter by {dimensionLabels[currentDimension]} Entities
+                                            Filter by {dimensionLabels[currentDimension] || currentDimension} Entities
                                         </span>
                                         <span className="text-[10px] text-slate-400 bg-slate-50 px-2 py-0.5 rounded-full border border-slate-100">
-                                            Viewing: {dimensionLabels[currentDimension]}
+                                            Viewing: {dimensionLabels[currentDimension] || currentDimension}
                                         </span>
                                     </div>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
