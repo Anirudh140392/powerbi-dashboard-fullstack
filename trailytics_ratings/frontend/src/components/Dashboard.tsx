@@ -538,6 +538,11 @@ const Dashboard: React.FC = () => {
                                         <VerbatimMentionsCard
                                             reviews={filteredPrestigeReviews}
                                             onMentionClick={handleMentionClick}
+                                            category={filters.productCategory || undefined}
+                                            platform={filters.platform !== 'all' ? filters.platform : undefined}
+                                            dateFrom={apiFilters.date_from as string | undefined}
+                                            dateTo={apiFilters.date_to as string | undefined}
+                                            periodMonths={filters.trendPeriodMonths || 6}
                                         />
                                     </div>
                                 </Suspense>

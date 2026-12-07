@@ -32,44 +32,144 @@ const queryChWithFallback = async (db, queryOlap, queryMl, params) => {
     }
 };
 
+async function buildPgCategoryFilter(req, companyId, category, params, startIdx) {
+    const rawCat = String(category || '').trim();
+    const normCat = rawCat.toLowerCase();
+    const isOthers = normCat === 'other' || normCat === 'others';
+
+    const pgFallbackExists = (alias, col) => {
+        if (isOthers) {
+            return `LOWER(TRIM(COALESCE(${alias}.${col}, ''))) IN ('other', 'others')`;
+        }
+        return `LOWER(TRIM(COALESCE(${alias}.${col}, ''))) = LOWER($${params.length + 1})`;
+    };
+
+    const targetDb = getTargetDb(req);
+    const olapTable = getOlapTableName(targetDb);
+    const catExpr = `multiIf(trim(lower(coalesce(nullIf(product_category, ''), category))) IN ('other', 'others'), 'Others', initcap(trim(coalesce(nullIf(product_category, ''), category))))`;
+    const mlCatExpr = `multiIf(trim(lower(category)) IN ('other', 'others'), 'Others', initcap(trim(category)))`;
+
+    const chRows = await queryChWithFallback(
+        targetDb,
+        `
+            SELECT DISTINCT lower(web_pid) AS pid, ${catExpr} AS norm_cat
+            FROM ${olapTable}
+            WHERE company_id = {companyId:String}
+              AND web_pid != ''
+              AND (category != '' OR product_category != '')
+        `,
+        `
+            SELECT DISTINCT lower(web_pid) AS pid, ${mlCatExpr} AS norm_cat
+            FROM ml_reviews
+            WHERE company_id = {companyId:String}
+              AND web_pid != ''
+              AND category != ''
+        `,
+        { companyId: String(companyId) }
+    );
+
+    if (Array.isArray(chRows) && chRows.length > 0) {
+        const targetLower = isOthers ? 'others' : normCat;
+        const matchingPids = new Set();
+        const allChPids = new Set();
+
+        for (const row of chRows) {
+            const pid = (row.pid || '').trim().toLowerCase();
+            if (!pid) continue;
+            allChPids.add(pid);
+            const rowCat = (row.norm_cat || '').trim().toLowerCase();
+            if (rowCat === targetLower) {
+                matchingPids.add(pid);
+            }
+        }
+
+        const nonMatchingPids = [];
+        for (const pid of allChPids) {
+            if (!matchingPids.has(pid)) nonMatchingPids.push(pid);
+        }
+
+        const matchIdx = startIdx;
+        const nonMatchIdx = startIdx + 1;
+        params.push(Array.from(matchingPids), nonMatchingPids);
+        const revCatCond = isOthers ? pgFallbackExists('r', 'category') : `LOWER(TRIM(COALESCE(r.category, ''))) = LOWER($${startIdx + 2})`;
+        if (!isOthers) params.push(rawCat);
+
+        return {
+            clause: `(COALESCE(LOWER(cm.web_pid), '') = ANY($${matchIdx}::text[]) OR (COALESCE(LOWER(cm.web_pid), '') <> ALL($${nonMatchIdx}::text[]) AND EXISTS (SELECT 1 FROM ratings.reviews r WHERE r.id = cm.review_id AND ${revCatCond})))`,
+            nextIdx: isOthers ? startIdx + 2 : startIdx + 3
+        };
+    }
+
+    const revCond = pgFallbackExists('r', 'category');
+    const mpCond = pgFallbackExists('mp', 'category');
+    if (!isOthers) params.push(rawCat);
+    return {
+        clause: `(
+            EXISTS (SELECT 1 FROM ratings.reviews r WHERE r.id = cm.review_id AND ${revCond})
+            OR EXISTS (
+                SELECT 1 FROM masters.products mp
+                WHERE mp.company_id = cm.company_id
+                  AND LOWER(COALESCE(NULLIF(mp.product_external_id, ''), mp.asin)) = LOWER(cm.web_pid)
+                  AND ${mpCond}
+            )
+        )`,
+        nextIdx: isOthers ? startIdx : startIdx + 1
+    };
+}
+
 export const getCompetitorMentions = async (req, res) => {
     try {
-        const { brand, platform, date_from, date_to, limit = 100 } = req.query;
+        const { brand, platform, category, date_from, date_to, period_months, limit = 100 } = req.query;
         const companyId = req.query.company_id || req.query.companyId || req.companyId;
         if (!companyId) {
             return res.status(400).json({ error: 'Company ID required' });
         }
         const params = [String(companyId)];
-        const where = ['company_id = $1'];
+        const where = ['cm.company_id = $1'];
         let idx = 2;
 
-        if (brand)     { where.push(`LOWER(brand) = LOWER($${idx++})`); params.push(brand); }
-        if (platform)  { where.push(`LOWER(platform) = LOWER($${idx++})`); params.push(platform); }
-        if (date_from) { where.push(`review_date >= $${idx++}`); params.push(date_from); }
-        if (date_to)   { where.push(`review_date <= $${idx++}`); params.push(date_to); }
-        if (!date_from && !date_to) { where.push(`review_date >= (CURRENT_DATE - INTERVAL '6 months')`); }
+        if (brand && String(brand).trim().toLowerCase() !== 'all') {
+            where.push(`LOWER(cm.brand) = LOWER($${idx++})`);
+            params.push(String(brand).trim());
+        }
+        if (platform && String(platform).trim().toLowerCase() !== 'all') {
+            where.push(`LOWER(cm.platform) = LOWER($${idx++})`);
+            params.push(String(platform).trim());
+        }
+        if (category && String(category).trim().toLowerCase() !== 'all') {
+            const catFilter = await buildPgCategoryFilter(req, companyId, category, params, idx);
+            where.push(catFilter.clause);
+            idx = catFilter.nextIdx;
+        }
+        if (date_from) { where.push(`cm.review_date >= $${idx++}`); params.push(date_from); }
+        if (date_to)   { where.push(`cm.review_date <= $${idx++}`); params.push(date_to); }
+        if (!date_from && !date_to) {
+            const safeMonths = Math.max(1, Math.min(parseInt(period_months, 10) || 6, 24));
+            where.push(`cm.review_date >= (CURRENT_DATE - ($${idx++} * INTERVAL '1 month'))`);
+            params.push(safeMonths);
+        }
 
         const whereSql = where.join(' AND ');
         const targetLimit = Math.min(parseInt(limit, 10) || 100, 500);
 
         const [aggRes, sampleRes] = await Promise.all([
             pool.query(`
-                SELECT LOWER(brand) AS brand,
-                       COUNT(DISTINCT review_id) AS total,
-                       COUNT(DISTINCT review_id) FILTER (WHERE is_favorable) AS favorable,
-                       COUNT(DISTINCT review_id) FILTER (WHERE sentiment = 'Negative' AND NOT is_favorable) AS unfavorable,
-                       COUNT(DISTINCT review_id) FILTER (WHERE NOT is_favorable AND sentiment <> 'Negative') AS neutral
-                FROM ratings.competitor_mentions
+                SELECT LOWER(cm.brand) AS brand,
+                       COUNT(DISTINCT cm.review_id) AS total,
+                       COUNT(DISTINCT cm.review_id) FILTER (WHERE cm.is_favorable) AS favorable,
+                       COUNT(DISTINCT cm.review_id) FILTER (WHERE cm.sentiment = 'Negative' AND NOT cm.is_favorable) AS unfavorable,
+                       COUNT(DISTINCT cm.review_id) FILTER (WHERE NOT cm.is_favorable AND cm.sentiment <> 'Negative') AS neutral
+                FROM ratings.competitor_mentions cm
                 WHERE ${whereSql}
-                GROUP BY LOWER(brand)
+                GROUP BY LOWER(cm.brand)
                 ORDER BY total DESC
             `, params),
             pool.query(`
-                SELECT id, review_id, web_pid, platform, brand, context, sentiment,
-                       is_favorable, review_date, review_rating, scanned_at
-                FROM ratings.competitor_mentions
+                SELECT cm.id, cm.review_id, cm.web_pid, cm.platform, cm.brand, cm.context, cm.sentiment,
+                       cm.is_favorable, cm.review_date, cm.review_rating, cm.scanned_at
+                FROM ratings.competitor_mentions cm
                 WHERE ${whereSql}
-                ORDER BY review_date DESC NULLS LAST, id DESC
+                ORDER BY cm.review_date DESC NULLS LAST, cm.id DESC
                 LIMIT $${idx}
             `, [...params, targetLimit]),
         ]);

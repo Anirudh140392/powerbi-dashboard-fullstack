@@ -748,7 +748,9 @@ function MatrixVariant({ dynamicKey, data, title, titleAction, showPagination = 
     Promise.all(
       FILTER_SECTIONS.map(async (section) => {
         try {
-          const res = await fetch(`${filterApiUrl}?filterType=${section.apiType}`, {
+          const separator = filterApiUrl.includes('?') ? '&' : '?';
+          const extraParams = section.extraParams ? `&${section.extraParams}` : '';
+          const res = await fetch(`${filterApiUrl}${separator}filterType=${section.apiType}${extraParams}`, {
             headers: { Authorization: `Bearer ${token}` }
           });
           if (!res.ok) return { ...section, options: [] };
@@ -916,6 +918,8 @@ function MatrixVariant({ dynamicKey, data, title, titleAction, showPagination = 
       relevantFilter = appliedSectionValues.categories;
     } else if (titleLower === 'city') {
       relevantFilter = appliedSectionValues.cities;
+    } else if (titleLower === 'sub-category' || titleLower === 'subcategory' || titleLower === 'sub_category') {
+      relevantFilter = appliedSectionValues.subCategories;
     }
 
     // Apply only the relevant column filter

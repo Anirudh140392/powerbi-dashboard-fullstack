@@ -1,9 +1,77 @@
+import os
 import re
 import math
 from typing import Optional, Tuple, Dict, Any
 
 DEFAULT_ABS_TOL = 0.01
 DEFAULT_REL_TOL = 0.001  # 0.1%
+
+_TENANT_CONFIG_PATH = os.path.abspath(
+    os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "src", "utils", "tenantConfig.js")
+)
+_CACHED_PRESTIGE_PM_TOKENS = None
+
+
+def _load_prestige_pm_tokens() -> set:
+    global _CACHED_PRESTIGE_PM_TOKENS
+    if _CACHED_PRESTIGE_PM_TOKENS is not None:
+        return _CACHED_PRESTIGE_PM_TOKENS
+    tokens = set()
+    try:
+        with open(_TENANT_CONFIG_PATH, "r", encoding="utf-8") as f:
+            src = f.read()
+        m = re.search(r"const\s+PM_METRICS\s*=\s*\[(.*?)\];", src, re.S)
+        if m:
+            tokens.update(re.findall(r"'([^']+)'|\"([^\"]+)\"", m.group(1)))
+            tokens = {t[0] or t[1] for t in tokens if (t[0] or t[1])}
+    except Exception:
+        pass
+    if not tokens:
+        tokens = {
+            "inorgsales", "inorganicsales", "inorganic", "roas", "roasx", "roasnew",
+            "tacos", "conversion", "cvr", "cpm", "cpc", "adsales", "impressions",
+            "clicks", "ctr", "atc", "adunits", "adquantitysold", "aov",
+            "bmi", "bmisalesratio", "bmisales",
+        }
+    _CACHED_PRESTIGE_PM_TOKENS = tokens
+    return tokens
+
+
+def is_kpi_hidden_for_client(client: Optional[str], kpi_key: str, kpi_label: str = "") -> bool:
+    """
+    Mirrors frontend/src/utils/tenantConfig.js dynamically so modules skip KPIs
+    that are intentionally hidden in a tenant's workspace UI (e.g. DOI / WatchTower
+    commercial columns for Prestige). Returns False for all unrestricted clients.
+    """
+    if not client or "prestige" not in str(client).lower().strip():
+        return False
+
+    pm_tokens = _load_prestige_pm_tokens()
+    for candidate in (kpi_key, kpi_label):
+        if not candidate:
+            continue
+        norm = re.sub(r"[^a-z0-9]", "", str(candidate).lower())
+        if not norm:
+            continue
+        if "offtake" in norm or norm in ("quantitysold", "qtysold"):
+            return True
+        if "spend" in norm or norm in ("spend", "adspend", "promospends", "promospend"):
+            return True
+        if "marketshare" in norm or norm in ("mktshare", "mwmarketshare", "mlmarketshare", "estmktshare"):
+            return True
+        if "impressions" in norm or "adsales" in norm:
+            return True
+        if "categorysize" in norm or norm in ("catsize", "estcatshare"):
+            return True
+        if norm in ("wtdiscount", "weighteddiscount", "wtdisc") or "weighteddiscount" in norm:
+            return True
+        if norm == "overallsov":
+            return True
+        if norm in ("doi", "doidays", "daysofinventory", "daysinventory", "daysofinventorydoi") or norm.endswith("doi") or "daysofinventory" in norm:
+            return True
+        if norm in pm_tokens and "roas" not in norm and "ctr" not in norm:
+            return True
+    return False
 
 
 def normalize_ui_text(raw_text: Optional[str], target_unit: Optional[str] = None) -> Tuple[Optional[float], int]:

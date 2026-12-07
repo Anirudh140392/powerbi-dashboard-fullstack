@@ -32,7 +32,7 @@ const getDayWiseFontColor = (value, min = 30, max = 60) => {
 // ========================================
 
 function DateWiseDrilldownTable() {
-    const { platform: globalPlatform, selectedBrand, selectedCategory } = useContext(FilterContext)
+    const { platform: globalPlatform, selectedBrand, selectedCategory, selectedAvailSubCategory } = useContext(FilterContext)
     const [expandedBrands, setExpandedBrands] = useState([])
     const [expandedSkus, setExpandedSkus] = useState([]) // Track which SKUs are expanded
     const [dayRange, setDayRange] = useState(7)
@@ -177,6 +177,9 @@ function DateWiseDrilldownTable() {
                 if (selectedCategory && selectedCategory !== 'All') {
                     params.append('category', selectedCategory);
                 }
+                if (selectedAvailSubCategory && selectedAvailSubCategory !== 'All') {
+                    params.append('subCategory', Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(',') : selectedAvailSubCategory);
+                }
                 if (selectedBrand && selectedBrand !== 'All') {
                     params.append('brand', selectedBrand);
                 }
@@ -217,7 +220,7 @@ function DateWiseDrilldownTable() {
             }
         };
         fetchData();
-    }, [dayRange, metricType, appliedFilters, globalPlatform, selectedCategory, selectedBrand, retryCount]);
+    }, [dayRange, metricType, appliedFilters, globalPlatform, selectedCategory, selectedAvailSubCategory, selectedBrand, retryCount]);
 
     // Helper for options
     const filterOptions = useMemo(() => {

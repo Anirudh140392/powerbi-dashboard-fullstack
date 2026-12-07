@@ -95,6 +95,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
   const filterStartDate = initialFilters?.startDate;
   const filterEndDate = initialFilters?.endDate;
   const filterMonths = initialFilters?.months;
+  const initCatsKey = JSON.stringify((initialFilters?.categories || []).filter((c) => c && c !== "All"));
 
   useEffect(() => {
     if (open) {
@@ -107,40 +108,116 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
         setDateRange(filterMonths === 3 ? "3M" : filterMonths === 6 ? "6M" : "1M");
       }
 
-      // Apply the category carried from the parent drawer/competition filters
-      const nextCats = initialFilters?.categories || [];
-      const same =
-        selectedCategories.length === nextCats.length &&
-        nextCats.every((c, i) => selectedCategories[i] === c);
-      if (!same) setSelectedCategories(nextCats);
+      // Apply the category carried from the parent drawer/competition filters only when opening or parent filter changes
+      const nextCats = (initialFilters?.categories || []).filter((c) => c && c !== "All");
+      setSelectedCategories(nextCats);
     }
-  }, [open, initialLevel, filterStartDate, filterEndDate, filterMonths, initialFilters?.categories, selectedCategories]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialLevel, filterStartDate, filterEndDate, filterMonths, initCatsKey]);
 
-  // Fetch filter options when modal opens
+  // Fetch initial filter options when modal opens (and platforms for Prestige)
   useEffect(() => {
     if (!open) return;
 
-    Promise.all([
-      axiosInstance.get("/watchtower/competition-filter-options"),
-      axiosInstance.get("/watchtower/pdp-platforms")
-    ])
-      .then(([compRes, platRes]) => {
-        const optData = compRes.data || {};
-        const platList = Array.isArray(platRes.data) && platRes.data.length > 0 
-          ? platRes.data 
-          : ["Blinkit", "Instamart", "Zepto"];
+    let ignore = false;
+    const loadInitialOptions = async () => {
+      try {
+        if (!isPrestige) {
+          const [compRes, platRes] = await Promise.all([
+            axiosInstance.get("/watchtower/competition-filter-options"),
+            axiosInstance.get("/watchtower/pdp-platforms")
+          ]);
+          if (ignore) return;
+          const optData = compRes.data || {};
+          const platList = Array.isArray(platRes.data) && platRes.data.length > 0
+            ? platRes.data
+            : ["Blinkit", "Instamart", "Zepto"];
 
-        setFilterOptions({
-          platforms: platList,
-          brands: optData.brands || [],
-          categories: optData.categories || [],
-          locations: (optData.locations || []).filter(l => l !== "All India")
+          setFilterOptions({
+            platforms: platList,
+            brands: optData.brands || [],
+            categories: optData.categories || [],
+            locations: (optData.locations || []).filter(l => l !== "All India")
+          });
+        } else {
+          const platRes = await axiosInstance.get("/watchtower/pdp-platforms");
+          if (ignore) return;
+          const platList = Array.isArray(platRes.data) && platRes.data.length > 0
+            ? platRes.data
+            : ["Blinkit", "Instamart", "Zepto"];
+          setFilterOptions(prev => ({ ...prev, platforms: platList }));
+        }
+      } catch (err) {
+        if (!ignore) {
+          console.error("[CrossPlatformMatrixModal] Error loading filter options:", err);
+        }
+      }
+    };
+
+    loadInitialOptions();
+    return () => { ignore = true; };
+  }, [open, isPrestige]);
+
+  // Prestige only: cascade DB options when Brand / Platform / Category / Location selections change
+  useEffect(() => {
+    if (!open || !isPrestige) return;
+
+    let ignore = false;
+    const loadPrestigeCascadingOptions = async () => {
+      try {
+        const compRes = await axiosInstance.post("/watchtower/competition-filter-options", {
+          platform: selectedPlatforms.length > 0 ? selectedPlatforms : "All",
+          brand: selectedBrands.length > 0 ? selectedBrands : "All",
+          category: selectedCategories.length > 0 ? selectedCategories : "All",
+          location: selectedLocations.length > 0 ? selectedLocations : "All"
         });
-      })
-      .catch((err) => {
-        console.error("[CrossPlatformMatrixModal] Error loading filter options:", err);
-      });
-  }, [open]);
+        if (ignore) return;
+
+        const optData = compRes.data || {};
+        const nextBrands = optData.brands || [];
+        const nextCategories = optData.categories || [];
+        const nextLocations = (optData.locations || []).filter(l => l && l !== "All India");
+
+        const validCatSet = new Set(nextCategories.map(c => String(c).trim().toLowerCase()));
+        const prunedCats = selectedCategories.filter(c => validCatSet.has(String(c).trim().toLowerCase()));
+        const catsWerePruned = prunedCats.length !== selectedCategories.length;
+
+        const validLocSet = new Set(nextLocations.map(l => String(l).trim().toLowerCase()));
+        const prunedLocs = selectedLocations.filter(l => validLocSet.has(String(l).trim().toLowerCase()));
+        const locsWerePruned = prunedLocs.length !== selectedLocations.length;
+
+        // Resolve single-dimension invalidation first so an incompatible Location does not wipe a valid Category (and vice versa)
+        if (catsWerePruned && locsWerePruned) {
+          if (nextCategories.length === 0 && nextLocations.length > 0) {
+            setSelectedLocations(prunedLocs);
+          } else if (nextLocations.length === 0 && nextCategories.length > 0) {
+            setSelectedCategories(prunedCats);
+          } else {
+            setSelectedCategories(prunedCats);
+            setSelectedLocations(prunedLocs);
+          }
+        } else if (catsWerePruned) {
+          setSelectedCategories(prunedCats);
+        } else if (locsWerePruned) {
+          setSelectedLocations(prunedLocs);
+        }
+
+        setFilterOptions(prev => ({
+          ...prev,
+          brands: nextBrands,
+          categories: locsWerePruned && nextCategories.length === 0 ? prev.categories : nextCategories,
+          locations: catsWerePruned && nextLocations.length === 0 ? prev.locations : nextLocations
+        }));
+      } catch (err) {
+        if (!ignore) {
+          console.error("[CrossPlatformMatrixModal] Error loading Prestige cascading filter options:", err);
+        }
+      }
+    };
+
+    loadPrestigeCascadingOptions();
+    return () => { ignore = true; };
+  }, [open, isPrestige, selectedPlatforms, selectedBrands, selectedCategories, selectedLocations]);
 
   // Fetch Matrix Data
   const fetchMatrix = useCallback(async () => {

@@ -68,9 +68,22 @@ async function getPricingSource() {
         // rb_sku_platform might not exist in some DBs
     }
 
-    const skuPlatformJoin = hasSkuPlatform && skuPlatformWebPidCol
-        ? `LEFT JOIN rb_sku_platform s ON lower(toString(p.${webPidCol})) = lower(toString(s.${skuPlatformWebPidCol}))`
-        : '';
+    const skuPlatformJoin = (() => {
+        if (!hasSkuPlatform || !skuPlatformWebPidCol) return '';
+        const aggSelects = [`lower(toString(rsp.${skuPlatformWebPidCol})) AS _l_web_pid`];
+        if (skuPlatformGramCol) {
+            aggSelects.push(`any(rsp.${skuPlatformGramCol}) AS ${skuPlatformGramCol}`);
+        }
+        ['image_url', 'page_url', 'platform_name'].forEach((col) => {
+            if (columnExists(skuPlatformCols, col)) {
+                aggSelects.push(`any(rsp.${resolveColumn(skuPlatformCols, col)}) AS ${col}`);
+            }
+        });
+        if (columnExists(skuPlatformCols, 'web_pid')) {
+            aggSelects.push(`any(rsp.${skuPlatformWebPidCol}) AS _s_web_pid`);
+        }
+        return `LEFT JOIN (SELECT ${aggSelects.join(', ')} FROM rb_sku_platform AS rsp GROUP BY _l_web_pid) s ON lower(toString(p.${webPidCol})) = s._l_web_pid`;
+    })();
 
     const hasWeight = columnExists(cols, 'Weight');
     const rawGrammageSql = hasSkuPlatform && skuPlatformGramCol
@@ -1172,7 +1185,6 @@ const getDimensionOverview = async (filters = {}) => {
             const channel = filters.channel || null;
 
             let whereConditions = [
-                `${f.wSellingPrice} > 0`,
                 `p.${f.brand} IS NOT NULL`,
                 `p.${f.brand} != ''`
             ];
@@ -1250,7 +1262,7 @@ const getDimensionOverview = async (filters = {}) => {
                         platformNameExpr = `any(s.platform_name) AS platform_name`;
                     }
                     if (src.skuPlatformCols && columnExists(src.skuPlatformCols, 'web_pid')) {
-                        webPidExpr = `any(s.web_pid) AS web_pid`;
+                        webPidExpr = `any(s._s_web_pid) AS web_pid`;
                     }
                 }
             } else if (isPlatform) {
@@ -1279,10 +1291,11 @@ const getDimensionOverview = async (filters = {}) => {
                     -- Current metrics (Subject Brands)
                     AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' 
                              AND ${f.wMrp} > 0 
+                             AND ${f.wSellingPrice} > 0
                              AND ${brandCondition}
                         THEN ${f.wMrp} 
                         ELSE NULL END) AS MRP,
-                    (SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 AND ${brandCondition} THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 AND ${brandCondition} THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 AND ${brandCondition} THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS Discount,
+                    (SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 AND ${f.wSellingPrice} > 0 AND ${brandCondition} THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 AND ${f.wSellingPrice} > 0 AND ${brandCondition} THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 AND ${f.wSellingPrice} > 0 AND ${brandCondition} THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS Discount,
                     -- PPU (Price Per Unit) = Offtakes Sales / quantity Sold
                     SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${brandCondition} THEN ${f.wSales} ELSE 0 END) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${brandCondition} THEN ${f.wQtySold} ELSE 0 END), 0) AS PPU,
                     -- PPG (Price Per Gram) = Price / Weight (gram or ml)
@@ -1290,6 +1303,7 @@ const getDimensionOverview = async (filters = {}) => {
                         THEN ${f.wSellingPrice} / ${f.weightGramExpr}
                         ELSE NULL END) AS PPG,
                     AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' 
+                             AND ${f.wSellingPrice} > 0
                              AND ${f.wPpu} > 0 
                              AND ${brandCondition}
                         THEN ${f.wPpu} 
@@ -1297,9 +1311,9 @@ const getDimensionOverview = async (filters = {}) => {
                     
                     -- ✅ NEW RPI Logic: Our Brand SP / Competition Brand SP
                     (
-                        AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${brandCondition} THEN ${f.wSellingPrice} ELSE NULL END)
+                        AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wSellingPrice} > 0 AND ${brandCondition} THEN ${f.wSellingPrice} ELSE NULL END)
                         /
-                        NULLIF(AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND p.${f.compFlag} = '1' THEN ${f.wSellingPrice} ELSE NULL END), 0)
+                        NULLIF(AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wSellingPrice} > 0 AND p.${f.compFlag} = '1' THEN ${f.wSellingPrice} ELSE NULL END), 0)
                     ) AS RPI,
                     
                     AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' 
@@ -1316,15 +1330,17 @@ const getDimensionOverview = async (filters = {}) => {
                     -- Previous metrics for change
                     AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' 
                              AND ${f.wMrp} > 0 
+                             AND ${f.wSellingPrice} > 0
                              AND ${brandCondition}
                         THEN ${f.wMrp} 
                         ELSE NULL END) AS mrp_prev,
-                    (SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 AND ${brandCondition} THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 AND ${brandCondition} THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 AND ${brandCondition} THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS discount_prev,
+                    (SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 AND ${f.wSellingPrice} > 0 AND ${brandCondition} THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 AND ${f.wSellingPrice} > 0 AND ${brandCondition} THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 AND ${f.wSellingPrice} > 0 AND ${brandCondition} THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS discount_prev,
                     SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${brandCondition} THEN ${f.wSales} ELSE 0 END) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${brandCondition} THEN ${f.wQtySold} ELSE 0 END), 0) AS ppu_prev,
                     AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${brandCondition} AND ${f.wSellingPrice} > 0 AND ${f.weightGramExpr} > 0
                         THEN ${f.wSellingPrice} / ${f.weightGramExpr}
                         ELSE NULL END) AS ppg_prev,
                     AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' 
+                             AND ${f.wSellingPrice} > 0
                              AND ${f.wPpu} > 0 
                              AND ${brandCondition}
                         THEN ${f.wPpu} 
@@ -1332,9 +1348,9 @@ const getDimensionOverview = async (filters = {}) => {
                     
                     -- ✅ NEW RPI Logic (Previous Period)
                     (
-                        AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${brandCondition} THEN ${f.wSellingPrice} ELSE NULL END)
+                        AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wSellingPrice} > 0 AND ${brandCondition} THEN ${f.wSellingPrice} ELSE NULL END)
                         /
-                        NULLIF(AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND p.${f.compFlag} = '1' THEN ${f.wSellingPrice} ELSE NULL END), 0)
+                        NULLIF(AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wSellingPrice} > 0 AND p.${f.compFlag} = '1' THEN ${f.wSellingPrice} ELSE NULL END), 0)
                     ) AS rpi_prev,
                     
                     AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' 
@@ -1352,7 +1368,7 @@ const getDimensionOverview = async (filters = {}) => {
                 WHERE p.${f.date} BETWEEN '${compareStartDate}' AND '${endDate}'
                   AND ${whereClause}
                 GROUP BY dimension
-                HAVING countIf(p.${f.compFlag} = '0') > 0
+                HAVING countIf(p.${f.compFlag} = '0' AND (${f.wSellingPrice} > 0 OR (${f.wSales} > 0 AND ${f.wQtySold} > 0))) > 0
                 ORDER BY Discount DESC
             `;
 

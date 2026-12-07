@@ -26,7 +26,7 @@ from ..step3_selenium import (
     show_live_step_banner,
 )
 
-RATINGS_BACKEND_URL = os.getenv("VITE_RATINGS_API_URL") or os.getenv("RATINGS_API_URL") or "http://127.0.0.1:3001"
+RATINGS_BACKEND_URL = (os.getenv("RATINGS_API_URL") or os.getenv("VITE_RATINGS_API_URL") or "http://127.0.0.1:3001").rstrip("/")
 
 SUPPORTED_CLIENTS = {"prestige", "danone", "drl"}
 
