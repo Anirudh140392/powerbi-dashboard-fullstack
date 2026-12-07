@@ -206,7 +206,6 @@ export default function InsightsPricingView({ loading = false }) {
         selectedBrand,
         selectedLocation,
         selectedCategory,
-        selectedAvailSubCategory,
         selectedChannel,
         timeStart,
         timeEnd,
@@ -214,7 +213,6 @@ export default function InsightsPricingView({ loading = false }) {
         compareEnd,
         datesInitialized,
         selectedMsl,
-        selectedSubBrand,
         selectedProductType,
     } = useContext(FilterContext);
 
@@ -263,14 +261,6 @@ export default function InsightsPricingView({ loading = false }) {
                     params.product_type = toStr(selectedProductType);
                 }
 
-                if (hasMslFilter(selectedAvailSubCategory)) {
-                    params.subCategory = toStr(selectedAvailSubCategory);
-                }
-
-                if (hasMslFilter(selectedSubBrand)) {
-                    params.subBrand = toStr(selectedSubBrand);
-                }
-
                 console.log("[InsightsPricingView] Fetching Insights with params:", params);
                 const response = await axiosInstance.get('/pricing-analysis/insights', { params });
 
@@ -288,7 +278,7 @@ export default function InsightsPricingView({ loading = false }) {
         };
 
         fetchInsights();
-    }, [timeStart, timeEnd, compareStart, compareEnd, datesInitialized, globalPlatform, selectedLocation, selectedCategory, selectedAvailSubCategory, selectedChannel, selectedBrand, selectedSubBrand, selectedMsl, selectedProductType]);
+    }, [timeStart, timeEnd, compareStart, compareEnd, datesInitialized, globalPlatform, selectedLocation, selectedCategory, selectedChannel, selectedBrand, selectedMsl, selectedProductType]);
 
     const data = useMemo(() => insightsData[activeTab] || [], [activeTab, insightsData]);
 

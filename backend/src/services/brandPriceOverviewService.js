@@ -6,8 +6,6 @@
 
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
-import { getTableColumns } from '../utils/schemaHelper.js';
-import { buildSubCategoryCondition } from './pricingAnalysisService.js';
 
 // Helper to escape string for SQL
 const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -77,10 +75,6 @@ async function getBrandPriceOverview(filters = {}) {
             productTypeFilter = `AND lower(trim(BOTH '\t\n ' FROM toString(p.Product_type))) IN (${escaped})`;
         }
 
-        const pdpCols = await getTableColumns('rb_pdp_olap');
-        const subCatCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, 'p.');
-        const subCategoryFilter = subCatCond ? `AND ${subCatCond}` : '';
-
         // OPTIMIZED SQL query - removed trend calculation for speed
         // Uses INNER JOIN instead of LEFT JOIN for better performance
         const query = `
@@ -104,7 +98,6 @@ async function getBrandPriceOverview(filters = {}) {
               ${platformFilter}
               ${mslFilter}
               ${productTypeFilter}
-              ${subCategoryFilter}
             GROUP BY p.Brand, p.Platform, gram_size
             ORDER BY p.Brand, p.Platform
             LIMIT 500
