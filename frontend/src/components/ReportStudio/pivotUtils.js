@@ -21,7 +21,7 @@ export const PIVOT_AREAS = [
     { id: "values", label: "Values" },
 ];
 
-export const AGGREGATIONS = { sum: "Sum", avg: "Avg", min: "Min", max: "Max", count: "Count" };
+export const AGGREGATIONS = { share: "Share", sum: "Sum", avg: "Avg", min: "Min", max: "Max", count: "Count" };
 
 export const DATE_GRAINS = { day: "Day", week: "Week", period: "Period", month: "Month" };
 
@@ -47,15 +47,16 @@ const defaultArea = (field) => {
 };
 
 /** Ratios and averages can't be summed across rows, so Sum is offered only for additive KPIs. */
-export const aggregationOptions = (field) => Object.keys(AGGREGATIONS).filter((agg) => agg !== "sum" || field.additive);
+export const aggregationOptions = (field) => ["sos", "ad_sov", "organic_sov"].includes(field.key) ? ["share"] : Object.keys(AGGREGATIONS).filter((agg) => agg !== "share" && (agg !== "sum" || field.additive));
 
 export const getAggregation = (field, aggregations) => {
+    if (aggregationOptions(field)[0] === "share") return "share";
     const agg = aggregations[field.key];
     if (agg && aggregationOptions(field).includes(agg)) return agg;
     return field.additive ? "sum" : "avg";
 };
 
-export const valueLabel = (field, agg) => `${AGGREGATIONS[agg]} of ${field.label}`;
+export const valueLabel = (field, agg) => agg === "share" ? field.label : `${AGGREGATIONS[agg]} of ${field.label}`;
 
 /**
  * Places every report field in exactly one area: where the user put it, else in
@@ -108,6 +109,18 @@ const makeReader = (field, grain, spans) => {
     if (field.type === "date") {
         const buckets = new Map();
         return (row) => {
+            if (layout.values[vi].agg === "share") {
+                const numerator = Number(row[`__num_${field.key}`]);
+                const denominator = Number(row[`__den_${field.key}`]);
+                const context = row[`__ctx_${field.key}`];
+                if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || !context) return;
+                for (const acc of [isCurrent && leaf.accs[vi], isPrevious && leaf.prevAccs[vi]].filter(Boolean)) {
+                    acc.numerator += numerator;
+                    acc.denominators.set(context, denominator);
+                    acc.count += 1;
+                }
+                return;
+            }
             const value = row[field.key];
             let bucket = buckets.get(value);
             if (bucket === undefined) {
@@ -172,9 +185,11 @@ export const heatmapStyle = ({ field, agg }, value, range) => {
 
 // ── Aggregation ──
 
-const newAcc = () => ({ sum: 0, count: 0, min: Infinity, max: -Infinity });
+const newAcc = () => ({ sum: 0, count: 0, min: Infinity, max: -Infinity, numerator: 0, denominators: new Map() });
 
 const mergeAcc = (into, from) => {
+    into.numerator += from.numerator;
+    for (const [key, value] of from.denominators) into.denominators.set(key, value);
     into.sum += from.sum;
     into.count += from.count;
     into.min = Math.min(into.min, from.min);
@@ -192,6 +207,10 @@ const mergeCell = (cells, key, incoming) => {
 
 const finalize = (acc, agg) => {
     if (!acc?.count) return null;
+    if (agg === "share") {
+        const denominator = [...acc.denominators.values()].reduce((sum, value) => sum + value, 0);
+        return denominator > 0 ? acc.numerator / denominator * 100 : null;
+    }
     if (agg === "sum") return acc.sum;
     if (agg === "avg") return acc.sum / acc.count;
     if (agg === "min") return acc.min;
@@ -390,6 +409,18 @@ export const buildPivot = (report, fields, config) => {
         }
         if (isCurrent) leaf.hasCurrent = true;
         layout.values.forEach(({ field }, vi) => {
+            if (layout.values[vi].agg === "share") {
+                const numerator = Number(row[`__num_${field.key}`]);
+                const denominator = Number(row[`__den_${field.key}`]);
+                const context = row[`__ctx_${field.key}`];
+                if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || !context) return;
+                for (const acc of [isCurrent && leaf.accs[vi], isPrevious && leaf.prevAccs[vi]].filter(Boolean)) {
+                    acc.numerator += numerator;
+                    acc.denominators.set(context, denominator);
+                    acc.count += 1;
+                }
+                return;
+            }
             const value = row[field.key];
             if (typeof value !== "number" || !Number.isFinite(value)) return;
             if (isCurrent) {
@@ -582,7 +613,7 @@ export const buildPivot = (report, fields, config) => {
 const csvNumber = (value) => (value === null ? "" : Math.round(value * 100) / 100);
 
 const csvValueLabel = ({ field, agg }) =>
-    agg === "count" ? valueLabel(field, agg) : `${AGGREGATIONS[agg]} of ${columnHeaderLabel(field)}`;
+    agg === "share" ? columnHeaderLabel(field) : agg === "count" ? valueLabel(field, agg) : `${AGGREGATIONS[agg]} of ${columnHeaderLabel(field)}`;
 
 /**
  * The pivot as CSV, in tabular form: one column per row dimension with labels

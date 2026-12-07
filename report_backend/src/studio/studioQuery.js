@@ -203,6 +203,12 @@ function sourceSubquery(plan, { keyDims, kpiKeys }) {
         if (kindOf(k) === 'context') return `${contextDen(k)} AS ${kpiAlias(k)}`;
         return kpiAlias(k);
     });
+    // Preserve counts and the denominator identity for weighted pivot totals.
+    for (const k of kpiKeys.filter(k => ['sos', 'ad_sov', 'organic_sov'].includes(k))) {
+        values.push(plan.kpis[k]
+            ? `n_${k} AS num_${k}, ${contextDen(k)} AS den_${k}, toJSONString(tuple(${contextKeys.join(', ')})) AS ctx_${k}`
+            : `${NULL_FLOAT} AS num_${k}, ${NULL_FLOAT} AS den_${k}, '' AS ctx_${k}`);
+    }
     const outer = `SELECT ${[...keyNames, ...values].join(', ')}${plan.ownRows ? ', own_rows' : ''} FROM (${inner})`;
 
     // Grouped by an item dimension, competitor rows were only kept for the denominators.
@@ -245,9 +251,11 @@ export async function buildStudioQuery(request, { csv = false } = {}) {
 
     const keyNames = [keyAlias(DATE_KEY), ...keyDims.map(keyAlias)];
     const subqueries = sourcePlans.map((p) => sourceSubquery(p, plan));
+    const shareKeys = kpiKeys.filter(k => ['sos', 'ad_sov', 'organic_sov'].includes(k));
+    const countAliases = shareKeys.flatMap(k => [`num_${k}`, `den_${k}`, `ctx_${k}`]);
     const combined = subqueries.length === 1
         ? subqueries[0]
-        : `SELECT ${[...keyNames, ...kpiKeys.map((k) => `max(${kpiAlias(k)}) AS ${kpiAlias(k)}`)].join(', ')}
+        : `SELECT ${[...keyNames, ...kpiKeys.map((k) => `max(${kpiAlias(k)}) AS ${kpiAlias(k)}`), ...countAliases.map(k => `max(${k}) AS ${k}`)].join(', ')}
             FROM (${subqueries.join('\nUNION ALL\n')})
             GROUP BY ${keyNames.join(', ')}`;
 
@@ -259,6 +267,7 @@ export async function buildStudioQuery(request, { csv = false } = {}) {
         return `${displayExpr(key, keyDims)} ${as}`;
     });
 
+    if (!csv) select.push(...countAliases.map(k => `${k} AS __${k}`));
     const sql = `SELECT ${select.join(', ')}
         FROM (${combined})
         ORDER BY ${keyNames.join(', ')}`;
