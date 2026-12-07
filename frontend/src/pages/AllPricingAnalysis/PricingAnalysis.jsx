@@ -19,6 +19,8 @@ export default function PricingAnalysis() {
     setTimeEnd,
     selectedCategory,
     setSelectedCategory,
+    selectedAvailSubCategory,
+    setSelectedAvailSubCategory,
     compareStart,
     compareEnd,
     selectedChannel,
@@ -41,6 +43,7 @@ export default function PricingAnalysis() {
     subBrand: selectedSubBrand || "All",
     location: selectedLocation || "All",
     category: selectedCategory || "All",
+    subCategory: selectedAvailSubCategory || "All",
     zones: selectedZone || "All",
     channel: (selectedChannel && selectedChannel !== "All") ? selectedChannel : "Ecommerce",
     msl: selectedMsl || "All",
@@ -67,6 +70,9 @@ export default function PricingAnalysis() {
     }
     if (newFilters.category && newFilters.category !== selectedCategory) {
       setSelectedCategory(newFilters.category);
+    }
+    if (newFilters.subCategory !== undefined && newFilters.subCategory !== selectedAvailSubCategory) {
+      setSelectedAvailSubCategory(newFilters.subCategory);
     }
     if (newFilters.subBrand !== undefined && newFilters.subBrand !== selectedSubBrand) {
       setSelectedSubBrand(newFilters.subBrand);
@@ -97,6 +103,7 @@ export default function PricingAnalysis() {
       subBrand: selectedSubBrand || prev.subBrand,
       location: selectedLocation || prev.location,
       category: selectedCategory || prev.category,
+      subCategory: selectedAvailSubCategory || prev.subCategory,
       zones: selectedZone || prev.zones,
       channel: selectedChannel || prev.channel,
       msl: selectedMsl || prev.msl,
@@ -107,7 +114,7 @@ export default function PricingAnalysis() {
       compareStartDate: compareStart ? compareStart.format('YYYY-MM-DD') : null,
       compareEndDate: compareEnd ? compareEnd.format('YYYY-MM-DD') : null
     }));
-  }, [platform, selectedBrand, selectedSubBrand, selectedLocation, selectedCategory, timeStart, timeEnd, compareStart, compareEnd, selectedZone, selectedChannel, selectedMsl, selectedSapCode, selectedProductType]);
+  }, [platform, selectedBrand, selectedSubBrand, selectedLocation, selectedCategory, selectedAvailSubCategory, timeStart, timeEnd, compareStart, compareEnd, selectedZone, selectedChannel, selectedMsl, selectedSapCode, selectedProductType]);
 
   // Ensure default channel is selected on mount/hard refresh if currently 'All'
   useEffect(() => {

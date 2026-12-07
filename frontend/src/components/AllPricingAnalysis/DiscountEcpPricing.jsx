@@ -16,7 +16,7 @@ const DiscountEcpPricing = ({
     timeStart,
     timeEnd
 }) => {
-    const { selectedProductType } = React.useContext(FilterContext) || {};
+    const { selectedProductType, selectedAvailSubCategory } = React.useContext(FilterContext) || {};
     const [apiData, setApiData] = useState([])
     const [brandDataMap, setBrandDataMap] = useState({}) // category -> brands array
     const [loading, setLoading] = useState(false)
@@ -60,6 +60,10 @@ const DiscountEcpPricing = ({
                 params.productType = pt;
                 params.product_type = pt;
             }
+            if (selectedAvailSubCategory && selectedAvailSubCategory !== 'All') {
+                const sc = Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(',') : selectedAvailSubCategory;
+                if (sc) params.subCategory = sc;
+            }
 
             console.log("[DiscountEcpPricing] Fetching categories with params:", params);
             const res = await axiosInstance.get('/pricing-analysis/discount-by-category', { params })
@@ -99,6 +103,10 @@ const DiscountEcpPricing = ({
                 params.productType = pt;
                 params.product_type = pt;
             }
+            if (selectedAvailSubCategory && selectedAvailSubCategory !== 'All') {
+                const sc = Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(',') : selectedAvailSubCategory;
+                if (sc) params.subCategory = sc;
+            }
 
             const res = await axiosInstance.get('/pricing-analysis/discount-by-brand', { params })
             if (res.data?.success) {
@@ -117,7 +125,7 @@ const DiscountEcpPricing = ({
         // Reset brand data when filters or metric changes significantly
         setBrandDataMap({})
         setExpandedRows([])
-    }, [metricType, timeStart, timeEnd, globalPlatform, selectedBrand, selectedLocation, filters?.format, selectedProductType])
+    }, [metricType, timeStart, timeEnd, globalPlatform, selectedBrand, selectedLocation, filters?.format, selectedProductType, selectedAvailSubCategory])
 
     // ========================================
     // FILTER STATE & LOGIC

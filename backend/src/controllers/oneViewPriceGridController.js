@@ -23,6 +23,7 @@ export const getOneViewPriceGrid = async (req, res) => {
             format: req.query.format,
             ml: req.query.ml,
             msl: req.query.msl,
+            subCategory: req.query.subCategory || req.query['subCategory[]'] || req.query.sub_category || req.query['sub_category[]'],
             productType: req.query.productType || req.query['productType[]'] || req.query.product_type || req.query['product_type[]']
         }, req);
 

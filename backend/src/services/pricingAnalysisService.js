@@ -270,6 +270,26 @@ const buildSubBrandCondition = (subBrandValue, pdpCols, columnPrefix = 'p.') => 
     return `lower(trim(BOTH '\t\n ' FROM toString(${columnPrefix}${actualSubCol}))) IN (${escaped})`;
 };
 
+const resolveSubCategoryColumn = (pdpCols) => {
+    if (!pdpCols || pdpCols.size === 0) return null;
+    if (columnExists(pdpCols, 'sub_category')) {
+        return resolveColumn(pdpCols, 'sub_category');
+    }
+    if (columnExists(pdpCols, 'subcategory')) {
+        return resolveColumn(pdpCols, 'subcategory');
+    }
+    return null;
+};
+
+const buildSubCategoryCondition = (subCategoryValue, pdpCols, columnPrefix = 'p.') => {
+    const subCategories = parseMultiSelectFilter(subCategoryValue);
+    if (!subCategories || subCategories.length === 0) return null;
+    const actualSubCatCol = resolveSubCategoryColumn(pdpCols);
+    if (!actualSubCatCol) return null;
+    const escaped = subCategories.map(v => `'${escapeStr(v.toLowerCase())}'`).join(',');
+    return `lower(trim(BOTH '\\t\\n\\r ' FROM toString(${columnPrefix}${actualSubCatCol}))) IN (${escaped})`;
+};
+
 const buildProductTypeCondition = (productTypeFilter, pdpCols, columnPrefix = 'p.') => {
     const items = parseMultiSelectFilter(productTypeFilter);
     if (!items || items.length === 0) return null;
@@ -354,6 +374,11 @@ async function getEcpComparison(filters = {}) {
             const subBrandCond = buildSubBrandCondition(filters.subBrand || filters.sub_brand, src.cols, 'p.');
             if (subBrandCond) {
                 whereConditions.push(subBrandCond);
+            }
+
+            const subCategoryCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, src.cols, 'p.');
+            if (subCategoryCond) {
+                whereConditions.push(subCategoryCond);
             }
 
             const productTypeCond = buildProductTypeCondition(filters.productType || filters.product_type, src.cols, 'p.');
@@ -510,6 +535,7 @@ async function getEcpComparison(filters = {}) {
                           ${locations ? `AND ${buildInClause(`p.${f.location}`, locations)}` : ''}
                           ${channels ? `AND ${buildInClause(`p.${f.channel}`, channels)}` : ''}
                           ${categories ? `AND ${src.p_prodCatSql} IN (${categories.map(v => `'${escapeStr(v)}'`).join(',')})` : ''}
+                          ${subCategoryCond ? `AND ${subCategoryCond}` : ''}
                         GROUP BY p.${f.product}, p.${f.location}
                         HAVING ecp_prev IS NOT NULL AND ecp_curr IS NOT NULL
                     `;
@@ -657,6 +683,11 @@ async function getPricingKpis(filters = {}) {
             const subBrandCond = buildSubBrandCondition(filters.subBrand || filters.sub_brand, src.cols, 'p.');
             if (subBrandCond) {
                 whereConditions.push(subBrandCond);
+            }
+
+            const subCategoryCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, src.cols, 'p.');
+            if (subCategoryCond) {
+                whereConditions.push(subCategoryCond);
             }
 
             const productTypeCond = buildProductTypeCondition(filters.productType || filters.product_type, src.cols, 'p.');
@@ -939,6 +970,9 @@ async function getPricingInsights(filters = {}) {
             const subBrandCond = buildSubBrandCondition(filters.subBrand || filters.sub_brand, src.cols, 'p.');
             if (subBrandCond) whereConditions.push(subBrandCond);
 
+            const subCategoryCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, src.cols, 'p.');
+            if (subCategoryCond) whereConditions.push(subCategoryCond);
+
             const productTypeCond = buildProductTypeCondition(filters.productType || filters.product_type, src.cols, 'p.');
             if (productTypeCond) whereConditions.push(productTypeCond);
 
@@ -1037,6 +1071,7 @@ async function getPricingInsights(filters = {}) {
                       ${channels ? `AND ${buildInClause(`p.${f.channel}`, channels)}` : ''}
                       ${categories ? `AND ${src.p_prodCatSql} IN (${categories.map(v => `'${escapeStr(v)}'`).join(',')})` : ''}
                       ${mslCond ? `AND ${mslCond}` : ''}
+                      ${subCategoryCond ? `AND ${subCategoryCond}` : ''}
                     GROUP BY p.${f.product}, p.${f.platform}, p.${f.location}
                     HAVING discount_curr IS NOT NULL
                 `;
@@ -1143,6 +1178,58 @@ export function buildDynamicSkuUrl(platformName, webPid) {
 }
 
 
+const resolveDimensionGrouping = (dimensionParam, src) => {
+    const f = src.f;
+    const dimLower = String(dimensionParam || 'category').trim().toLowerCase();
+    const isPlatform = dimLower === 'platform';
+    const isSku = dimLower === 'sku';
+    const isLocation = dimLower === 'location' || dimLower === 'city';
+    const isSubCategory = dimLower === 'subcategory' || dimLower === 'sub-category' || dimLower === 'sub_category';
+    const subCatCol = resolveSubCategoryColumn(src.cols);
+    const hasSubCategory = Boolean(subCatCol);
+
+    if (isSubCategory) {
+        if (!subCatCol) {
+            return {
+                isPlatform,
+                isSku,
+                isLocation,
+                isSubCategory,
+                hasSubCategory: false,
+                groupByExpr: null,
+                subCategoryFilters: [],
+            };
+        }
+        const subCatTrimExpr = `trim(BOTH '\\t\\n\\r ' FROM toString(p.${subCatCol}))`;
+        return {
+            isPlatform,
+            isSku,
+            isLocation,
+            isSubCategory,
+            hasSubCategory: true,
+            groupByExpr: subCatTrimExpr,
+            subCategoryFilters: [
+                `isNotNull(p.${subCatCol})`,
+                `${subCatTrimExpr} NOT IN ('', '0', 'null', 'NULL', 'na', 'NA', 'n/a', 'N/A', '\\n', '\\\\n', '\\\\\\\\n')`,
+            ],
+        };
+    }
+
+    const groupByExpr = isPlatform ? `p.${f.platform}` :
+        isSku ? `p.${f.product}` :
+            (isLocation ? src.cityNormSql : src.prodCatSql);
+
+    return {
+        isPlatform,
+        isSku,
+        isLocation,
+        isSubCategory: false,
+        hasSubCategory,
+        groupByExpr,
+        subCategoryFilters: [],
+    };
+};
+
 /**
  * Get Pricing Dimension Overview (Grouping by Category or Location)
  * @param {Object} filters - platform, location, brand, category, channel, startDate, endDate, dimension ('category' or 'location')
@@ -1159,13 +1246,18 @@ const getDimensionOverview = async (filters = {}) => {
             const f = src.f;
 
             const dimensionParam = filters.dimension || 'category';
-            // dimensionParam can be 'category', 'location', 'city' or 'platform'
-            const isPlatform = dimensionParam === 'platform';
-            const isSku = dimensionParam === 'sku';
-            const isLocation = dimensionParam === 'location' || dimensionParam === 'city';
-            const groupByExpr = isPlatform ? `p.${f.platform}` :
-                isSku ? `p.${f.product}` :
-                    (isLocation ? src.cityNormSql : src.prodCatSql);
+            const {
+                isPlatform,
+                isSku,
+                isSubCategory,
+                hasSubCategory,
+                groupByExpr,
+                subCategoryFilters,
+            } = resolveDimensionGrouping(dimensionParam, src);
+
+            if (isSubCategory && !hasSubCategory) {
+                return { success: true, data: [], hasSubCategory: false };
+            }
 
             // Comparison period (previous date range)
             let compareStartDate, compareEndDate;
@@ -1186,7 +1278,8 @@ const getDimensionOverview = async (filters = {}) => {
 
             let whereConditions = [
                 `p.${f.brand} IS NOT NULL`,
-                `p.${f.brand} != ''`
+                `p.${f.brand} != ''`,
+                ...subCategoryFilters,
             ];
 
             const platforms = parseMultiSelectFilter(platform);
@@ -1228,6 +1321,11 @@ const getDimensionOverview = async (filters = {}) => {
             const subBrandCond = buildSubBrandCondition(filters.subBrand || filters.sub_brand, src.cols, 'p.');
             if (subBrandCond) {
                 whereConditions.push(subBrandCond);
+            }
+
+            const subCategoryCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, src.cols, 'p.');
+            if (subCategoryCond) {
+                whereConditions.push(subCategoryCond);
             }
 
             const productTypeCond = buildProductTypeCondition(filters.productType || filters.product_type, src.cols, 'p.');
@@ -1415,7 +1513,7 @@ const getDimensionOverview = async (filters = {}) => {
                 };
             });
 
-            return { success: true, data };
+            return { success: true, data, hasSubCategory };
         } catch (error) {
             console.error('[PricingAnalysisService] Error in getDimensionOverview:', error);
             return { success: false, error: error.message };
@@ -1437,17 +1535,22 @@ const getDimensionTrends = async (filters = {}) => {
         const f = src.f;
 
         const dimensionParam = filters.dimension || 'category';
-        const isPlatform = dimensionParam === 'platform';
-        const isSku = dimensionParam === 'sku';
-        const isLocation = dimensionParam === "location" || dimensionParam === "city";
-        const groupByExpr = isPlatform ? `p.${f.platform}` :
-            isSku ? `p.${f.product}` :
-                (isLocation ? src.cityNormSql : src.prodCatSql);
+        const {
+            isSubCategory,
+            hasSubCategory,
+            groupByExpr,
+            subCategoryFilters,
+        } = resolveDimensionGrouping(dimensionParam, src);
+
+        if (isSubCategory && !hasSubCategory) {
+            return { success: true, timeSeries: [], kpiAvailability: { pdp: false } };
+        }
         const dimensionValue = filters.dimensionValue;
 
         let whereConditions = [
             `p.${f.date} BETWEEN '${startDate}' AND '${endDate}'`,
-            `${f.wSellingPrice} > 0`
+            `${f.wSellingPrice} > 0`,
+            ...subCategoryFilters,
         ];
 
         const platform = filters.platform || null;
@@ -1484,6 +1587,11 @@ const getDimensionTrends = async (filters = {}) => {
         const subBrandCond = buildSubBrandCondition(filters.subBrand || filters.sub_brand, src.cols, 'p.');
         if (subBrandCond) {
             whereConditions.push(subBrandCond);
+        }
+
+        const subCategoryCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, src.cols, 'p.');
+        if (subCategoryCond) {
+            whereConditions.push(subCategoryCond);
         }
 
         const productTypeCond = buildProductTypeCondition(filters.productType || filters.product_type, src.cols, 'p.');
@@ -1689,13 +1797,20 @@ const getPricingCompetitionTrends = async (filters) => {
         const location = filters.location || null;
         const category = filters.category || null;
         const dimensionParam = filters.dimension || 'category';
-        const isPlatform = dimensionParam === 'platform';
-        const isSku = dimensionParam === 'sku';
-        const isLocation = dimensionParam === 'location' || dimensionParam === 'city';
-        const groupByExpr = isPlatform ? `p.${f.platform}` :
-            isSku ? `p.${f.product}` :
-                (isLocation ? src.cityNormSql : src.prodCatSql);
+        const {
+            isSubCategory,
+            hasSubCategory,
+            groupByExpr,
+            subCategoryFilters,
+        } = resolveDimensionGrouping(dimensionParam, src);
+
+        if (isSubCategory && !hasSubCategory) {
+            return { success: true, timeSeriesByTarget: {}, dates: [] };
+        }
         const dimensionValue = filters.dimensionValue;
+        if (subCategoryFilters.length > 0) {
+            whereConditions.push(...subCategoryFilters);
+        }
 
         const platforms = parseMultiSelectFilter(platform);
         if (platforms) whereConditions.push(buildInClause(`p.${f.platform}`, platforms));
@@ -1730,6 +1845,11 @@ const getPricingCompetitionTrends = async (filters) => {
         const subBrandCond = buildSubBrandCondition(filters.subBrand || filters.sub_brand, src.cols, 'p.');
         if (subBrandCond) {
             whereConditions.push(subBrandCond);
+        }
+
+        const subCategoryCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, src.cols, 'p.');
+        if (subCategoryCond) {
+            whereConditions.push(subCategoryCond);
         }
 
         const productTypeCond = buildProductTypeCondition(filters.productType || filters.product_type, src.cols, 'p.');
@@ -1823,19 +1943,24 @@ const getPricingCompetition = async (filters) => {
         const startDate = filters.startDate || dayjs(endDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
 
         const dimensionParam = filters.dimension || 'category';
-        const isPlatform = dimensionParam === 'platform';
-        const isSku = dimensionParam === 'sku';
-        const isLocation = dimensionParam === "location" || dimensionParam === "city";
-        const groupByExpr = isPlatform ? `p.${f.platform}` :
-            isSku ? `p.${f.product}` :
-                (isLocation ? src.cityNormSql : src.prodCatSql);
+        const {
+            isSubCategory,
+            hasSubCategory,
+            groupByExpr,
+            subCategoryFilters,
+        } = resolveDimensionGrouping(dimensionParam, src);
+
+        if (isSubCategory && !hasSubCategory) {
+            return { success: true, brands: [], skus: [] };
+        }
         const dimensionValue = filters.dimensionValue;
 
         let whereConditions = [
             `p.${f.date} BETWEEN '${startDate}' AND '${endDate}'`,
             `${f.wSellingPrice} > 0`,
             `p.${f.brand} IS NOT NULL`,
-            `p.${f.brand} != ''`
+            `p.${f.brand} != ''`,
+            ...subCategoryFilters,
         ];
 
         const platform = filters.platform || null;
@@ -1879,6 +2004,11 @@ const getPricingCompetition = async (filters) => {
         const subBrandCond = buildSubBrandCondition(filters.subBrand || filters.sub_brand, src.cols, 'p.');
         if (subBrandCond) {
             whereConditions.push(subBrandCond);
+        }
+
+        const subCategoryCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, src.cols, 'p.');
+        if (subCategoryCond) {
+            whereConditions.push(subCategoryCond);
         }
 
         const productTypeCond = buildProductTypeCondition(filters.productType || filters.product_type, src.cols, 'p.');
@@ -2015,6 +2145,143 @@ const getPricingChannels = async () => {
     }
 };
 
+/**
+ * Get distinct sub-category options from rb_pdp_olap for Pricing Analysis if sub_category column exists.
+ * Returns [] if sub_category / subcategory column is not present in rb_pdp_olap.
+ */
+const getPricingSubCategories = async (filters = {}) => {
+    const cacheKey = generateCacheKey('pricing_sub_categories', filters);
+    return await getCachedOrCompute(cacheKey, async () => {
+        try {
+            const pdpCols = await getTableColumns('rb_pdp_olap');
+            const subCatCol = resolveSubCategoryColumn(pdpCols);
+            if (!subCatCol) {
+                return [];
+            }
+
+            const valExpr = `trim(BOTH '\\t\\n\\r ' FROM toString(${subCatCol}))`;
+            const baseConditions = [
+                `isNotNull(${subCatCol})`,
+                `${valExpr} NOT IN ('', '0', 'null', 'NULL', 'na', 'NA', 'n/a', 'N/A', '\\n', '\\\\n', '\\\\\\\\n')`
+            ];
+
+            const platforms = parseMultiSelectFilter(filters.platform);
+            if (platforms && columnExists(pdpCols, 'Platform')) {
+                const platformCol = resolveColumn(pdpCols, 'Platform');
+                const escapedPlats = platforms.map(p => `'${escapeStr(p.toLowerCase().replace(/\s+/g, '_'))}'`).join(',');
+                baseConditions.push(`lower(replace(toString(${platformCol}), ' ', '_')) IN (${escapedPlats})`);
+            }
+
+            const channels = normalizeChannels(parseMultiSelectFilter(filters.channel));
+            if (channels) {
+                if (columnExists(pdpCols, 'channel')) {
+                    const channelCol = resolveColumn(pdpCols, 'channel');
+                    const chanOrConds = channels.map(ch => {
+                        const lowerCh = String(ch).toLowerCase();
+                        if (lowerCh.includes('ecom') || lowerCh.includes('e-com')) {
+                            return `(lower(toString(${channelCol})) LIKE '%ecom%' OR lower(toString(${channelCol})) LIKE '%ecommerce%')`;
+                        }
+                        if (lowerCh.includes('quick') || lowerCh.includes('qcomm')) {
+                            return `(lower(toString(${channelCol})) LIKE '%quick%' OR lower(toString(${channelCol})) LIKE '%qcomm%')`;
+                        }
+                        if (lowerCh.includes('pharm')) {
+                            return `(lower(toString(${channelCol})) LIKE '%pharm%' OR lower(toString(${channelCol})) LIKE '%epharm%')`;
+                        }
+                        return `lower(toString(${channelCol})) = '${escapeStr(lowerCh)}'`;
+                    });
+                    baseConditions.push(`(${chanOrConds.join(' OR ')})`);
+                } else if (columnExists(pdpCols, 'Platform')) {
+                    const skuDimCols = await getTableColumns('rca_sku_dim');
+                    if (skuDimCols && skuDimCols.size > 0 && columnExists(skuDimCols, 'channel') && columnExists(skuDimCols, 'platform')) {
+                        const dimChanCol = resolveColumn(skuDimCols, 'channel');
+                        const dimPlatCol = resolveColumn(skuDimCols, 'platform');
+                        const chanOrConds = channels.map(ch => {
+                            const lowerCh = String(ch).toLowerCase();
+                            if (lowerCh.includes('ecom') || lowerCh.includes('e-com')) return `lower(${dimChanCol}) LIKE '%ecom%'`;
+                            if (lowerCh.includes('quick') || lowerCh.includes('qcomm')) return `lower(${dimChanCol}) LIKE '%quick%'`;
+                            return `lower(${dimChanCol}) = '${escapeStr(lowerCh)}'`;
+                        });
+                        const platRows = await queryClickHouse(`SELECT DISTINCT ${dimPlatCol} AS platform FROM rca_sku_dim WHERE ${chanOrConds.join(' OR ')}`);
+                        const chanPlats = (platRows || []).map(r => r.platform).filter(Boolean);
+                        if (chanPlats.length > 0) {
+                            const platformCol = resolveColumn(pdpCols, 'Platform');
+                            const escapedPlats = chanPlats.map(p => `'${escapeStr(p.toLowerCase().replace(/\s+/g, '_'))}'`).join(',');
+                            baseConditions.push(`lower(replace(toString(${platformCol}), ' ', '_')) IN (${escapedPlats})`);
+                        }
+                    }
+                }
+            }
+
+            const categories = parseMultiSelectFilter(filters.category || filters.categories || filters.format || filters.formats);
+            if (categories && columnExists(pdpCols, 'Category')) {
+                const catCol = resolveColumn(pdpCols, 'Category');
+                const escapedCats = categories.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',');
+                baseConditions.push(`lower(trim(BOTH '\\t\\n ' FROM toString(${catCol}))) IN (${escapedCats})`);
+            }
+
+            const brands = parseMultiSelectFilter(filters.brand);
+            if (brands && columnExists(pdpCols, 'Brand')) {
+                const brandCol = resolveColumn(pdpCols, 'Brand');
+                const escapedBrands = brands.map(b => `'${escapeStr(b.toLowerCase().replace(/\s+/g, '_'))}'`).join(',');
+                baseConditions.push(`lower(replace(toString(${brandCol}), ' ', '_')) IN (${escapedBrands})`);
+            }
+
+            const subBrandCond = buildSubBrandCondition(filters.subBrand || filters.sub_brand, pdpCols, '');
+            if (subBrandCond) {
+                baseConditions.push(subBrandCond);
+            }
+
+            const locations = normalizeLocations(parseMultiSelectFilter(filters.location || filters.city || filters.cities));
+            if (locations && columnExists(pdpCols, 'Location')) {
+                const locCol = resolveColumn(pdpCols, 'Location');
+                const escapedLocs = locations.map(l => `'${escapeStr(l.toLowerCase().replace(/\s+/g, '_'))}'`).join(',');
+                baseConditions.push(`lower(replace(toString(${locCol}), ' ', '_')) IN (${escapedLocs})`);
+            }
+
+            const runQuery = async (extraConditions = []) => {
+                const conds = [...baseConditions, ...extraConditions];
+                const query = `
+                    SELECT DISTINCT ${valExpr} AS sub_category
+                    FROM rb_pdp_olap
+                    WHERE ${conds.join(' AND ')}
+                    ORDER BY sub_category ASC
+                `;
+                const rows = await queryClickHouse(query);
+                const seen = new Set();
+                const unique = [];
+                for (const r of rows || []) {
+                    const val = r?.sub_category ? String(r.sub_category).trim() : '';
+                    if (!val) continue;
+                    const low = val.toLowerCase();
+                    if (!seen.has(low)) {
+                        seen.add(low);
+                        unique.push(val);
+                    }
+                }
+                return unique;
+            };
+
+            const hasCompFlag = columnExists(pdpCols, 'Comp_flag');
+            if (hasCompFlag && filters.ownBrandsOnly !== false && filters.ownBrandsOnly !== 'false') {
+                const compCol = resolveColumn(pdpCols, 'Comp_flag');
+                const ownResults = await runQuery([`toString(${compCol}) = '0'`]);
+                if (ownResults.length > 0) {
+                    return ownResults;
+                }
+                const hasFilterParams = Boolean(platforms || channels || categories || brands || subBrandCond || locations);
+                if (hasFilterParams) {
+                    return ownResults;
+                }
+            }
+
+            return await runQuery();
+        } catch (error) {
+            console.error('[PricingAnalysisService] Error in getPricingSubCategories:', error.message);
+            return [];
+        }
+    }, CACHE_TTL.MEDIUM);
+};
+
 export {
     getEcpComparison,
     getPricingKpis,
@@ -2025,7 +2292,11 @@ export {
     getPricingCompetitionTrends,
     getPricingPlatforms,
     getPricingChannels,
+    getPricingSubCategories,
     getPricingSource,
+    resolveSubCategoryColumn,
+    resolveDimensionGrouping,
+    buildSubCategoryCondition,
     normalizeLocations,
     normalizeChannels,
     parseMultiSelectFilter,

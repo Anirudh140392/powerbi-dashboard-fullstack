@@ -12,6 +12,7 @@ import {
     SlidersHorizontal,
     LineChart,
     LayoutGrid,
+    ListFilter,
     Package,
     ChevronLeft,
     ChevronRight,
@@ -106,6 +107,8 @@ const LatestOverivewCatCity = ({
         platform: globalPlatform,
         selectedBrand,
         selectedCategory,
+        selectedAvailSubCategory,
+        pricingSubCategories,
         selectedLocation,
         timeStart,
         timeEnd,
@@ -117,6 +120,7 @@ const LatestOverivewCatCity = ({
         categories: contextCategories,
         locations: contextLocations,
         selectedMsl,
+        selectedSubBrand,
         selectedProductType,
     } = useContext(FilterContext);
 
@@ -143,9 +147,10 @@ const LatestOverivewCatCity = ({
         const isGlobalPlatformReset = globalPlatform === "All" || (Array.isArray(globalPlatform) && globalPlatform.includes("All")) || globalPlatform === "";
         const isGlobalBrandReset = selectedBrand === "All";
         const isGlobalCategoryReset = selectedCategory === "All";
+        const isGlobalSubCategoryReset = selectedAvailSubCategory === "All";
         const isGlobalLocationReset = selectedLocation === "All";
 
-        if (isGlobalPlatformReset && isGlobalBrandReset && isGlobalCategoryReset && isGlobalLocationReset) {
+        if (isGlobalPlatformReset && isGlobalBrandReset && isGlobalCategoryReset && isGlobalSubCategoryReset && isGlobalLocationReset) {
             setAdvancedFilters({
                 brands: [],
                 categories: [],
@@ -159,9 +164,10 @@ const LatestOverivewCatCity = ({
                 filterLogic: 'OR',
             });
         }
-    }, [globalPlatform, selectedBrand, selectedCategory, selectedLocation]);
+    }, [globalPlatform, selectedBrand, selectedCategory, selectedAvailSubCategory, selectedLocation]);
 
     const [apiData, setApiData] = useState([])
+    const [hasSubCategoryCol, setHasSubCategoryCol] = useState(null)
     const [isLoading, setIsLoading] = useState(true)
     const [currentPage, setCurrentPage] = useState(1)
     const [expandedSku, setExpandedSku] = useState(null)
@@ -169,30 +175,54 @@ const LatestOverivewCatCity = ({
     const [isCityLoading, setIsCityLoading] = useState(false)
     const itemsPerPage = 10;
 
+    // Show Sub-Category tab only when sub_category column exists in rb_pdp_olap
+    const showSubCategoryTab = hasSubCategoryCol !== null
+        ? hasSubCategoryCol
+        : (Array.isArray(pricingSubCategories) && pricingSubCategories.length > 0);
+
+    useEffect(() => {
+        if (dimension === 'subCategory' && !showSubCategoryTab) {
+            setDimension('platform');
+        }
+    }, [dimension, showSubCategoryTab]);
+
     // ✅ Entity list — dynamically built from FilterContext
-    const dimensionData = useMemo(() => ({
-        platform: {
-            label: 'Platform',
-            icon: LayoutGrid,
-            entities: (contextPlatforms || []).filter(p => p && p !== 'All').map(p => ({
-                key: p,
-                name: p,
-            })),
-        },
-        category: {
-            label: 'Category',
-            icon: Grid3X3,
-            entities: (contextCategories || []).filter(c => c && c !== 'All').map(c => ({
-                key: c, // Use raw name for direct matching
-                name: c,
-            })),
-        },
-        sku: {
+    const dimensionData = useMemo(() => {
+        const dims = {
+            platform: {
+                label: 'Platform',
+                icon: LayoutGrid,
+                entities: (contextPlatforms || []).filter(p => p && p !== 'All').map(p => ({
+                    key: p,
+                    name: p,
+                })),
+            },
+            category: {
+                label: 'Category',
+                icon: Grid3X3,
+                entities: (contextCategories || []).filter(c => c && c !== 'All').map(c => ({
+                    key: c, // Use raw name for direct matching
+                    name: c,
+                })),
+            },
+        };
+        if (showSubCategoryTab) {
+            dims.subCategory = {
+                label: 'Sub-Category',
+                icon: ListFilter,
+                entities: (pricingSubCategories || []).filter(sc => sc && sc !== 'All').map(sc => ({
+                    key: sc,
+                    name: sc,
+                })),
+            };
+        }
+        dims.sku = {
             label: 'SKU',
             icon: Package,
             entities: [], // Will be filled by API data
-        },
-    }), [contextPlatforms, contextCategories]);
+        };
+        return dims;
+    }, [contextPlatforms, contextCategories, pricingSubCategories, showSubCategoryTab]);
 
     // Dynamic options for AdvancedFilterModal dropdowns
     const brandOptions = useMemo(() =>
@@ -294,6 +324,16 @@ const LatestOverivewCatCity = ({
                     params.append('product_type', productTypeParam);
                 }
 
+                const subCatParam = hasMslFilter(selectedAvailSubCategory) ? toParam(selectedAvailSubCategory) : null;
+                if (subCatParam) {
+                    params.append('subCategory', subCatParam);
+                }
+
+                const subBrandParam = hasMslFilter(selectedSubBrand) ? toParam(selectedSubBrand) : null;
+                if (subBrandParam) {
+                    params.append('subBrand', subBrandParam);
+                }
+
                 params.append('dimension', dimension);
                 // if (drilldownSku) params.append('sku', drilldownSku); // No longer needed for main list
                 
@@ -314,6 +354,9 @@ const LatestOverivewCatCity = ({
                 console.log('[CategoryOverview] Fetching:', url);
                 const response = await axiosInstance.get(url);
                 
+                if (isMounted && typeof response.data?.hasSubCategory === 'boolean') {
+                    setHasSubCategoryCol(response.data.hasSubCategory);
+                }
                 if (isMounted && response.data?.success) {
                     setApiData(response.data.data);
                 }
@@ -325,12 +368,12 @@ const LatestOverivewCatCity = ({
         };
         fetchData();
         return () => { isMounted = false; };
-    }, [dimension, selectedChannel, selectedBrand, selectedCategory, selectedLocation, globalPlatform, timeStart, timeEnd, compareStart, compareEnd, datesInitialized, advancedFilters.brands, advancedFilters.platforms, advancedFilters.categories, advancedFilters.skus, advancedFilters.sapCodes, advancedFilters.sapCode, advancedFilters.grammages, advancedFilters.dateFrom, advancedFilters.dateTo, advancedFilters.msl, selectedMsl, selectedProductType]);
+    }, [dimension, selectedChannel, selectedBrand, selectedSubBrand, selectedCategory, selectedAvailSubCategory, selectedLocation, globalPlatform, timeStart, timeEnd, compareStart, compareEnd, datesInitialized, advancedFilters.brands, advancedFilters.platforms, advancedFilters.categories, advancedFilters.skus, advancedFilters.sapCodes, advancedFilters.sapCode, advancedFilters.grammages, advancedFilters.dateFrom, advancedFilters.dateTo, advancedFilters.msl, selectedMsl, selectedProductType]);
 
     // Reset pagination when dimension or filters change
     useEffect(() => {
         setCurrentPage(1);
-    }, [dimension, advancedFilters, selectedBrand, selectedCategory, globalPlatform, expandedSku]);
+    }, [dimension, advancedFilters, selectedBrand, selectedSubBrand, selectedCategory, selectedAvailSubCategory, globalPlatform, expandedSku]);
 
     const handleApplyFilters = (filters) => {
         setAdvancedFilters(filters)
@@ -382,6 +425,22 @@ const LatestOverivewCatCity = ({
                 : (advancedFilters.msl && advancedFilters.msl !== '0' ? advancedFilters.msl : null);
             if (mslParam) {
                 params.append('msl', mslParam);
+            }
+
+            const subCatParam = hasMslFilter(selectedAvailSubCategory) ? toParam(selectedAvailSubCategory) : null;
+            if (subCatParam) {
+                params.append('subCategory', subCatParam);
+            }
+
+            const subBrandParam = hasMslFilter(selectedSubBrand) ? toParam(selectedSubBrand) : null;
+            if (subBrandParam) {
+                params.append('subBrand', subBrandParam);
+            }
+
+            const productTypeParam = hasMslFilter(selectedProductType) ? toParam(selectedProductType) : null;
+            if (productTypeParam) {
+                params.append('productType', productTypeParam);
+                params.append('product_type', productTypeParam);
             }
 
             params.append('dimension', 'city');
@@ -449,7 +508,7 @@ const LatestOverivewCatCity = ({
         advancedFilters.msl === '1',
     ].filter(Boolean).length
 
-    const currentDimension = dimensionData[dimension]
+    const currentDimension = dimensionData[dimension] || dimensionData.platform
     const selectedKpis = kpis.filter(k => glanceKpis.includes(k.key))
     const kpiCount = selectedKpis.length
 
@@ -486,7 +545,7 @@ const LatestOverivewCatCity = ({
     }, [apiData, dimension, advancedFilters, kpis]);
 
     const paginatedEntities = useMemo(() => {
-        if (dimension !== 'sku') return entities;
+        if (dimension !== 'sku' && dimension !== 'subCategory') return entities;
         return entities.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
     }, [entities, dimension, currentPage, itemsPerPage]);
 
@@ -717,6 +776,7 @@ const LatestOverivewCatCity = ({
                                                         <div className="w-full h-full rounded-md bg-slate-100 items-center justify-center text-slate-400 hidden">
                                                             {dimension === 'platform' ? <LayoutGrid size={14} /> :
                                                              dimension === 'sku' ? <Package size={14} /> :
+                                                             dimension === 'subCategory' ? <ListFilter size={14} /> :
                                                              <Grid3X3 size={14} />}
                                                         </div>
                                                     </div>
@@ -724,6 +784,7 @@ const LatestOverivewCatCity = ({
                                                     <div className="w-6 h-6 flex-shrink-0 rounded-md bg-slate-100 flex items-center justify-center text-slate-400">
                                                         {dimension === 'platform' ? <LayoutGrid size={14} /> :
                                                          dimension === 'sku' ? <Package size={14} /> :
+                                                         dimension === 'subCategory' ? <ListFilter size={14} /> :
                                                          <Grid3X3 size={14} />}
                                                     </div>
                                                 )}
@@ -862,8 +923,8 @@ const LatestOverivewCatCity = ({
                                 ))}
                             </div>
 
-                            {/* Pagination for SKU level (or any dimension with many results) */}
-                            {totalPages > 1 && (
+                            {/* Pagination for SKU / Sub-Category level */}
+                            {(dimension === 'sku' || dimension === 'subCategory') && totalPages > 1 && (
                                 <div className="mt-6 flex items-center justify-between px-2 py-4 border-t border-slate-100">
                                     <div className="text-sm text-slate-500">
                                         Showing <span className="font-semibold text-slate-700">{(currentPage - 1) * itemsPerPage + 1}</span> to <span className="font-semibold text-slate-700">{Math.min(currentPage * itemsPerPage, entities.length)}</span> of <span className="font-semibold text-slate-700">{entities.length}</span> results

@@ -7,6 +7,8 @@
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
+import { getTableColumns } from '../utils/schemaHelper.js';
+import { buildSubCategoryCondition } from './pricingAnalysisService.js';
 
 // Helper to escape string for SQL
 const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -84,6 +86,10 @@ async function getDiscountByCategory(filters = {}) {
             productTypeClause = `AND lower(trim(BOTH '\t\n ' FROM toString(p.Product_type))) IN (${escaped})`;
         }
 
+        const pdpCols = await getTableColumns('rb_pdp_olap');
+        const subCatCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, 'p.');
+        const subCatClause = subCatCond ? `AND ${subCatCond}` : '';
+
         const query = `
         SELECT
             p.${catCol} AS Category,
@@ -103,6 +109,7 @@ async function getDiscountByCategory(filters = {}) {
           AND p.Platform IS NOT NULL
           ${mslClause}
           ${productTypeClause}
+          ${subCatClause}
         GROUP BY p.${catCol}, p.Platform
         ORDER BY p.${catCol}, p.Platform
         `;
@@ -188,11 +195,18 @@ async function getDiscountByBrand(filters = {}) {
             productTypeClauseNoAlias = `AND lower(trim(BOTH '\t\n ' FROM toString(Product_type))) IN (${escaped})`;
         }
 
+        const pdpCols = await getTableColumns('rb_pdp_olap');
+        const subCatCondP = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, 'p.');
+        const subCatCondNoAlias = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, '');
+        const subCatClauseP = subCatCondP ? `AND ${subCatCondP}` : '';
+        const subCatClauseNoAlias = subCatCondNoAlias ? `AND ${subCatCondNoAlias}` : '';
+
         const platformQuery = `
             SELECT DISTINCT Platform FROM rb_pdp_olap
             WHERE DATE BETWEEN '${startDate}' AND '${endDate}' AND ${catCol} = '${category}' AND Platform IS NOT NULL
               ${mslClauseNoAlias}
               ${productTypeClauseNoAlias}
+              ${subCatClauseNoAlias}
             ORDER BY Platform
         `;
         const platformResults = await queryClickHouse(platformQuery);
@@ -208,6 +222,7 @@ async function getDiscountByBrand(filters = {}) {
               AND ifNull(toFloat64OrZero(toString(Selling_Price)), 0) > 0
               ${mslClauseNoAlias}
               ${productTypeClauseNoAlias}
+              ${subCatClauseNoAlias}
             GROUP BY Platform
         )
         SELECT
@@ -223,6 +238,7 @@ async function getDiscountByBrand(filters = {}) {
           AND p.Platform IS NOT NULL
           ${mslClauseP}
           ${productTypeClauseP}
+          ${subCatClauseP}
         GROUP BY p.Brand, p.Platform, c.avg_comp_val
         ORDER BY p.Brand, p.Platform
         `;
