@@ -159,6 +159,7 @@ export const generateDynamicAlertEmailHtml = (data) => {
         l4wStart = '',
         l4wEnd = '',
         isDynamicAlert = false,
+        comparisonLabel = '',
     } = data;
 
     // We read the HTML template
@@ -179,7 +180,9 @@ export const generateDynamicAlertEmailHtml = (data) => {
         const previousDisplay = `${formatDateDisplay(l4wStart)} – ${formatDateDisplay(l4wEnd)}`;
         
         let labelHtml = `Snapshot &middot; Current (${currentDisplay}) vs Previous (${previousDisplay})`;
-        if (isDynamicAlert) {
+        if (comparisonLabel) {
+            labelHtml = `${escapeHtml(comparisonLabel)} &middot; Current (${currentDisplay}) vs Previous (${previousDisplay})`;
+        } else if (isDynamicAlert) {
             labelHtml = `Weekly snapshot &middot; CW as of ${currentDisplay} vs L4W Avg (${previousDisplay})`;
         }
 

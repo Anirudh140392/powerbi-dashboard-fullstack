@@ -15,7 +15,8 @@ import {
     AlertTriangle,
     Edit3,
     Loader2,
-    Calendar
+    Calendar,
+    Info
 } from "lucide-react";
 import { FilterContext } from "../../utils/FilterContext";
 import { useAuth } from "../../utils/AuthContext";
@@ -179,6 +180,26 @@ const ALERT_PRESETS = [
         defaultThreshold: "10",
         severity: "Low",
     },
+    {
+        id: "npd_pareto_rating_alert",
+        name: "NPD Alert (Pareto Status)",
+        category: "Ratings & Reviews",
+        metrics: ["Rating < 3.5", "CW vs PW Rating Drop", "Pareto Status"],
+        formula: "AVG(rating) from rb_review_olap per SKU (Current Week vs Previous Week) with Pareto Status",
+        condition: "Rating < 3.5 OR rating dropped from Current Week vs Previous Week comparison",
+        operator: "lt",
+        defaultThreshold: "3.5",
+        severity: "High / Warning",
+        prestigeOnly: true,
+        infoSummary: [
+            "Available exclusively for the Prestige dashboard.",
+            "Data Source: rb_review_olap (rating column) combined with SKU Pareto Status (NPD / Pareto / Non-Pareto).",
+            "Delivery Schedule: Sent automatically twice a month (every 15 days).",
+            "Low Rating Rule: Captures all products with a Current Week average rating below 3.5.",
+            "Rating Drop Comparison: Captures products whose rating decreased from the Previous Week to the Current Week (CW Rating < PW Rating).",
+            "Alert Email Includes: Product Name, Web PID, Pareto Status, Current Week Rating, Previous Week Rating, and Rating Delta per platform."
+        ],
+    },
 ];
 
 // Helper to format platform names cleanly
@@ -253,6 +274,11 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
         String(user?.dbId || "") === "12283785410905213397" ||
         String(sessionStorage.getItem("activeWorkspaceDbId") || "") === "12283785410905213397" ||
         String(editingAlert?.db_id || "") === "12283785410905213397";
+    const isPrestige = isPrestigeAccount(user) ||
+        activeDbName.includes("prestige") ||
+        String(user?.dbId || "") === "10614243825770911750" ||
+        String(sessionStorage.getItem("activeWorkspaceDbId") || "") === "10614243825770911750" ||
+        String(editingAlert?.db_id || "") === "10614243825770911750";
 
     // Multi-Select Preset Rules State
     const [selectedPresetIds, setSelectedPresetIds] = useState(["low_osa_bottom_city"]);
@@ -306,6 +332,7 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
     const [showSuccessToast, setShowSuccessToast] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [submitError, setSubmitError] = useState("");
+    const [showAlertInfoModal, setShowAlertInfoModal] = useState(false);
 
     const presetDropdownRef = useRef(null);
     const platformDropdownRef = useRef(null);
@@ -320,6 +347,7 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
     const isWeeklyForced = selectedPresetIds.some(id => ["low_osa_bottom_city", "low_osa_bottom_product", "keyword_delta_sos"].some(base => id.includes(base)));
     const isSellingPriceSelected = selectedPresetIds.some(id => id.includes("selling_price") || id.includes("price"));
     const isLowOsaProductSelected = selectedPresetIds.some(id => id.includes("low_osa_bottom_product") || id === "low_osa_product");
+    const isNpdParetoSelected = selectedPresetIds.includes("npd_pareto_rating_alert");
 
     // Force email off when alert type is WhatsApp-only (e.g. low_osa_product)
     useEffect(() => {
@@ -355,7 +383,9 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
             } else {
                 setSkuScope("top_sku");
             }
-            if (["low_osa_bottom_city", "low_osa_bottom_product", "keyword_delta_sos"].some(id => editingAlert.alert_type?.includes(id))) {
+            if (editingAlert.alert_type?.includes("npd_pareto_rating_alert")) {
+                setFrequency(editingAlert.alert_frequency || editingAlert.frequency || "Twice a Month");
+            } else if (["low_osa_bottom_city", "low_osa_bottom_product", "keyword_delta_sos"].some(id => editingAlert.alert_type?.includes(id))) {
                 setFrequency("Weekly Summary");
             } else {
                 setFrequency(editingAlert.alert_frequency || editingAlert.frequency || "Hourly");
@@ -386,6 +416,7 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
             setEmailAddresses([]);
             setEmailInput("");
             setSkuScope("top_sku");
+            setShowAlertInfoModal(false);
         }
     }, [open, editingAlert]);
 
@@ -436,8 +467,12 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
 
         setSelectedPresetIds(updated);
 
-        // When a weekly-forced alert is selected, set frequency
-        if (updated.some(id => ["low_osa_bottom_city", "low_osa_bottom_product", "keyword_delta_sos"].some(base => id.includes(base)))) {
+        // When NPD Pareto Status alert is selected, set Twice a Month frequency & Previous Week comparison
+        if (updated.includes("npd_pareto_rating_alert")) {
+            setFrequency("Twice a Month");
+            setComparisonPeriod("vs Previous Week");
+        } else if (updated.some(id => ["low_osa_bottom_city", "low_osa_bottom_product", "keyword_delta_sos"].some(base => id.includes(base)))) {
+            // When a weekly-forced alert is selected, set frequency
             setFrequency("Weekly Summary");
         }
 
@@ -593,9 +628,9 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
                 platforms: selectedPlatforms.includes("All Platforms") ? availablePlatforms : selectedPlatforms,
                 brands: isPerfSummary ? availableBrands : (selectedBrands.includes("All Brands") ? availableBrands : selectedBrands),
                 conditionalOperator: isPerfSummary ? "eq" : triggerOperator,
-                thresholdValue: isPerfSummary ? 0 : (parseFloat(thresholdValue) || 0),
+                thresholdValue: isPerfSummary ? 0 : (parseFloat(thresholdValue) || (isNpdParetoSelected ? 3.5 : 0)),
                 benchmarkPeriod: isPtd ? "Period Schedule" : (isPerfSummary ? "Weekly Schedule" : comparisonPeriod),
-                alertFrequency: isPtd ? `Daily PTD Summary` : (isPerfSummary ? `Weekly Summary (${scheduledDay})` : frequency),
+                alertFrequency: isPtd ? `Daily PTD Summary` : (isPerfSummary ? `Weekly Summary (${scheduledDay})` : (isNpdParetoSelected ? (frequency || "Twice a Month") : frequency)),
                 severityLevel: isPerfSummary ? "Medium" : severity,
                 scheduledDay: isPerfSummary ? scheduledDay : "",
                 scheduled_day: isPerfSummary ? scheduledDay : "",
@@ -1090,9 +1125,35 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
 
                             {/* 1. SELECT ALERT CONDITION (Top Row with Pill Badges) */}
                             <div style={{ marginBottom: "16px" }}>
-                                <label style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "6px" }}>
-                                    SELECT ALERT CONDITION
-                                </label>
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "6px" }}>
+                                    <label style={{ display: "block", fontSize: "11px", fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.05em", margin: 0 }}>
+                                        SELECT ALERT CONDITION
+                                    </label>
+                                    {selectedPresets.length > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowAlertInfoModal(true)}
+                                            title="View Alert Details & Formula Information"
+                                            style={{
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                gap: "4px",
+                                                padding: "2px 8px",
+                                                borderRadius: "999px",
+                                                border: "1px solid #bfdbfe",
+                                                background: "#eff6ff",
+                                                color: "#0047FF",
+                                                fontSize: "11px",
+                                                fontWeight: 700,
+                                                cursor: "pointer",
+                                                transition: "all 0.15s ease",
+                                            }}
+                                        >
+                                            <Info size={13} />
+                                            <span>Info</span>
+                                        </button>
+                                    )}
+                                </div>
 
                                 <div style={{ position: "relative" }} ref={presetDropdownRef}>
                                     {/* Trigger Box */}
@@ -1194,59 +1255,91 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
                                             }}
                                         >
                                             {ALERT_PRESETS
-                                                .filter(preset => !(isPrestigeAccount(user) && preset.id.includes("offtake")))
+                                                .filter(preset => {
+                                                    if (isPrestige && preset.id.includes("offtake")) return false;
+                                                    if (preset.prestigeOnly && !isPrestige) return false;
+                                                    return true;
+                                                })
                                                 .map((preset) => {
-                                                const isSelected = selectedPresetIds.includes(preset.id);
-                                                return (
-                                                    <div
-                                                        key={preset.id}
-                                                        onClick={() => handleTogglePreset(preset.id)}
-                                                        style={{
-                                                            padding: "10px 14px",
-                                                            borderRadius: "10px",
-                                                            background: isSelected ? "#f0f5ff" : "transparent",
-                                                            color: isSelected ? "#0047FF" : "#1e293b",
-                                                            display: "flex",
-                                                            alignItems: "center",
-                                                            justifyContent: "space-between",
-                                                            cursor: "pointer",
-                                                            transition: "all 0.12s ease",
-                                                        }}
-                                                        onMouseEnter={(e) => {
-                                                            if (!isSelected) e.currentTarget.style.background = "#f8fafc";
-                                                        }}
-                                                        onMouseLeave={(e) => {
-                                                            if (!isSelected) e.currentTarget.style.background = "transparent";
-                                                        }}
-                                                    >
-                                                        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                                                            <div
-                                                                style={{
-                                                                    width: 20,
-                                                                    height: 20,
-                                                                    borderRadius: "6px",
-                                                                    border: isSelected ? "none" : "1.5px solid #cbd5e1",
-                                                                    background: isSelected ? "#0047FF" : "#ffffff",
-                                                                    display: "flex",
-                                                                    alignItems: "center",
-                                                                    justifyContent: "center",
-                                                                    transition: "all 0.12s ease",
-                                                                }}
-                                                            >
-                                                                {isSelected && <Check size={14} color="#ffffff" strokeWidth={3} />}
+                                                    const isSelected = selectedPresetIds.includes(preset.id);
+                                                    return (
+                                                        <div
+                                                            key={preset.id}
+                                                            onClick={() => handleTogglePreset(preset.id)}
+                                                            style={{
+                                                                padding: "10px 14px",
+                                                                borderRadius: "10px",
+                                                                background: isSelected ? "#f0f5ff" : "transparent",
+                                                                color: isSelected ? "#0047FF" : "#1e293b",
+                                                                display: "flex",
+                                                                alignItems: "center",
+                                                                justifyContent: "space-between",
+                                                                cursor: "pointer",
+                                                                transition: "all 0.12s ease",
+                                                            }}
+                                                            onMouseEnter={(e) => {
+                                                                if (!isSelected) e.currentTarget.style.background = "#f8fafc";
+                                                            }}
+                                                            onMouseLeave={(e) => {
+                                                                if (!isSelected) e.currentTarget.style.background = "transparent";
+                                                            }}
+                                                        >
+                                                            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+                                                                <div
+                                                                    style={{
+                                                                        width: 20,
+                                                                        height: 20,
+                                                                        borderRadius: "6px",
+                                                                        border: isSelected ? "none" : "1.5px solid #cbd5e1",
+                                                                        background: isSelected ? "#0047FF" : "#ffffff",
+                                                                        display: "flex",
+                                                                        alignItems: "center",
+                                                                        justifyContent: "center",
+                                                                        transition: "all 0.12s ease",
+                                                                    }}
+                                                                >
+                                                                    {isSelected && <Check size={14} color="#ffffff" strokeWidth={3} />}
+                                                                </div>
+                                                                <div>
+                                                                    <span style={{ display: "block", fontSize: "13px", fontWeight: isSelected ? 700 : 600, color: isSelected ? "#0047FF" : "#0f172a" }}>
+                                                                        {preset.name}
+                                                                    </span>
+                                                                    <span style={{ fontSize: "11px", color: "#64748b" }}>
+                                                                        {preset.category}
+                                                                    </span>
+                                                                </div>
                                                             </div>
-                                                            <div>
-                                                                <span style={{ display: "block", fontSize: "13px", fontWeight: isSelected ? 700 : 600, color: isSelected ? "#0047FF" : "#0f172a" }}>
-                                                                    {preset.name}
-                                                                </span>
-                                                                <span style={{ fontSize: "11px", color: "#64748b" }}>
-                                                                    {preset.category}
-                                                                </span>
-                                                            </div>
+                                                            {preset.prestigeOnly && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        if (!isSelected) handleTogglePreset(preset.id);
+                                                                        setShowAlertInfoModal(true);
+                                                                    }}
+                                                                    title="View NPD Alert (Pareto Status) Information"
+                                                                    style={{
+                                                                        background: "#eff6ff",
+                                                                        border: "1px solid #bfdbfe",
+                                                                        borderRadius: "999px",
+                                                                        padding: "4px 8px",
+                                                                        color: "#0047FF",
+                                                                        display: "inline-flex",
+                                                                        alignItems: "center",
+                                                                        gap: "4px",
+                                                                        fontSize: "11px",
+                                                                        fontWeight: 700,
+                                                                        cursor: "pointer",
+                                                                        flexShrink: 0,
+                                                                    }}
+                                                                >
+                                                                    <Info size={13} />
+                                                                    <span>Info</span>
+                                                                </button>
+                                                            )}
                                                         </div>
-                                                    </div>
-                                                );
-                                            })}
+                                                    );
+                                                })}
                                         </div>
                                     )}
                                 </div>
@@ -1947,6 +2040,7 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
                                                 >
                                                     <option value="vs L4W Avg">vs L4W Avg</option>
                                                     <option value="vs Yesterday">vs Yesterday</option>
+                                                    <option value="vs Previous Week">vs Previous Week</option>
                                                 </select>
                                                 <ChevronDown size={14} style={{ position: "absolute", right: 8, bottom: 12, color: "#64748b", pointerEvents: "none" }} />
                                             </div>
@@ -2018,7 +2112,7 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
                                                         gap: "2px",
                                                     }}
                                                 >
-                                                    {["Weekly Summary"].map((freqOption) => (
+                                                    {(isNpdParetoSelected ? ["Twice a Month"] : ["Weekly Summary"]).map((freqOption) => (
                                                         <div
                                                             key={freqOption}
                                                             onClick={() => {
@@ -2293,6 +2387,107 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
                             {isSubmitting ? "Saving..." : "Submit Alert"}
                         </button>
                     </div>
+
+                    {/* Alert Info Overlay Modal */}
+                    {showAlertInfoModal && selectedPresets.length > 0 && (
+                        <div
+                            onClick={() => setShowAlertInfoModal(false)}
+                            style={{
+                                position: "absolute",
+                                inset: 0,
+                                zIndex: 10001,
+                                background: "rgba(15, 23, 42, 0.45)",
+                                backdropFilter: "blur(3px)",
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                padding: "20px",
+                            }}
+                        >
+                            <div
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                    background: "#ffffff",
+                                    borderRadius: "16px",
+                                    maxWidth: "500px",
+                                    width: "100%",
+                                    padding: "22px 24px",
+                                    boxShadow: "0 20px 40px -8px rgba(15, 23, 42, 0.28)",
+                                    border: "1px solid #e2e8f0",
+                                }}
+                            >
+                                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                                        <div style={{ width: 34, height: 34, borderRadius: "10px", background: "#eff6ff", border: "1px solid #bfdbfe", display: "flex", alignItems: "center", justifyContent: "center", color: "#0047FF" }}>
+                                            <Info size={18} />
+                                        </div>
+                                        <div>
+                                            <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 800, color: "#0f172a" }}>
+                                                {selectedPresets[0].name}
+                                            </h3>
+                                            <span style={{ fontSize: "11px", color: "#64748b", fontWeight: 600 }}>
+                                                {selectedPresets[0].category}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowAlertInfoModal(false)}
+                                        style={{ background: "#f1f5f9", border: "none", borderRadius: "8px", padding: "6px", cursor: "pointer", color: "#64748b", display: "flex" }}
+                                    >
+                                        <X size={16} />
+                                    </button>
+                                </div>
+
+                                <div style={{ fontSize: "12.5px", color: "#334155", lineHeight: 1.6, display: "flex", flexDirection: "column", gap: "10px" }}>
+                                    <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "10px 12px" }}>
+                                        <div style={{ fontSize: "11px", fontWeight: 700, color: "#475569", textTransform: "uppercase", marginBottom: "4px" }}>
+                                            Formula & Source
+                                        </div>
+                                        <div style={{ fontSize: "12px", fontWeight: 600, color: "#0f172a" }}>
+                                            {selectedPresets[0].formula}
+                                        </div>
+                                    </div>
+
+                                    <div style={{ background: "#fff7ed", border: "1px solid #ffedd5", borderRadius: "10px", padding: "10px 12px" }}>
+                                        <div style={{ fontSize: "11px", fontWeight: 700, color: "#9a3412", textTransform: "uppercase", marginBottom: "4px" }}>
+                                            Trigger Condition
+                                        </div>
+                                        <div style={{ fontSize: "12px", fontWeight: 600, color: "#9a3412" }}>
+                                            {selectedPresets[0].condition}
+                                        </div>
+                                    </div>
+
+                                    {Array.isArray(selectedPresets[0].infoSummary) && (
+                                        <ul style={{ margin: "4px 0 0 0", paddingLeft: "18px", display: "flex", flexDirection: "column", gap: "5px" }}>
+                                            {selectedPresets[0].infoSummary.map((line, i) => (
+                                                <li key={i} style={{ fontSize: "12px", color: "#475569" }}>{line}</li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+
+                                <div style={{ display: "flex", justifyContent: "flex-end", marginTop: "16px" }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowAlertInfoModal(false)}
+                                        style={{
+                                            padding: "8px 18px",
+                                            borderRadius: "8px",
+                                            border: "none",
+                                            background: "#0047FF",
+                                            color: "#ffffff",
+                                            fontSize: "12.5px",
+                                            fontWeight: 700,
+                                            cursor: "pointer",
+                                        }}
+                                    >
+                                        Got it
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                     {/* Toast Overlay */}
                     {showSuccessToast && (

@@ -142,7 +142,26 @@ export const buildPlatformChannelCond = async (platform, channel, prefix = '') =
 };
 
 /**
- * Robust helper to build WHERE clause for availability queries.
+ * Resolves the sub-category column in rb_pdp_olap, optionally falling back to product_subcategory.
+ */
+const resolveSubCategoryColumn = (pdpColsMap, includeProductSubcategory = false) => {
+    if (columnExists(pdpColsMap, 'sub_category')) {
+        return resolveColumn(pdpColsMap, 'sub_category');
+    }
+    if (columnExists(pdpColsMap, 'subcategory')) {
+        return resolveColumn(pdpColsMap, 'subcategory');
+    }
+    if (includeProductSubcategory && columnExists(pdpColsMap, 'product_subcategory')) {
+        return resolveColumn(pdpColsMap, 'product_subcategory');
+    }
+    return null;
+};
+
+const trimSubCategoryExpr = (colName, prefix = '') =>
+    `trim(BOTH '\\t\\n\\r ' FROM toString(${prefix}${colName}))`;
+
+/**
+ * Helper to build the ClickHouse WHERE clause for Availability Analysis.
  * Supports all advanced filters and correctly handles arrays.
  */
 const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
@@ -311,21 +330,29 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
         conditions.push(`trim(BOTH '\t\n ' FROM toString(${prefix}${actualWeightCol})) IN (${uniqueGArr.map(g => `'${escapeStr(g)}'`).join(',')})`);
     }
 
-    // SKU filter (Web_Pid based)
-    const sArr = [];
-    const parseSku = (val) => {
-        if (!val) return;
-        const items = Array.isArray(val) ? val : String(val).split(/[,|]/);
-        items.forEach(v => {
-            const trimmed = v.trim();
-            if (trimmed && trimmed !== 'All' && trimmed !== 'all') {
-                sArr.push(trimmed);
+    const parseDelimitedValues = (val, splitOnComma = true) => {
+        if (!val || val === 'All' || val === 'all') return [];
+        let items;
+        if (Array.isArray(val)) {
+            items = val;
+        } else {
+            const rawStr = String(val);
+            if (rawStr.includes(';;') || rawStr.includes('|')) {
+                items = rawStr.split(/;;|\|/);
+            } else {
+                items = splitOnComma ? rawStr.split(',') : [rawStr];
             }
-        });
+        }
+        return items
+            .map(v => String(v || '').trim())
+            .filter(v => v && v !== 'All' && v !== 'all');
     };
 
-    if (sku) parseSku(sku);
-    if (skus) parseSku(skus);
+    // SKU filter (Web_Pid or Product name based)
+    const sArr = [
+        ...parseDelimitedValues(sku, true),
+        ...parseDelimitedValues(skus, true)
+    ];
 
     if (sArr.length > 0) {
         const uniqueSArr = [...new Set(sArr)];
@@ -336,38 +363,43 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
         conditions.push(`(${prefix}Web_Pid IN (${pidConds}) OR ${nameConds})`);
     }
 
-    // SKU name filter (Product name based - from drawer skuName param)
+    // SKU name filter (Product name based - from drawer skuName param; preserve commas inside names)
     if (filters.skuName && filters.skuName !== 'All') {
-        const snArr = Array.isArray(filters.skuName) ? filters.skuName.filter(v => v !== 'All') : [filters.skuName];
+        const snArr = [...new Set(parseDelimitedValues(filters.skuName, false))];
         if (snArr.length > 0) {
             const snConds = snArr.map(s => `${prefix}Product ILIKE '%${escapeStr(s)}%'`).join(' OR ');
             conditions.push(`(${snConds})`);
         }
     }
 
+    const effectivePrefix = prefix || (tableAlias ? `${tableAlias}.` : 'rb_pdp_olap.');
+
+    // Explicit Web_Pid filter (from drawer skuCode / skuCode[] param)
+    const skuCodeArr = [
+        ...parseDelimitedValues(filters.skuCode, true),
+        ...parseDelimitedValues(filters['skuCode[]'], true)
+    ];
+
+    if (skuCodeArr.length > 0) {
+        const actualPidCol = columnExists(pdpColsMap, 'Web_Pid')
+            ? resolveColumn(pdpColsMap, 'Web_Pid', 'Web_Pid')
+            : 'sku_code';
+        const uniquePidArr = [...new Set(skuCodeArr)];
+        conditions.push(`toString(${effectivePrefix}${actualPidCol}) IN (${uniquePidArr.map(s => `'${escapeStr(s)}'`).join(',')})`);
+    }
+
     // SAP Code filter (for DRL client or any table with sap_code column)
-    const sapArr = [];
-    const parseSap = (val) => {
-        if (!val) return;
-        const items = Array.isArray(val) ? val : String(val).split(/[,|]/);
-        items.forEach(v => {
-            const trimmed = v.trim();
-            if (trimmed && trimmed !== 'All' && trimmed !== 'all') {
-                sapArr.push(trimmed);
-            }
-        });
-    };
-    if (filters.sapCode) parseSap(filters.sapCode);
-    if (filters.sapCodes) parseSap(filters.sapCodes);
-    if (filters.sap_code) parseSap(filters.sap_code);
-    if (filters.skuCode) parseSap(filters.skuCode);
+    const sapArr = [
+        ...parseDelimitedValues(filters.sapCode, true),
+        ...parseDelimitedValues(filters.sapCodes, true),
+        ...parseDelimitedValues(filters.sap_code, true)
+    ];
 
     if (sapArr.length > 0) {
         const actualSapCol = columnExists(pdpColsMap, 'sap_code')
             ? resolveColumn(pdpColsMap, 'sap_code', 'sap_code')
             : (columnExists(pdpColsMap, 'Web_Pid') ? resolveColumn(pdpColsMap, 'Web_Pid', 'Web_Pid') : 'sku_code');
         const uniqueSapArr = [...new Set(sapArr)];
-        const effectivePrefix = prefix || (tableAlias ? `${tableAlias}.` : 'rb_pdp_olap.');
         conditions.push(`toString(${effectivePrefix}${actualSapCol}) IN (${uniqueSapArr.map(s => `'${escapeStr(s)}'`).join(',')})`);
     }
 
@@ -378,6 +410,19 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
         const sbArr = (Array.isArray(subBrandVal) ? subBrandVal : String(subBrandVal).split(',')).map(s => s.trim()).filter(s => s && s !== 'All' && s !== 'all');
         if (sbArr.length > 0) {
             conditions.push(`toString(${prefix}${actualSubCol}) IN (${sbArr.map(s => `'${escapeStr(s)}'`).join(',')})`);
+        }
+    }
+
+    // Sub Category filter (supports sub_category/subcategory and falls back to product_subcategory)
+    const subCatVal = filters.subCategory || filters.sub_category || filters['subCategory[]'] || filters['sub_category[]'] || filters.selectedSubCategory;
+    const actualSubCatCol = resolveSubCategoryColumn(pdpColsMap, true);
+    if (subCatVal && subCatVal !== 'All' && subCatVal !== 'all' && actualSubCatCol) {
+        const scArr = parseDelimitedValues(subCatVal, true)
+            .map(s => s.toLowerCase())
+            .filter(Boolean);
+        if (scArr.length > 0) {
+            const uniqueScArr = [...new Set(scArr)];
+            conditions.push(`lower(${trimSubCategoryExpr(actualSubCatCol, prefix)}) IN (${uniqueScArr.map(s => `'${escapeStr(s)}'`).join(',')})`);
         }
     }
 
@@ -453,8 +498,8 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
     }
 
     // Reseller_Name filter (DRL DB context only)
-    const dbName = getCurrentDbName();
-    if (dbName === 'drl' || dbName === 'prestige') {
+    const dbName = String(getCurrentDbName() || '').toLowerCase();
+    if (dbName === 'drl') {
         const resellerVal = filters.resellerName || filters.resellerNames;
         if (resellerVal && resellerVal !== 'All' && resellerVal !== 'all') {
             const rArr = Array.isArray(resellerVal) ? resellerVal : [resellerVal];
@@ -833,7 +878,7 @@ const getAbsoluteOsaOverview = async (filters) => {
 const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
     console.log('[getAbsoluteOsaPlatformKpiMatrix] Request received with filters:', filters);
 
-    const cacheKey = generateCacheKey('platform_kpi_matrix', filters);
+    const cacheKey = generateCacheKey('platform_kpi_matrix_v2', filters);
 
     return getCachedOrCompute(cacheKey, async () => {
         try {
@@ -858,11 +903,35 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
             // Determine group column based on viewMode
             const isMars = getCurrentDbName() === 'mars';
             const vMode = (viewMode || 'Platform').toLowerCase();
+            const isSubCategoryView = vMode === 'sub-category' || vMode === 'subcategory' || vMode === 'sub_category';
             console.log(`\n[DEBUG KPI MATRIX] viewMode: "${viewMode}", normalized: "${vMode}"`);
+
+            const pdpColsForSubCat = await getTableColumns('rb_pdp_olap');
+            const strictSubCatCol = (pdpColsForSubCat && pdpColsForSubCat.size > 0)
+                ? resolveSubCategoryColumn(pdpColsForSubCat, false)
+                : null;
+            const hasSubCategory = Boolean(strictSubCatCol);
+
+            let resolvedSubCatCol = null;
+            if (isSubCategoryView) {
+                resolvedSubCatCol = strictSubCatCol;
+                if (!resolvedSubCatCol) {
+                    return {
+                        section: "platform_kpi_matrix",
+                        viewMode,
+                        hasSubCategory,
+                        columns: ['KPI'],
+                        rows: [],
+                        filters,
+                        timestamp: new Date().toISOString()
+                    };
+                }
+            }
 
             const groupColumn = vMode === 'platform' ? 'Platform' :
                 (vMode === 'format' || vMode === 'category') ? 'Category' :
-                    'Location';
+                    isSubCategoryView ? resolvedSubCatCol :
+                        'Location';
             console.log(`[DEBUG KPI MATRIX] groupColumn: "${groupColumn}"`);
             // Build base filter conditions using the helper (excluding date as it's handled separately for current/prev)
             const baseFilterParams = { ...filters };
@@ -907,19 +976,28 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 }
             }
 
-            const isPlatformView = vMode === 'platform';
-            const colExpr = isPlatformView ? 'lower(Platform)' : groupColumn;
-            const t1ColExpr = isPlatformView ? 'lower(t1.Platform)' : `t1.${groupColumn}`;
-            const tColExpr = isPlatformView ? 'lower(t.Platform)' : `t.${groupColumn}`;
-
-            const invalidLocationCond = vMode === 'city' ? "AND Location != '0'" : "";
+            const invalidLocationCond = vMode === 'city'
+                ? "AND Location != '0'"
+                : isSubCategoryView
+                    ? `AND ${trimSubCategoryExpr(groupColumn)} NOT IN ('', '0', 'null', 'NULL', 'na', 'NA', 'n/a', 'N/A', '\\n', '\\\\n', '\\\\\\\\n')`
+                    : "";
             const dateRangeCond = (startDate && endDate)
                 ? `AND DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'`
                 : '';
+            const isPlatformView = vMode === 'platform';
+            const colExpr = isPlatformView
+                ? 'lower(Platform)'
+                : (isSubCategoryView ? trimSubCategoryExpr(groupColumn) : groupColumn);
+            const t1ColExpr = isPlatformView
+                ? 'lower(t1.Platform)'
+                : (isSubCategoryView ? trimSubCategoryExpr(groupColumn, 't1.') : `t1.${groupColumn}`);
+            const tColExpr = isPlatformView
+                ? 'lower(t.Platform)'
+                : (isSubCategoryView ? trimSubCategoryExpr(groupColumn, 't.') : `t.${groupColumn}`);
             const distinctQuery = `
                 SELECT DISTINCT ${colExpr} as value
                 FROM rb_pdp_olap
-                WHERE ${groupColumn} IS NOT NULL AND ${groupColumn} != ''
+                WHERE ${groupColumn} IS NOT NULL AND toString(${groupColumn}) != ''
                 ${dateRangeCond}
                 ${invalidLocationCond}
                 ${baseFilter}
@@ -949,6 +1027,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 return {
                     section: "platform_kpi_matrix",
                     viewMode,
+                    hasSubCategory,
                     columns: ['KPI'],
                     rows: [],
                     filters,
@@ -1268,7 +1347,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                         GROUP BY l_key
                     )
                     SELECT 
-                        t1.${groupColumn} as col_value,
+                        ${t1ColExpr} as col_value,
                         l.mapped_region as drill_item,
                         -- KPI Components for selected period
                         SUM(if(t1.DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}', ifNull(toFloat64OrZero(toString(t1.neno_osa)), 0), 0)) as sum_neno,
@@ -1298,7 +1377,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                     FROM rb_pdp_olap t1
                     LEFT JOIN location_mapping l ON lower(t1.Location) = l.l_key
                     WHERE t1.DATE BETWEEN '${doiLookbackDate}' AND '${currentEndDate.format('YYYY-MM-DD')}'
-                      AND t1.${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                      AND ${t1ColExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                       ${breakdownBaseFilter}
                     GROUP BY col_value, drill_item
                 `;
@@ -1367,7 +1446,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
 
                 const periodQuery = `
                     SELECT 
-                        t1.${groupColumn} as col_value,
+                        ${t1ColExpr} as col_value,
                         -- Yesterday
                         SUM(if(toDate(t1.DATE) = '${yesterdayStr}', ifNull(toFloat64OrZero(toString(t1.neno_osa)), 0), 0)) as neno_yesterday,
                         SUM(if(toDate(t1.DATE) = '${yesterdayStr}', ifNull(toFloat64OrZero(toString(t1.deno_osa)), 0), 0)) as deno_yesterday,
@@ -1389,7 +1468,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                         SUM(if(toDate(t1.DATE) BETWEEN '${l3mStr}' AND '${latestStr}', ifNull(toFloat64OrZero(toString(t1.buy_box_neno_osa)), 0), 0)) as buybox_neno_l3m
                     FROM rb_pdp_olap t1
                     WHERE t1.DATE BETWEEN '${l3mStr}' AND '${latestStr}'
-                      AND t1.${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                      AND ${t1ColExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                       ${baseFilter}
                     GROUP BY col_value
                 `;
@@ -1462,12 +1541,12 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 if (compBrands.length > 0) {
                     const compQuery = `
                         SELECT 
-                            ${groupColumn} as col_value,
+                            ${colExpr} as col_value,
                             Brand as drill_item,
                             (SUM(ifNull(toFloat64OrZero(toString(neno_osa)), 0)) / nullIf(SUM(ifNull(toFloat64OrZero(toString(deno_osa)), 0)), 0)) * 100 as osa
                         FROM rb_pdp_olap
                         WHERE DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'
-                          AND ${groupColumn} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
+                          AND ${colExpr} IN (${columnValues.map(v => `'${escapeStr(v)}'`).join(',')})
                           AND Brand IN (${compBrands.map(b => `'${escapeStr(b)}'`).join(',')})
                           ${baseFilter}
                         GROUP BY col_value, drill_item
@@ -1490,6 +1569,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
             return {
                 section: "platform_kpi_matrix",
                 viewMode,
+                hasSubCategory,
                 columns: ['KPI', ...columnValues],
                 rows: isPrestige
                     ? [kpiRows.osa, kpiRows.buybox, kpiRows.delivery, kpiRows.skucount, kpiRows.metroAvailability, kpiRows.fillrate, kpiRows.psl]
@@ -1635,8 +1715,8 @@ const getStandaloneOsaPlatformKpiMatrix = async (filters) => {
             }
 
             const invalidLocationCond = vMode === 'city' ? "AND Location != '0'" : "";
-            const dateRangeCond = (startDate && endDate) 
-                ? `AND DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'` 
+            const dateRangeCond = (startDate && endDate)
+                ? `AND DATE BETWEEN '${currentStartDate.format('YYYY-MM-DD')}' AND '${currentEndDate.format('YYYY-MM-DD')}'`
                 : '';
             const distinctQuery = `
                 SELECT DISTINCT ${groupColumn} as value
@@ -1788,7 +1868,7 @@ const getStandaloneOsaPlatformKpiMatrix = async (filters) => {
                         GROUP BY l_key
                     )
                     SELECT 
-                        t1.${groupColumn} as col_value,
+                        ${t1ColExpr} as col_value,
                         l.mapped_region as drill_item,
                         SUM(if(t1.DATE BETWEEN '${startStr}' AND '${endStr}', ifNull(toFloat64OrZero(toString(t1.neno_osa)), 0), 0)) as sum_neno,
                         SUM(if(t1.DATE BETWEEN '${startStr}' AND '${endStr}', ifNull(toFloat64OrZero(toString(t1.deno_osa)), 0), 0)) as sum_deno
@@ -2687,8 +2767,8 @@ const getAvailabilityFilterOptions = async ({ filterType, platform, brand, categ
             const pdpColsMap = await getTableColumns('rb_pdp_olap');
             const actualWeightCol = resolveColumn(pdpColsMap, 'weight', resolveColumn(pdpColsMap, 'grammage', 'Weight'));
             const platformCond = await buildPlatformChannelCond(platform, channel);
-            const whereClause = platformCond 
-                ? `WHERE ${actualWeightCol} IS NOT NULL AND toString(${actualWeightCol}) != '' AND toString(${actualWeightCol}) != '0' AND ${platformCond}` 
+            const whereClause = platformCond
+                ? `WHERE ${actualWeightCol} IS NOT NULL AND toString(${actualWeightCol}) != '' AND toString(${actualWeightCol}) != '0' AND ${platformCond}`
                 : `WHERE ${actualWeightCol} IS NOT NULL AND toString(${actualWeightCol}) != '' AND toString(${actualWeightCol}) != '0'`;
 
             const query = `
@@ -2701,6 +2781,16 @@ const getAvailabilityFilterOptions = async ({ filterType, platform, brand, categ
             return { options: results.map(r => r.value).filter(Boolean) };
         } catch (error) {
             console.error('[getAvailabilityFilterOptions] Grammage Error:', error);
+            return { options: [] };
+        }
+    }
+
+    if (filterType === 'subCategories' || filterType === 'sub_categories') {
+        try {
+            const options = await getSubCategories(filters);
+            return { options };
+        } catch (error) {
+            console.error('[getAvailabilityFilterOptions] SubCategories Error:', error);
             return { options: [] };
         }
     }
@@ -2818,8 +2908,8 @@ const getAvailabilityFilterOptions = async ({ filterType, platform, brand, categ
             }
 
             if (filterType === 'resellerNames') {
-                const dbName = getCurrentDbName();
-                if (dbName === 'drl' || dbName === 'prestige') {
+                const dbName = String(getCurrentDbName() || '').toLowerCase();
+                if (dbName === 'drl') {
                     const resellerConditions = [
                         `Reseller_Name IS NOT NULL AND Reseller_Name != ''`,
                         `Comp_flag = 0`
@@ -4048,6 +4138,100 @@ const getBrandSkuCityDayLevel = async (filters) => {
 };
 
 /**
+ * Dynamic Sub-Category list fetching from rb_pdp_olap.
+ * Checks if sub_category / subcategory column exists in the current tenant's rb_pdp_olap table.
+ * If the column does NOT exist (or has no populated values), returns [].
+ */
+const getSubCategories = async (filters = {}) => {
+    const cachePrefix = filters.includeProductSubcategory ? 'osa-sub-categories-all' : 'osa-sub-categories';
+    const cacheKey = generateCacheKey(cachePrefix, filters);
+    return getCachedOrCompute(cacheKey, async () => {
+        try {
+            const pdpCols = await getTableColumns('rb_pdp_olap');
+            const subCatCol = resolveSubCategoryColumn(pdpCols, Boolean(filters.includeProductSubcategory));
+            if (!subCatCol) {
+                return [];
+            }
+
+            const valExpr = trimSubCategoryExpr(subCatCol);
+            const conditions = [
+                `isNotNull(${subCatCol})`,
+                `${valExpr} NOT IN ('', '0', 'null', 'NULL', 'na', 'NA', 'n/a', 'N/A', '\\n', '\\\\n', '\\\\\\\\n')`
+            ];
+
+            if (columnExists(pdpCols, 'Comp_flag') && filters.ownBrandsOnly !== false && filters.ownBrandsOnly !== 'false') {
+                const compCol = resolveColumn(pdpCols, 'Comp_flag');
+                conditions.push(`toString(${compCol}) = '0'`);
+            }
+
+            const parseList = (val) => {
+                if (!val || val === 'All' || val === 'all') return [];
+                const raw = Array.isArray(val) ? val : String(val).split(/[,|]/);
+                return raw.map(v => String(v || '').trim()).filter(v => v && v.toLowerCase() !== 'all' && v.toLowerCase() !== 'all india' && v.toLowerCase() !== 'select all');
+            };
+
+            const platformCond = await buildPlatformChannelCond(filters.platform, filters.channel);
+            if (platformCond) conditions.push(platformCond);
+
+            const catArr = parseList(filters.category || filters.categories || filters.format || filters.formats);
+            if (catArr.length > 0 && columnExists(pdpCols, 'Category')) {
+                const catCol = resolveColumn(pdpCols, 'Category');
+                conditions.push(`lower(trim(BOTH '\t\n ' FROM toString(${catCol}))) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
+            }
+
+            const brandArr = parseList(filters.brand);
+            if (brandArr.length > 0 && columnExists(pdpCols, 'Brand')) {
+                const brandCol = resolveColumn(pdpCols, 'Brand');
+                conditions.push(`lower(replace(${brandCol}, ' ', '_')) IN (${brandArr.map(b => `'${escapeStr(b.toLowerCase().replace(/\s+/g, '_'))}'`).join(',')})`);
+            }
+
+            const subBrandArr = parseList(filters.subBrand || filters.sub_brand);
+            if (subBrandArr.length > 0 && (columnExists(pdpCols, 'sub_brand') || columnExists(pdpCols, 'subbrand'))) {
+                const subBrandCol = columnExists(pdpCols, 'sub_brand') ? resolveColumn(pdpCols, 'sub_brand') : resolveColumn(pdpCols, 'subbrand');
+                conditions.push(`lower(trim(BOTH '\t\n ' FROM toString(${subBrandCol}))) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
+            }
+
+            const locArr = parseList(filters.location || filters.city || filters.cities);
+            if (locArr.length > 0 && columnExists(pdpCols, 'Location')) {
+                const locCol = resolveColumn(pdpCols, 'Location');
+                conditions.push(`lower(replace(${locCol}, ' ', '_')) IN (${locArr.map(l => `'${escapeStr(l.toLowerCase().replace(/\s+/g, '_'))}'`).join(',')})`);
+            }
+
+            const dbName = String(getCurrentDbName() || '').toLowerCase();
+            if (dbName === 'drl' && filters.resellerName && filters.resellerName !== 'All') {
+                const resArr = parseList(filters.resellerName);
+                if (resArr.length > 0 && columnExists(pdpCols, 'Reseller_Name')) {
+                    conditions.push(`Reseller_Name IN (${resArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                }
+            }
+
+            const query = `
+                SELECT DISTINCT ${valExpr} as sub_category
+                FROM rb_pdp_olap
+                WHERE ${conditions.join(' AND ')}
+                ORDER BY sub_category ASC
+            `;
+            const rows = await queryClickHouse(query);
+            const seen = new Set();
+            const unique = [];
+            for (const r of rows || []) {
+                const val = r?.sub_category ? String(r.sub_category).trim() : '';
+                if (!val) continue;
+                const low = val.toLowerCase();
+                if (!seen.has(low)) {
+                    seen.add(low);
+                    unique.push(val);
+                }
+            }
+            return unique;
+        } catch (error) {
+            console.error('[getSubCategories] Error:', error.message);
+            return [];
+        }
+    }, CACHE_TTL.MEDIUM);
+};
+
+/**
  * Get distinct Brand values from rb_pdp_olap for the Market Coverage filter modal.
  * Optionally scoped by platform/channel/category.
  */
@@ -4100,5 +4284,6 @@ export default {
     getAvailabilityCompetitionBrandTrends,
     getAvailabilityCompetitionSkuTrends,
     getBrandSkuCityDayLevel,
-    getDistinctBrands
+    getDistinctBrands,
+    getSubCategories
 };

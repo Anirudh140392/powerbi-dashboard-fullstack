@@ -370,7 +370,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         filterLogic: 'OR',
     })
 
-    const { maxDate, minDate, selectedChannel, selectedLocation, platform: globalPlatform, selectedBrand, selectedCategory, selectedMsl, selectedSubBrand, subBrands: subBrandsContext, timeStart, setTimeStart, timeEnd, setTimeEnd, setUserSetDate, setCompareStart, setCompareEnd, setComparisonLabel } = useContext(FilterContext)
+    const { maxDate, minDate, selectedChannel, selectedLocation, platform: globalPlatform, selectedBrand, selectedCategory, selectedAvailSubCategory, selectedMsl, selectedSubBrand, subBrands: subBrandsContext, timeStart, setTimeStart, timeEnd, setTimeEnd, setUserSetDate, setCompareStart, setCompareEnd, setComparisonLabel } = useContext(FilterContext)
     const maxDateStr = useMemo(() => maxDate?.format('YYYY-MM-DD'), [maxDate])
     const minDateStr = useMemo(() => minDate?.format('YYYY-MM-DD'), [minDate])
 
@@ -685,6 +685,10 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                 if (activeCategories.length > 0) params.append('category', activeCategories.join(','));
                 if (selectedChannel && selectedChannel !== 'All') params.append('channel', selectedChannel);
                 if (selectedLocation && selectedLocation !== 'All') params.append('location', selectedLocation);
+                if (selectedAvailSubCategory && selectedAvailSubCategory !== 'All') {
+                    const sc = Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(',') : selectedAvailSubCategory;
+                    if (sc) params.append('subCategory', sc);
+                }
                 if (startDate) params.append('startDate', startDate);
                 if (endDate) params.append('endDate', endDate);
 
@@ -719,6 +723,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         selectedLocation,
         globalPlatform,
         selectedCategory,
+        selectedAvailSubCategory,
     ])
 
     // Initialize drafts once per opening so shared date changes do not discard edits.
@@ -860,6 +865,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
         brand: 'Brand',
         month: 'Month',
         category: 'Category',
+        subCategory: 'Sub-Category',
         sku: 'SKU',
     }
 
@@ -918,7 +924,7 @@ export default function AdvancedFilterModal({ isOpen, onClose, filters, onApply,
                                 <section className="rounded-xl border border-slate-200 bg-slate-50/50 p-2.5">
                                     <div className="flex items-center gap-2 mb-2">
                                         <span className="text-xs text-slate-700 uppercase tracking-[0.1em] font-bold">
-                                            Entities
+                                            Filter by {dimensionLabels[currentDimension] || currentDimension} Entities
                                         </span>
                                     </div>
                                     <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">

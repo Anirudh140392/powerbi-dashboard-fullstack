@@ -157,6 +157,9 @@ export function generateCacheKey(section, filters) {
     const sb = filters.subBrand || filters.sub_brand || filters.selectedSubBrand;
     if (sb && sb !== 'all' && sb !== 'All') key += `:sb_${normalize(sb)}`;
 
+    const sc = filters.subCategory || filters.sub_category || filters.selectedSubCategory;
+    if (sc && sc !== 'all' && sc !== 'All') key += `:subcat_${normalize(sc)}`;
+
     const sap = filters.sapCode || filters.sapCodes || filters.sap_code || filters.skuCode;
     if (sap && sap !== 'all' && sap !== 'All') key += `:sap_${normalize(sap)}`;
 

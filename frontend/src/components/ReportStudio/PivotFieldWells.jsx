@@ -156,6 +156,7 @@ function FieldOptions({ field, area, config, options, actions, onMove, onRemove 
             </Box>
 
             {kpi ? (
+                getAggregation(field, config.aggregations) === "share" ? <Typography sx={hintSx}>Calculated from total matching results divided by total search results.</Typography> : (
                 <Box>
                     <Typography sx={sectionTitleSx}>Summarise by</Typography>
                     <ToggleButtonGroup
@@ -171,7 +172,7 @@ function FieldOptions({ field, area, config, options, actions, onMove, onRemove 
                     </ToggleButtonGroup>
                     {!field.additive && <Typography sx={hintSx}>{field.label} is a rate or average, so it can't be summed across rows.</Typography>}
                 </Box>
-            ) : (
+            )) : (
                 <Box>
                     <Typography sx={sectionTitleSx}>Show in</Typography>
                     <ToggleButtonGroup exclusive size="small" value={area} onChange={(_, next) => next && onMove(next)} sx={segmentedSx}>

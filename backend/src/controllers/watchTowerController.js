@@ -397,10 +397,11 @@ export const getKpiTrends = async (req, res) => {
  */
 export const getTrendsFilterOptions = async (req, res) => {
     try {
-        const { filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl } = req.query;
+        const filters = applyQcDateFilter({ ...req.query }, req);
+        const { filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate } = filters;
         const dbName = req.user?.dbName?.toLowerCase();
-        console.log('[getTrendsFilterOptions] API call for:', { filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, dbName });
-        const data = await watchTowerService.getTrendsFilterOptions({ filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, dbName });
+        console.log('[getTrendsFilterOptions] API call for:', { filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, dbName });
+        const data = await watchTowerService.getTrendsFilterOptions({ filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate, dbName });
         res.json(data);
     } catch (error) {
         console.error('[getTrendsFilterOptions] Error:', error);
@@ -639,8 +640,9 @@ export const getProducts = async (req, res) => {
  */
 export const getProductsWithSap = async (req, res) => {
     try {
-        const { platform, brand, category, subBrand, sub_brand, msl } = req.query;
-        const products = await watchTowerService.getProductsWithSap({ platform, brand, category, subBrand: subBrand || sub_brand, msl });
+        const filters = applyQcDateFilter({ ...req.query }, req);
+        const { platform, brand, category, subBrand, sub_brand, msl, period, startDate, endDate, maxAllowedDate } = filters;
+        const products = await watchTowerService.getProductsWithSap({ platform, brand, category, subBrand: subBrand || sub_brand, msl, period, startDate, endDate, maxAllowedDate });
         res.json(products);
     } catch (error) {
         console.error('[getProductsWithSap] Error:', error);
@@ -654,9 +656,10 @@ export const getProductsWithSap = async (req, res) => {
  */
 export const getSubBrands = async (req, res) => {
     try {
-        const { platform, brand, category, resellerName } = req.query;
+        const filters = applyQcDateFilter({ ...req.query }, req);
+        const { platform, brand, category, resellerName, period, startDate, endDate, maxAllowedDate } = filters;
         const dbName = req.user?.dbName?.toLowerCase();
-        const subBrands = await watchTowerService.getSubBrands({ platform, brand, category, resellerName, dbName });
+        const subBrands = await watchTowerService.getSubBrands({ platform, brand, category, resellerName, period, startDate, endDate, maxAllowedDate, dbName });
         res.json(subBrands);
     } catch (error) {
         console.error('[getSubBrands] Error:', error);

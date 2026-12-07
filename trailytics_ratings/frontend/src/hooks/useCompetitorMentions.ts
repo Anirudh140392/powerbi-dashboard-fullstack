@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { authenticatedFetch } from '../utils/auth';
-import { resolveCompanyId } from '../utils/tenant';
+import { resolveCompanyId, resolveCompanyName, resolveDbName } from '../utils/tenant';
 
 export interface ServerCompetitorMention {
     id: number;
@@ -32,9 +32,11 @@ export interface CompetitorMentionsResponse {
 
 interface Options {
     brand?: string;
+    category?: string;
     platform?: string;
     dateFrom?: string;
     dateTo?: string;
+    periodMonths?: number;
     limit?: number;
 }
 
@@ -45,13 +47,17 @@ export function useCompetitorMentions(opts: Options = {}) {
 
     useEffect(() => {
         const companyId = resolveCompanyId();
+        const dbName = resolveDbName() || resolveCompanyName();
         const backendUrl = (import.meta.env.VITE_RATINGS_API_URL || import.meta.env.VITE_API_URL) || '';
         const q = new URLSearchParams({ company_id: companyId });
-        if (opts.brand)    q.set('brand', opts.brand);
-        if (opts.platform) q.set('platform', opts.platform);
-        if (opts.dateFrom) q.set('date_from', opts.dateFrom);
-        if (opts.dateTo)   q.set('date_to', opts.dateTo);
-        if (opts.limit)    q.set('limit', String(opts.limit));
+        if (dbName)            q.set('db_name', dbName);
+        if (opts.brand)        q.set('brand', opts.brand);
+        if (opts.category)     q.set('category', opts.category);
+        if (opts.platform)     q.set('platform', opts.platform);
+        if (opts.dateFrom)     q.set('date_from', opts.dateFrom);
+        if (opts.dateTo)       q.set('date_to', opts.dateTo);
+        if (opts.periodMonths) q.set('period_months', String(opts.periodMonths));
+        if (opts.limit)        q.set('limit', String(opts.limit));
 
         let cancelled = false;
         setLoading(true);
@@ -61,7 +67,7 @@ export function useCompetitorMentions(opts: Options = {}) {
             .catch(e => { if (!cancelled) setError(e.message); })
             .finally(() => { if (!cancelled) setLoading(false); });
         return () => { cancelled = true; };
-    }, [opts.brand, opts.platform, opts.dateFrom, opts.dateTo, opts.limit]);
+    }, [opts.brand, opts.category, opts.platform, opts.dateFrom, opts.dateTo, opts.periodMonths, opts.limit]);
 
     return { data, loading, error };
 }

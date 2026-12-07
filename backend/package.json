@@ -6,7 +6,8 @@
   "main": "src/app.js",
   "scripts": {
     "redis": "redis-server",
-    "dev": "concurrently \"nodemon --max-http-header-size=81920 src/app.js\" \"npm run dev --prefix ../trailytics_ratings/backend\" \"npm run dev --prefix ../trailytics_content_analysis/backend\" \"npm run dev --prefix ../report_backend\"",
+    "dev:ds-tester": "uvicorn ds_tester.backend.routes:app --app-dir .. --host 0.0.0.0 --port 8002",
+    "dev": "concurrently \"nodemon --max-http-header-size=81920 src/app.js\" \"npm run dev --prefix ../trailytics_ratings/backend\" \"npm run dev --prefix ../trailytics_content_analysis/backend\" \"npm run dev --prefix ../report_backend\" \"npm run dev:ds-tester\"",
     "start": "node --max-http-header-size=81920 src/app.js"
   },
   "keywords": [],

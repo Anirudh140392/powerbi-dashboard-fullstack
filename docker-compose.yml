@@ -110,6 +110,8 @@ services:
     environment:
       - API_BASE_URL=http://backend_multiple:5000
       - FRONTEND_URL=http://frontend_multiple:9500
+      - RATINGS_API_URL=http://ratings_backend:3001
+      - CONTENT_API_URL=http://content_backend:8000
       - CHROME_BIN=/usr/bin/chromium
       - SE_CHROMEDRIVER=/usr/bin/chromedriver
       - DS_TESTER_FORCE_HEADLESS=1

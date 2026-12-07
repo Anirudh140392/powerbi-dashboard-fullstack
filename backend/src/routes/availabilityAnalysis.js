@@ -16,7 +16,8 @@ import {
     getSignalLabData,
     getCityDetailsForProduct,
     getBrandSkuCityDayLevel,
-    getBrandOptions
+    getBrandOptions,
+    getSubCategories
 } from '../controllers/availabilityAnalysisController.js';
 import accessControlMiddleware from '../middleware/accessControlMiddleware.js';
 
@@ -404,5 +405,8 @@ export default (app) => {
 
     // Brand options for Market Coverage filter modal (from rb_pdp_olap)
     app.get('/api/availability-analysis/brand-options', getBrandOptions);
+
+    // Dynamic Sub-Category options for Availability Analysis filter modal (returns [] if sub_category column missing in rb_pdp_olap)
+    app.get('/api/availability-analysis/sub-categories', getSubCategories);
 };
 

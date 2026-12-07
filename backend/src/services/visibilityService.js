@@ -4365,13 +4365,13 @@ class VisibilityService {
                             t1.keyword as keyword,
                             any(t1.web_pid) as web_pid,
                             arrayElement(arrayFilter(x -> lowerUTF8(x) NOT IN ('other', 'others', ''), topK(5)(t1.brand)), 1) as brand_name,
-                            COUNTIf(${numeratorCondition}) as num_keyword,
+                            sumIf(toInt32(t1.overall), ${numeratorCondition}) as num_keyword,
                             any(t2.total_overall) as den_keyword,
                             
-                            COUNTIf((${numeratorCondition}) AND toInt32(t1.spons) = 0) as num_organic_keyword,
+                            sumIf(toInt32(t1.organic), ${numeratorCondition}) as num_organic_keyword,
                             any(t2.total_organic) as den_organic_keyword,
                             
-                            COUNTIf((${numeratorCondition}) AND toInt32(t1.spons) = 1) as num_spons_keyword,
+                            sumIf(toInt32(t1.spons), ${numeratorCondition}) as num_spons_keyword,
                             any(t2.total_spons) as den_spons_keyword,
                             
                             ${hasWeightedImp ? `
@@ -4395,9 +4395,9 @@ class VisibilityService {
                         FROM ${kwTable} t1
                         LEFT JOIN (
                             SELECT keyword, 
-                                   COUNT(*) as total_overall,
-                                   COUNTIf(toInt32(spons) = 0) as total_organic,
-                                   COUNTIf(toInt32(spons) = 1) as total_spons
+                                   sum(toInt32(overall)) as total_overall,
+                                   sum(toInt32(organic)) as total_organic,
+                                   sum(toInt32(spons)) as total_spons
                                    ${hasWeightedImp ? `
                                    , SUM(toFloat64OrZero(toString(weighted_impressions))) as total_sov
                                    , SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) as total_ad_sov
@@ -4645,20 +4645,20 @@ class VisibilityService {
                                 count(DISTINCT keyword) as total_keywords,
                                 count(*) as total_impressions,
                                 ${hasSearchVolPct ? `ROUND(AVG(toFloat64OrZero(toString(search_volume_percentage))), 2)` : `COUNT(*)`} as total_search_volume,
-                                COUNTIf(lower(brand) IN (${ownBrandSubquery})) as num_overall,
-                                COUNT(*) as den_overall,
+                                sumIf(toInt32(overall), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`}) as num_overall,
+                                sum(toInt32(overall)) as den_overall,
                                 ROUND(num_overall * 100.0 / nullIf(den_overall, 0), 2) AS overall_sos,
 
                                 ${hasWeightedImp ? `
-                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery})), 0) as num_sov,
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`}), 0) as num_sov,
                                 SUM(toFloat64OrZero(toString(weighted_impressions))) as den_sov,
                                 ROUND(coalesce(num_sov, 0) * 100.0 / nullIf(den_sov, 0), 2) AS overall_sov,
 
-                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 1), 0) as num_ad_sov,
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`} AND toInt32(spons) = 1), 0) as num_ad_sov,
                                 SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) as den_ad_sov,
                                 ROUND(coalesce(num_ad_sov, 0) * 100.0 / nullIf(den_ad_sov, 0), 2) AS ad_sov,
 
-                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 0), 0) as num_organic_sov,
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`} AND toInt32(spons) = 0), 0) as num_organic_sov,
                                 SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) as den_organic_sov,
                                 ROUND(coalesce(num_organic_sov, 0) * 100.0 / nullIf(den_organic_sov, 0), 2) AS organic_sov,
                                 ` : `
@@ -4667,12 +4667,12 @@ class VisibilityService {
                                 null as organic_sov,
                                 `}
 
-                                COUNTIf(lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 0) as num_organic,
-                                COUNTIf(toInt32(spons) = 0) as den_organic,
+                                sumIf(toInt32(organic), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`}) as num_organic,
+                                sum(toInt32(organic)) as den_organic,
                                 ROUND(num_organic * 100.0 / nullIf(den_organic, 0), 2) AS organic_sos,
 
-                                COUNTIf(lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 1) as num_spons,
-                                COUNTIf(toInt32(spons) = 1) as den_spons,
+                                sumIf(toInt32(spons), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`}) as num_spons,
+                                sum(toInt32(spons)) as den_spons,
                                 ROUND(num_spons * 100.0 / nullIf(den_spons, 0), 2) AS paid_sos
                             FROM ${kwTable}
                             WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
@@ -4680,12 +4680,9 @@ class VisibilityService {
                               AND ${channelCondition}
                               AND ${locationCondition}
                               AND ${categoryCondition}
-                              AND ${brandCondition}
                               AND ${globalKeywordTypeCondition}
                               AND ${localKeywordTypeCondition}
                               AND ${keywordCondition}
-                              AND ${skuCondition}
-                              ${ownBrandsCondition}
                               ${rankCondition}
                               AND keyword IS NOT NULL AND keyword != ''
                         `;
@@ -4695,20 +4692,20 @@ class VisibilityService {
                             SELECT
                                 location_name as city,
                                 ${hasVolDist ? `ROUND(AVG(toFloat64OrZero(toString(volume_search_distribution))), 0) AS search_volume,` : (hasVolSearch ? `ROUND(AVG(toFloat64OrZero(toString(volume_search))), 0) AS search_volume,` : `null AS search_volume,`)}
-                                COUNTIf(lower(brand) IN (${ownBrandSubquery})) as num_overall,
-                                COUNT(*) as den_overall,
+                                sumIf(toInt32(overall), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`}) as num_overall,
+                                sum(toInt32(overall)) as den_overall,
                                 ROUND(num_overall * 100.0 / nullIf(den_overall, 0), 2) AS overall_sos,
 
                                 ${hasWeightedImp ? `
-                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery})), 0) as num_sov,
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`}), 0) as num_sov,
                                 SUM(toFloat64OrZero(toString(weighted_impressions))) as den_sov,
                                 ROUND(coalesce(num_sov, 0) * 100.0 / nullIf(den_sov, 0), 2) AS overall_sov,
 
-                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 1), 0) as num_ad_sov,
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`} AND toInt32(spons) = 1), 0) as num_ad_sov,
                                 SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) as den_ad_sov,
                                 ROUND(coalesce(num_ad_sov, 0) * 100.0 / nullIf(den_ad_sov, 0), 2) AS ad_sov,
 
-                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 0), 0) as num_organic_sov,
+                                COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`} AND toInt32(spons) = 0), 0) as num_organic_sov,
                                 SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) as den_organic_sov,
                                 ROUND(coalesce(num_organic_sov, 0) * 100.0 / nullIf(den_organic_sov, 0), 2) AS organic_sov,
                                 ` : `
@@ -4717,12 +4714,12 @@ class VisibilityService {
                                 null as organic_sov,
                                 `}
 
-                                COUNTIf(lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 0) as num_organic,
-                                COUNTIf(toInt32(spons) = 0) as den_organic,
+                                sumIf(toInt32(organic), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`}) as num_organic,
+                                sum(toInt32(organic)) as den_organic,
                                 ROUND(num_organic * 100.0 / nullIf(den_organic, 0), 2) AS organic_sos,
 
-                                COUNTIf(lower(brand) IN (${ownBrandSubquery}) AND toInt32(spons) = 1) as num_spons,
-                                COUNTIf(toInt32(spons) = 1) as den_spons,
+                                sumIf(toInt32(spons), ${brand && brand !== 'All' ? brandCondition : `lower(brand) IN (${ownBrandSubquery})`}) as num_spons,
+                                sum(toInt32(spons)) as den_spons,
                                 ROUND(num_spons * 100.0 / nullIf(den_spons, 0), 2) AS paid_sos
                             FROM ${kwTable}
                             WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
@@ -4730,12 +4727,9 @@ class VisibilityService {
                               AND ${channelCondition}
                               AND ${locationCondition}
                               AND ${categoryCondition}
-                              AND ${brandCondition}
                               AND ${globalKeywordTypeCondition}
                               AND ${localKeywordTypeCondition}
                               AND ${keywordCondition}
-                              AND ${skuCondition}
-                              ${ownBrandsCondition}
                               ${rankCondition}
                               AND keyword IS NOT NULL AND keyword != ''
                               AND location_name IS NOT NULL AND location_name != ''
@@ -4828,26 +4822,6 @@ class VisibilityService {
                 }
             }
 
-            // Location type filter based on channel/platform
-            const isEcomPlatform = (plat) => {
-                if (!plat || plat === 'All') return false;
-                const plats = String(plat).split(',').map(p => p.trim().toLowerCase());
-                return plats.some(p => ['amazon', 'flipkart'].includes(p));
-            };
-            const isQuickCommPlatform = (plat) => {
-                if (!plat || plat === 'All') return false;
-                const plats = String(plat).split(',').map(p => p.trim().toLowerCase());
-                return plats.some(p => ['blinkit', 'zepto', 'instamart', 'swiggy instamart', 'swiggy'].includes(p));
-            };
-
-            const NATIONAL_LABELS = "'nation', 'national', 'all india', 'india', 'total', 'pan india'";
-            let locationTypeFilter = "1=1";
-            if (channel === 'Quick Commerce' || isQuickCommPlatform(platform)) {
-                locationTypeFilter = `lower(location_name) NOT IN (${NATIONAL_LABELS})`;
-            } else if (channel === 'Ecommerce' || isEcomPlatform(platform)) {
-                locationTypeFilter = `lower(location_name) IN (${NATIONAL_LABELS})`;
-            }
-
             // Build keyword WHERE clause filter (scopes BOTH numerator and denominator to the keyword)
             let keywordWhereCondition = '1=1';
             if (keyword && keyword !== 'All') {
@@ -4914,12 +4888,12 @@ class VisibilityService {
                 SELECT
                     location_name AS city,
                     ${volColSelect},
-                    COUNTIf(${numCondition}) AS num_overall,
-                    COUNTIf(${numCondition} AND toInt32(spons) = 0) AS num_organic,
-                    COUNTIf(${numCondition} AND toInt32(spons) = 1) AS num_spons,
-                    COUNT(*) AS den_overall,
-                    COUNTIf(toInt32(spons) = 0) AS den_organic,
-                    COUNTIf(toInt32(spons) = 1) AS den_spons,
+                    sumIf(toInt32(overall), ${numCondition}) AS num_overall,
+                    sumIf(toInt32(organic), ${numCondition}) AS num_organic,
+                    sumIf(toInt32(spons), ${numCondition}) AS num_spons,
+                    sum(toInt32(overall)) AS den_overall,
+                    sum(toInt32(organic)) AS den_organic,
+                    sum(toInt32(spons)) AS den_spons,
                     ROUND(num_overall * 100.0 / NULLIF(den_overall, 0), 2) AS overall_sos,
                     ${hasWeightedImp ? `
                     COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition}), 0) AS num_sov,
@@ -4952,7 +4926,10 @@ class VisibilityService {
                   AND ${channelCondition}
                   AND ${keywordWhereCondition}
                   AND ${rankCondition}
-                  AND ${locationTypeFilter}
+                  AND ${buildCHCondition(location, 'location_name')}
+                  AND ${buildCHCondition(category, 'keyword_category', { isCategory: true })}
+                  AND ${buildCHCondition(processKeywordType(keywordType), 'keyword_type')}
+                  AND ${buildCHCondition(processKeywordType(keywordTypeFilter), 'keyword_type')}
                   AND location_name IS NOT NULL AND location_name != '' AND lower(location_name) NOT IN ('other', 'others')
                 GROUP BY city
                 HAVING den_overall > 0

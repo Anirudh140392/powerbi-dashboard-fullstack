@@ -21,7 +21,7 @@
 import { isMaricoImpressionsConversionServer } from '../config/clickhouse.js';
 
 const ratio = (num, den) => `${num} / nullIf(${den}, 0) * 100`;
-const kwTop10 = (c) => `${c.num('POSITION')} <= 10`;
+const kwTop10 = (c) => `${c.num('POSITION')} > 0 AND ${c.num('POSITION')} <= 10`;
 const kwShare = (column) => (c, own) => ({
     num: `sumIf(${c.num(column)}, ${own ? `${own} AND ` : ''}${kwTop10(c)})`,
     den: `sumIf(${c.num(column)}, ${kwTop10(c)})`,

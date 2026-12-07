@@ -36,6 +36,8 @@ export default function AvailablityAnalysis() {
     setSelectedMsl,
     selectedSapCode,
     selectedSubBrand,
+    selectedAvailSubCategory,
+    setSelectedAvailSubCategory,
     platforms
   } = useContext(FilterContext);
 
@@ -72,6 +74,7 @@ export default function AvailablityAnalysis() {
     subBrand: selectedSubBrand || "All",
     location: selectedLocation || "All",
     category: selectedCategory || "All",
+    subCategory: selectedAvailSubCategory || "All",
     productCategory: selectedProductCategory || "All",
     productType: selectedProductType || "All",
     zones: selectedZone || "All",
@@ -111,6 +114,9 @@ export default function AvailablityAnalysis() {
     if (newFilters.category && newFilters.category !== selectedCategory) {
       setSelectedCategory(newFilters.category);
     }
+    if (newFilters.subCategory !== undefined && newFilters.subCategory !== selectedAvailSubCategory) {
+      setSelectedAvailSubCategory(newFilters.subCategory);
+    }
     if (newFilters.productCategory && newFilters.productCategory !== selectedProductCategory) {
       setSelectedProductCategory(newFilters.productCategory);
     }
@@ -149,6 +155,7 @@ export default function AvailablityAnalysis() {
       subBrand: selectedSubBrand || prev.subBrand,
       location: selectedLocation || prev.location,
       category: selectedCategory || prev.category,
+      subCategory: selectedAvailSubCategory || prev.subCategory,
       productCategory: selectedProductCategory || prev.productCategory,
       productType: selectedProductType || prev.productType,
       zones: selectedZone || prev.zones,
@@ -165,7 +172,7 @@ export default function AvailablityAnalysis() {
       ? (selectedMsl.includes('1') && !selectedMsl.includes('0'))
       : (selectedMsl === '1');
     setMslFilter(isMslOnly ? '1' : '0');
-  }, [platform, selectedBrand, selectedSubBrand, selectedLocation, selectedCategory, selectedProductCategory, selectedProductType, timeStart, timeEnd, compareStart, compareEnd, selectedZone, selectedChannel, selectedMsl, selectedSapCode]);
+  }, [platform, selectedBrand, selectedSubBrand, selectedLocation, selectedCategory, selectedAvailSubCategory, selectedProductCategory, selectedProductType, timeStart, timeEnd, compareStart, compareEnd, selectedZone, selectedChannel, selectedMsl, selectedSapCode]);
 
   // Default to Quickcomm if available, otherwise Ecommerce, if current selection is 'All'
   useEffect(() => {
@@ -438,6 +445,24 @@ export default function AvailablityAnalysis() {
     }
   };
 
+  const fetchSubCategoryKpi = async (reqId) => {
+    try {
+      setApiErrors(prev => ({ ...prev, subCategoryKpi: null }));
+      const queryParams = buildQueryParams();
+      const res = await fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?viewMode=Sub-Category&${queryParams}`, { headers: getAuthHeaders() });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (reqId && requestSeqRef.current['subCategoryKpi'] !== reqId) return false;
+      setApiData(prev => ({ ...prev, subCategoryKpi: data }));
+      return true;
+    } catch (err) {
+      if (reqId && requestSeqRef.current['subCategoryKpi'] !== reqId) return false;
+      console.error('[SubCategoryKpi] API error:', err);
+      setApiErrors(prev => ({ ...prev, subCategoryKpi: err.message }));
+      return false;
+    }
+  };
+
   const fetchCityKpi = async (reqId) => {
     try {
       setApiErrors(prev => ({ ...prev, cityKpi: null }));
@@ -571,6 +596,7 @@ export default function AvailablityAnalysis() {
       case 'platformKpi': return fetchPlatformKpi(genReqId('platformKpi'));
       case 'formatKpi': return fetchFormatKpi(genReqId('formatKpi'));
       case 'cityKpi': return fetchCityKpi(genReqId('cityKpi'));
+      case 'subCategoryKpi': return fetchSubCategoryKpi(genReqId('subCategoryKpi'));
       case 'doi': return fetchDoi(queryParams, genReqId('doi'));
       case 'metroCity': return fetchMetroCity(queryParams, genReqId('metroCity'));
       case 'osaDetail': return fetchOsaDetail(osaDetailParams, genReqId('osaDetail'));
@@ -590,6 +616,7 @@ export default function AvailablityAnalysis() {
       sapCode: filters.sapCode,
       location: filters.location,
       category: filters.category,
+      subCategory: filters.subCategory,
       productCategory: filters.productCategory,
       productType: filters.productType,
       channel: filters.channel,
@@ -635,6 +662,7 @@ export default function AvailablityAnalysis() {
         fetchPlatformKpi(genReqId('platformKpi'));
         fetchFormatKpi(genReqId('formatKpi'));
         fetchCityKpi(genReqId('cityKpi'));
+        fetchSubCategoryKpi(genReqId('subCategoryKpi'));
         fetchDoi(queryParams, genReqId('doi'));
         fetchMetroCity(queryParams, genReqId('metroCity'));
         fetchOsaDetail(osaDetailParams, genReqId('osaDetail'));
