@@ -7,6 +7,8 @@ let _fetchPromise = null;
 const _tableCache = new Map();
 const _paretoColCache = new Map(); // key: `${normDb}.${tableName}` -> { value: boolean, fetchedAt: number }
 const _paretoFetchPromises = new Map();
+const _tableColumnsCache = new Map(); // key: `${normDb}.${tableName}` -> { value: Set<string>, fetchedAt: number }
+const _tableColumnsPromises = new Map();
 
 /**
  * Refreshes the set of enabled databases from admin_master.tb_database
@@ -201,6 +203,57 @@ export async function hasParetoStatusColumn(dbName, tableName) {
     }
 
     return _paretoFetchPromises.get(cacheKey);
+}
+
+/**
+ * Returns the lowercase Set of column names for a ClickHouse table (60s TTL).
+ * @param {string} dbName
+ * @param {string} [tableName]
+ * @returns {Promise<Set<string>>}
+ */
+export async function getOlapColumns(dbName, tableName) {
+    if (!dbName) return new Set();
+    const normDb = dbName.trim().toLowerCase();
+    let tbl = (tableName || getOlapTableName(normDb) || '').trim();
+    if (tbl.includes('.')) {
+        tbl = tbl.split('.').pop();
+    }
+    if (!normDb || !tbl) return new Set();
+
+    const cacheKey = `${normDb}.${tbl}`;
+    const cached = _tableColumnsCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt <= CACHE_TTL_MS) {
+        return cached.value;
+    }
+
+    if (!_tableColumnsPromises.has(cacheKey)) {
+        const lookupPromise = (async () => {
+            try {
+                const res = await clickhouse.query({
+                    query: `
+                        SELECT lower(name) AS col_name
+                        FROM system.columns
+                        WHERE lower(database) = {dbName:String}
+                          AND table = {tableName:String}
+                    `,
+                    query_params: { dbName: normDb, tableName: tbl },
+                    format: 'JSONEachRow'
+                });
+                const rows = await res.json();
+                const colSet = new Set(rows.map((r) => r.col_name).filter(Boolean));
+                _tableColumnsCache.set(cacheKey, { value: colSet, fetchedAt: Date.now() });
+                return colSet;
+            } catch (err) {
+                console.error('[olapResolver] Error fetching OLAP table columns:', err?.message || err);
+                return _tableColumnsCache.get(cacheKey)?.value ?? new Set();
+            } finally {
+                _tableColumnsPromises.delete(cacheKey);
+            }
+        })();
+        _tableColumnsPromises.set(cacheKey, lookupPromise);
+    }
+
+    return _tableColumnsPromises.get(cacheKey);
 }
 
 /**

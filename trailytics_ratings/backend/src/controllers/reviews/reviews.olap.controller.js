@@ -7,6 +7,7 @@
 import clickhouse from '../../config/clickhouse.js';
 import {
     getOlapTableName,
+    getOlapColumns,
     buildWebPidCondition,
     hasParetoStatusColumn,
     olapNormalizedParetoExpr,
@@ -30,18 +31,37 @@ export const getReviews = async (req, res) => {
                 rating_bifurcation } = req.query;
 
         const db = getTargetDb(req);
-        const hasPareto = await hasParetoStatusColumn(db, getOlapTable(req));
+        const olapTable = getOlapTable(req);
+        const [hasPareto, cols] = await Promise.all([
+            hasParetoStatusColumn(db, olapTable),
+            getOlapColumns(db, olapTable)
+        ]);
+        const hasProdSubcat = cols.has('product_subcategory');
+        const hasSubCat = cols.has('sub_category');
+        const hasMaterial = cols.has('material');
+        const hasWattage = cols.has('wattage');
+        const categoryExpr = cols.has('product_category') && cols.has('category')
+            ? `coalesce(nullIf(trim(toString(o.product_category)), ''), nullIf(trim(toString(o.category)), ''), '')`
+            : cols.has('product_category') ? 'o.product_category' : 'o.category';
+        const productSubcategoryExpr = hasProdSubcat && hasSubCat
+            ? `coalesce(nullIf(trim(toString(o.product_subcategory)), ''), nullIf(trim(toString(o.sub_category)), ''), '')`
+            : hasProdSubcat ? `coalesce(toString(o.product_subcategory), '')`
+            : hasSubCat ? `coalesce(toString(o.sub_category), '')`
+            : `''`;
+        const materialExpr = hasMaterial ? `coalesce(toString(o.material), '')` : `''`;
+        const wattageExpr = hasWattage ? `coalesce(toString(o.wattage), '')` : `''`;
+
         let where = ['o.company_id = {companyId:String}'];
         let params = { companyId: String(req.companyId) };
 
         if (platform && platform !== 'all') { where.push(`ilike(o.platform, {platform:String})`); params.platform = platform; }
         if (is_competitor && is_competitor !== 'all') { where.push(`o.is_competitor = {isCompetitor:UInt8}`); params.isCompetitor = is_competitor === 'true' ? 1 : 0; }
-        if (category) { where.push(`ilike(o.product_category, {category:String})`); params.category = category; }
+        if (category) { where.push(`ilike(${categoryExpr}, {category:String})`); params.category = category; }
         if (sentiment_category) { where.push(`ilike(o.sentiment_category, {sentimentCategory:String})`); params.sentimentCategory = sentiment_category; }
         const categories_in = req.query.categories_in;
         if (categories_in && !category) {
             const catList = categories_in.split(',').map(c => c.trim()).filter(Boolean);
-            if (catList.length > 0) { where.push(`o.product_category IN ({categoriesIn:Array(String)})`); params.categoriesIn = catList; }
+            if (catList.length > 0) { where.push(`lower(${categoryExpr}) IN ({categoriesIn:Array(String)})`); params.categoriesIn = catList.map(c => c.toLowerCase()); }
         }
         if (brand && brand !== 'all') { where.push(`ilike(o.brand, {brand:String})`); params.brand = brand; }
         if (date_from) { where.push(`o.review_date >= toDate({dateFrom:String})`); params.dateFrom = date_from; }
@@ -84,19 +104,22 @@ export const getReviews = async (req, res) => {
                 o.is_verified_purchase, o.pdp_rating, o.pdp_rating_count,
                 initcap(o.sentiment) AS sentiment, o.sentiment_category, o.sentiment_subcategory,
                 o.sentiment_score, o.quality_score, o.specific_issue,
-                o.product_category AS category,
+                ${categoryExpr} AS category,
+                ${productSubcategoryExpr} AS product_subcategory,
+                ${materialExpr} AS material,
+                ${wattageExpr} AS wattage,
                 o.is_competitor, ${olapNormalizedParetoExpr('o', hasPareto)} AS pareto_status,
                 initcap(o.sentiment) AS ml_sentiment, o.specific_issue AS ml_issue,
-                o.product_category AS ml_category,
+                ${categoryExpr} AS ml_category,
                 o.price_rp, o.price_sp,
                 o.pdp_rating AS pdp_platform_rating,
                 o.pdp_rating_count AS pdp_total_rating_count
-            FROM ${getOlapTable(req)} o
+            FROM ${olapTable} o
             WHERE ${whereStr}
             ORDER BY o.review_date DESC
             LIMIT {limit:UInt32} OFFSET {offset:UInt32}
         `;
-        const countSql = `SELECT count() AS count FROM ${getOlapTable(req)} o WHERE ${whereStr}`;
+        const countSql = `SELECT count() AS count FROM ${olapTable} o WHERE ${whereStr}`;
 
         const [rowsRes, countRes] = await Promise.all([
             clickhouse.query({ database: db, query: sql, query_params: params, format: 'JSONEachRow' }).then(r => r.json()),

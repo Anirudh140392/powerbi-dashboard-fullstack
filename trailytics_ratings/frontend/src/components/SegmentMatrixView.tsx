@@ -25,7 +25,7 @@ import {
     Package, BarChart3, X, ExternalLink,
     Star, Sparkles, ChevronLeft, ChevronRight, Award, MessageSquare, Trophy
 } from 'lucide-react';
-import { useSpecTypeMappings, type ProductCategory } from '../hooks/useRatingsAPI';
+import { useSpecTypeMappings, normalizeCategory, type ProductCategory } from '../hooks/useRatingsAPI';
 import { RatingSummaryInline } from './ui/RatingSummary';
 import { buildRatingMetricsFromReviews } from '../utils/ratingMetrics';
 import type { RatingMetrics } from '../types/ratingMetrics';
@@ -49,6 +49,7 @@ interface ReviewData {
     category?: string;
     material?: string;
     wattage?: string;
+    productSubcategory?: string;
     pdpRating?: number;
     pdpRatingCount?: number;
     pdpPlatformRating?: number;
@@ -428,12 +429,19 @@ function SegmentMatrixView({ prestigeReviews, competitorReviews, onCategorySelec
 
         const enrich = (reviews: ReviewData[], defaultBrand: string) =>
             reviews.map(r => {
-                const productCategory = r.category || 'General';
-                const specType = specTypeMappings[productCategory] || 'generic';
+                const productCategory = normalizeCategory(r.category || 'General');
+                const specType =
+                    specTypeMappings[productCategory] ||
+                    specTypeMappings[productCategory.toLowerCase()] ||
+                    specTypeMappings[r.category || ''] ||
+                    'generic';
                 let productSpec = 'Standard';
                 if (specType === 'wattage' && r.wattage) productSpec = r.wattage;
                 else if (specType === 'material' && r.material) productSpec = r.material;
-                
+                else if (r.wattage) productSpec = r.wattage;
+                else if (r.material) productSpec = r.material;
+                else if (r.productSubcategory) productSpec = normalizeCategory(r.productSubcategory);
+
                 return {
                     ...r,
                     brand: normalizeFull(r.brand || defaultBrand),

@@ -82,6 +82,7 @@ function toReview(row: ReviewRow): Review {
         platform: row.platform || undefined,
         productName: row.product_name || undefined,
         wattage: row.wattage || undefined,
+        productSubcategory: row.product_subcategory || undefined,
         is_competitor: row.is_competitor,
         // Price fields from product_snapshots
         priceRp: row.price_rp ? Number(row.price_rp) : undefined,
