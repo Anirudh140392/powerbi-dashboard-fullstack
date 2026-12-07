@@ -878,7 +878,7 @@ const getAbsoluteOsaOverview = async (filters) => {
 const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
     console.log('[getAbsoluteOsaPlatformKpiMatrix] Request received with filters:', filters);
 
-    const cacheKey = generateCacheKey('platform_kpi_matrix', filters);
+    const cacheKey = generateCacheKey('platform_kpi_matrix_v2', filters);
 
     return getCachedOrCompute(cacheKey, async () => {
         try {
@@ -906,14 +906,20 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
             const isSubCategoryView = vMode === 'sub-category' || vMode === 'subcategory' || vMode === 'sub_category';
             console.log(`\n[DEBUG KPI MATRIX] viewMode: "${viewMode}", normalized: "${vMode}"`);
 
+            const pdpColsForSubCat = await getTableColumns('rb_pdp_olap');
+            const strictSubCatCol = (pdpColsForSubCat && pdpColsForSubCat.size > 0)
+                ? resolveSubCategoryColumn(pdpColsForSubCat, false)
+                : null;
+            const hasSubCategory = Boolean(strictSubCatCol);
+
             let resolvedSubCatCol = null;
             if (isSubCategoryView) {
-                const pdpCols = await getTableColumns('rb_pdp_olap');
-                resolvedSubCatCol = resolveSubCategoryColumn(pdpCols, true);
+                resolvedSubCatCol = strictSubCatCol;
                 if (!resolvedSubCatCol) {
                     return {
                         section: "platform_kpi_matrix",
                         viewMode,
+                        hasSubCategory,
                         columns: ['KPI'],
                         rows: [],
                         filters,
@@ -1021,6 +1027,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 return {
                     section: "platform_kpi_matrix",
                     viewMode,
+                    hasSubCategory,
                     columns: ['KPI'],
                     rows: [],
                     filters,
@@ -1562,6 +1569,7 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
             return {
                 section: "platform_kpi_matrix",
                 viewMode,
+                hasSubCategory,
                 columns: ['KPI', ...columnValues],
                 rows: isPrestige
                     ? [kpiRows.osa, kpiRows.buybox, kpiRows.delivery, kpiRows.skucount, kpiRows.metroAvailability, kpiRows.fillrate, kpiRows.psl]
