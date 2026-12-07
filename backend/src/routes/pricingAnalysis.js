@@ -1,4 +1,4 @@
-import { getPricingKpis, getPricingInsights, getEcpComparison, getEcpByBrand, getDiscountByCategory, getDiscountByBrand, getEcpWeekdayWeekend, getBrandPriceOverview, getBrandDiscountTrend, getEcpByCity, getDimensionOverview, getDimensionTrends, getPricingCompetition, getPricingCompetitionTrends, getPricingPlatforms, getPricingChannels, getPricingSubCategories } from '../controllers/pricingAnalysisController.js';
+import { getPricingKpis, getPricingInsights, getEcpComparison, getEcpByBrand, getDiscountByCategory, getDiscountByBrand, getEcpWeekdayWeekend, getBrandPriceOverview, getBrandDiscountTrend, getEcpByCity, getDimensionOverview, getDimensionTrends, getPricingCompetition, getPricingCompetitionTrends, getPricingPlatforms, getPricingChannels } from '../controllers/pricingAnalysisController.js';
 import { getOneViewPriceGrid } from '../controllers/oneViewPriceGridController.js';
 
 export default (app) => {
@@ -421,5 +421,4 @@ export default (app) => {
 
     app.get('/api/pricing-analysis/platforms', getPricingPlatforms);
     app.get('/api/pricing-analysis/channels', getPricingChannels);
-    app.get('/api/pricing-analysis/sub-categories', getPricingSubCategories);
 };

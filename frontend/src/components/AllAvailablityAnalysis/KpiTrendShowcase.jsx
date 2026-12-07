@@ -1556,8 +1556,7 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
     compareStart,
     compareEnd,
     selectedChannel,
-    selectedMsl,
-    selectedAvailSubCategory
+    selectedMsl
   } = useContext(FilterContext);
 
   const platform = propPlatform !== undefined ? propPlatform : contextPlatform;
@@ -1786,17 +1785,11 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
         const isCategoryFilterActive = filters.categories.length > 0;
         const isCityFilterActive = city && city !== 'All India' && city !== 'All' && city !== 'Select All' && city !== 'select all';
         const isBrandFilterActive = filters.brands.length > 0;
-        const activeSubCat = (drawerFilters?.SubCategory && drawerFilters.SubCategory !== 'All')
-          ? drawerFilters.SubCategory
-          : (selectedAvailSubCategory && selectedAvailSubCategory !== 'All'
-            ? (Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(',') : selectedAvailSubCategory)
-            : undefined);
 
         // Prevent conflicting WHERE conditions (e.g. Category="Dental Floss" AND Category="Bodywash")
         let effectiveDimValue = dimensionValue;
         const lowerDimType = dimensionType?.toLowerCase();
         if (lowerDimType === 'category' && isCategoryFilterActive) effectiveDimValue = undefined;
-        if ((lowerDimType === 'subcategory' || lowerDimType === 'sub-category' || lowerDimType === 'sub_category') && activeSubCat) effectiveDimValue = undefined;
         if (lowerDimType === 'brand' && isBrandFilterActive) effectiveDimValue = undefined;
         if (lowerDimType === 'city' && isCityFilterActive) effectiveDimValue = undefined;
         if (lowerDimType === 'platform' && platform && platform !== 'All') effectiveDimValue = undefined; // Platform is global from context
@@ -1815,7 +1808,6 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
             dimensionValue: effectiveDimValue || undefined,
             location: isCityFilterActive ? city : undefined,
             category: isCategoryFilterActive ? filters.categories.join(',') : undefined,
-            subCategory: activeSubCat,
             brand: isBrandFilterActive ? filters.brands.join(',') : undefined,
             msl: getApiMslFromLocal(filters.msl, selectedMsl)
           };
@@ -1880,7 +1872,7 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
     return () => {
       isMounted = false;
     };
-  }, [city, filters, platform, timeStart, timeEnd, compareStart, compareEnd, dynamicKey, dimensionValue, dimensionType, isDrl, resellerName, drawerFilters?.SubCategory, selectedAvailSubCategory]);
+  }, [city, filters, platform, timeStart, timeEnd, compareStart, compareEnd, dynamicKey, dimensionValue, dimensionType, isDrl, resellerName]);
 
 
 
@@ -2136,16 +2128,10 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
         const isCategoryFilterActive = filters.categories.length > 0;
         const isBrandFilterActive = filters.brands.length > 0;
         const isCityFilterActive = city && city !== 'All India' && city !== 'All';
-        const activeSubCat = (drawerFilters?.SubCategory && drawerFilters.SubCategory !== 'All')
-          ? drawerFilters.SubCategory
-          : (selectedAvailSubCategory && selectedAvailSubCategory !== 'All'
-            ? (Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(',') : selectedAvailSubCategory)
-            : undefined);
 
         let effectiveDimValue = dimensionValue;
         const lowerDimType = dimensionType?.toLowerCase();
         if (lowerDimType === 'category' && isCategoryFilterActive) effectiveDimValue = undefined;
-        if ((lowerDimType === 'subcategory' || lowerDimType === 'sub-category' || lowerDimType === 'sub_category') && activeSubCat) effectiveDimValue = undefined;
         if (lowerDimType === 'brand' && isBrandFilterActive) effectiveDimValue = undefined;
         if (lowerDimType === 'city' && isCityFilterActive) effectiveDimValue = undefined;
         if (lowerDimType === 'platform' && platform && platform !== 'All') effectiveDimValue = undefined;
@@ -2159,7 +2145,6 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
             platform: platform || 'All',
             location: isCityFilterActive ? city : 'All',
             category: isCategoryFilterActive ? filters.categories.join(',') : 'All',
-            subCategory: activeSubCat,
             brand: isBrandFilterActive ? filters.brands.join(',') : 'All',
             sku: filters.skus.length > 0 ? filters.skus.join(',') : 'All',
             period: '1M',
@@ -2238,7 +2223,7 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
       }
     };
     fetchTrendData();
-  }, [viewMode, trendTargets, platform, timeStart, timeEnd, city, filters, dynamicKey, dimensionValue, dimensionType, tab, isDrl, resellerName, drawerFilters?.SubCategory, selectedAvailSubCategory]);
+  }, [viewMode, trendTargets, platform, timeStart, timeEnd, city, filters, dynamicKey, dimensionValue, dimensionType, tab, isDrl, resellerName]);
   // --- END TREND LOGIC ---
 
   return (

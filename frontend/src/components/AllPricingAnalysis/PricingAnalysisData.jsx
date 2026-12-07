@@ -1194,7 +1194,6 @@ export default function PricingAnalysisData() {
     selectedMsl,
     selectedSapCode,
     selectedSubBrand,
-    selectedAvailSubCategory,
     selectedProductType,
   } = useContext(FilterContext);
 
@@ -1272,10 +1271,6 @@ export default function PricingAnalysisData() {
       params.product_type = toFilterString(selectedProductType);
     }
 
-    if (hasProductTypeFilter(selectedAvailSubCategory)) {
-      params.subCategory = toFilterString(selectedAvailSubCategory);
-    }
-
     return params;
   };
 
@@ -1332,7 +1327,7 @@ export default function PricingAnalysisData() {
   const [discountPlatforms, setDiscountPlatforms] = useState([]); // Dynamic platforms from API
 
   // Filter Dependency Array Helper
-  const filterDeps = [globalPlatform, selectedLocation, selectedCategory, selectedAvailSubCategory, selectedChannel, selectedBrand, filters.brand, timeStart, timeEnd, datesInitialized, selectedMsl, selectedSapCode, selectedSubBrand, selectedProductType];
+  const filterDeps = [globalPlatform, selectedLocation, selectedCategory, selectedChannel, selectedBrand, filters.brand, timeStart, timeEnd, datesInitialized, selectedMsl, selectedSapCode, selectedSubBrand, selectedProductType];
   const compareFilterDeps = [...filterDeps, compareStart, compareEnd];
 
   // Unified Fetcher for all segments to prevent race conditions and redundant renders

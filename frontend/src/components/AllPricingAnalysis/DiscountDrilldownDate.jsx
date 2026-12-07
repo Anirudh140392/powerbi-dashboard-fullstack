@@ -16,7 +16,7 @@ export const DiscountDrilldownDate = ({
     timeStart,
     timeEnd
 }) => {
-    const { selectedProductType, selectedAvailSubCategory } = React.useContext(FilterContext) || {};
+    const { selectedProductType } = React.useContext(FilterContext) || {};
     const [expandedBrands, setExpandedBrands] = useState([])
     const [dayRange, setDayRange] = useState(7)
     const [metricType, setMetricType] = useState('ecp') // 'ecp', 'discount'
@@ -73,11 +73,6 @@ export const DiscountDrilldownDate = ({
                     params.product_type = pt;
                 }
 
-                if (selectedAvailSubCategory && selectedAvailSubCategory !== 'All') {
-                    const sc = Array.isArray(selectedAvailSubCategory) ? selectedAvailSubCategory.join(',') : selectedAvailSubCategory;
-                    if (sc) params.subCategory = sc;
-                }
-
                 console.log("[DiscountDrilldownDate] Fetching with params:", params);
                 const response = await axiosInstance.get('/pricing-analysis/one-view-price-grid', { params })
 
@@ -111,7 +106,7 @@ export const DiscountDrilldownDate = ({
             }
         }
         fetchData()
-    }, [dayRange, metricType, dates, filters, selectedBrand, globalPlatform, selectedLocation, selectedProductType, selectedAvailSubCategory])
+    }, [dayRange, metricType, dates, filters, selectedBrand, globalPlatform, selectedLocation, selectedProductType])
 
     // ========================================
     // FILTER STATE & LOGIC

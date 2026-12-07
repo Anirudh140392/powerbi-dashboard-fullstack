@@ -1087,7 +1087,7 @@ export default function TrendsCompetitionDrawer({
     if (normGlobalCat !== 'All') {
       baseline.Format = normGlobalCat;
     }
-    const normGlobalSubCat = normalizeToString((dynamicKey === 'availability' || dynamicKey === 'pricing') ? selectedAvailSubCategory : selectedSubCategory);
+    const normGlobalSubCat = normalizeToString(dynamicKey === 'availability' ? selectedAvailSubCategory : selectedSubCategory);
     if (normGlobalSubCat !== 'All') {
       baseline.SubCategory = normGlobalSubCat;
     }
@@ -1584,7 +1584,6 @@ export default function TrendsCompetitionDrawer({
           brand: toApiParam(drawerFilters.Brand),
           subBrand: toApiParam(drawerFilters.SubBrand),
           category: toApiParam(drawerFilters.Format),
-          subCategory: toApiParam(drawerFilters.SubCategory),
           sku: toApiParam(drawerFilters.SKU),
           skuName: toApiParam(drawerFilters.SKU),
           skuCode: toApiParam(drawerFilters.SKUWebPid === 'All' ? undefined : drawerFilters.SKUWebPid),
@@ -4393,8 +4392,7 @@ export default function TrendsCompetitionDrawer({
                     (selectedLevel?.toLowerCase() === 'city' || selectedLevel?.toLowerCase() === 'location') ? 'city' :
                       (selectedLevel?.toLowerCase() === 'platform') ? 'platform' :
                         (selectedLevel?.toLowerCase() === 'sku') ? 'sku' :
-                          (['sub-category', 'subcategory', 'sub_category'].includes(String(selectedLevel || '').toLowerCase())) ? 'subCategory' :
-                            'category'
+                          'category'
                   )
                 }
                 drawerFilters={drawerFilters}

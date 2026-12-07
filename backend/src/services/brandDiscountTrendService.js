@@ -7,8 +7,6 @@
 import { queryClickHouse } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
-import { getTableColumns } from '../utils/schemaHelper.js';
-import { buildSubCategoryCondition } from './pricingAnalysisService.js';
 
 // Helper to escape string for SQL
 const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -87,10 +85,6 @@ async function getBrandDiscountTrend(filters = {}) {
                 productTypeClause = `AND lower(trim(BOTH '\t\n ' FROM toString(Product_type))) IN (${escaped})`;
             }
 
-            const pdpCols = await getTableColumns('rb_pdp_olap');
-            const subCatCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, '');
-            const subCatClause = subCatCond ? `AND ${subCatCond}` : '';
-
             // SQL query to get monthly average discount by brand
             // Groups by Year-Month and Brand, calculates average discount
             const query = `
@@ -106,7 +100,6 @@ async function getBrandDiscountTrend(filters = {}) {
               ${platformClause}
               ${mslClause}
               ${productTypeClause}
-              ${subCatClause}
             GROUP BY Brand, monthSort, monthLabel
             ORDER BY Brand, monthSort DESC
         `;

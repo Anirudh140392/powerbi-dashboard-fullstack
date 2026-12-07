@@ -6,8 +6,6 @@
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
-import { getTableColumns } from '../utils/schemaHelper.js';
-import { buildSubCategoryCondition } from './pricingAnalysisService.js';
 
 // Helper to escape string for SQL
 const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -79,12 +77,6 @@ async function getEcpByCity(filters = {}) {
         if (ptArr) {
             const escaped = ptArr.map(v => `'${escapeStr(v.toLowerCase())}'`).join(',');
             whereConditions.push(`lower(trim(BOTH '\t\n ' FROM toString(p.Product_type))) IN (${escaped})`);
-        }
-
-        const pdpCols = await getTableColumns('rb_pdp_olap');
-        const subCatCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, 'p.');
-        if (subCatCond) {
-            whereConditions.push(subCatCond);
         }
 
         const whereClause = whereConditions.join(' AND ');

@@ -6,8 +6,6 @@
 
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
-import { getTableColumns } from '../utils/schemaHelper.js';
-import { buildSubCategoryCondition } from './pricingAnalysisService.js';
 
 // Helper to escape string for SQL
 const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -74,13 +72,6 @@ async function getOneViewPriceGrid(filters = {}) {
         if (ptArr) {
             const escaped = ptArr.map(v => `'${escapeStr(v.toLowerCase())}'`).join(',');
             filterClauses.push(`lower(trim(BOTH '\t\n ' FROM toString(p.Product_type))) IN (${escaped})`);
-        }
-
-        // Sub Category filter (only if sub_category column exists in rb_pdp_olap)
-        const pdpCols = await getTableColumns('rb_pdp_olap');
-        const subCatCond = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, 'p.');
-        if (subCatCond) {
-            filterClauses.push(subCatCond);
         }
 
         // Product filter (partial match - use like with %%)

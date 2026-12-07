@@ -7,8 +7,6 @@
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
-import { getTableColumns } from '../utils/schemaHelper.js';
-import { buildSubCategoryCondition } from './pricingAnalysisService.js';
 
 // Helper to escape string for SQL
 const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -114,17 +112,7 @@ async function getEcpByBrand(filters = {}) {
                 whereConditions.push(`lower(trim(BOTH '\t\n ' FROM toString(p.Product_type))) IN (${escaped})`);
             }
 
-            // Sub Category filter (only applied if sub_category column exists in rb_pdp_olap)
-            const pdpCols = await getTableColumns('rb_pdp_olap');
-            const subCatCondP = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, 'p.');
-            const subCatCondNoAlias = buildSubCategoryCondition(filters.subCategory || filters.sub_category, pdpCols, '');
-            const baseWhereClauseNoAlias = whereConditions.join(' AND ').replace(/p\./g, '');
-            if (subCatCondP) {
-                whereConditions.push(subCatCondP);
-            }
-
             const whereClause = whereConditions.join(' AND ');
-            const compWhereClause = subCatCondNoAlias ? `${baseWhereClauseNoAlias} AND ${subCatCondNoAlias}` : baseWhereClauseNoAlias;
 
             // SQL query to calculate MRP, ECP, and avg gram by Brand
             // Join rb_pdp_olap (p) with rb_sku_platform (s) on Web_Pid = web_pid
@@ -133,7 +121,7 @@ async function getEcpByBrand(filters = {}) {
             WITH comp_agg AS (
                 SELECT AVG(ifNull(toFloat64OrZero(toString(Selling_Price)), 0)) as avg_val
                 FROM rb_pdp_olap
-                WHERE ${compWhereClause}
+                WHERE ${whereClause.replace(/p\./g, '')}
                   AND Comp_flag = '1'
                   AND ifNull(toFloat64OrZero(toString(Selling_Price)), 0) > 0
             )
