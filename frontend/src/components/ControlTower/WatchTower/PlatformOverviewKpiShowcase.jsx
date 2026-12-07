@@ -3106,6 +3106,7 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
         open={isCrossPlatformOpen}
         onClose={() => setIsCrossPlatformOpen(false)}
         initialLevel={tab === 'sku' ? 'sku' : 'brand'}
+        enableSubCategoryFilter={true}
         initialFilters={{ categories: activeFilters.categories }}
         kpiColumns={ALL_KPI_COLUMNS}
       />
