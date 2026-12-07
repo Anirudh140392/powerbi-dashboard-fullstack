@@ -3516,48 +3516,73 @@ const getAvailabilityCompetitionFilterOptions = async (filters = {}) => {
     console.log('[getAvailabilityCompetitionFilterOptions] Request with filters:', filters);
 
     try {
-        const { platform = 'All', location = 'All', category = 'All', brand = 'All' } = filters;
+        const { platform = 'All', location = 'All', category = 'All', subCategory = 'All', brand = 'All' } = filters;
         let cleanLocation = location;
         if (cleanLocation === 'All India' || cleanLocation === 'All Cities' || cleanLocation === 'Select All' || cleanLocation === 'select all') cleanLocation = 'All';
-
-        // 1. Build base condition (Platform and Location)
-        const baseWhere = await buildAvailabilityWhereClause({ platform, location: cleanLocation, channel: filters.channel, ownBrandsOnly: false, metroFlag: filters.metroFlag, zones: filters.zones, pincodes: filters.pincodes });
-        const baseCondsStr = baseWhere !== '1=1' ? `${baseWhere} AND ` : '';
 
         // Dynamically resolve columns
         const pdpColsMap = await getTableColumns('rb_pdp_olap');
         const catCol = resolveColumn(pdpColsMap, 'Category', 'Category');
-        const pcCol = resolveColumn(pdpColsMap, 'Product_type', 'Product_type');
+        const subCatCol = resolveSubCategoryColumn(pdpColsMap, false);
+
+        const commonBase = { platform, location: cleanLocation, channel: filters.channel, ownBrandsOnly: false, metroFlag: filters.metroFlag, zones: filters.zones, pincodes: filters.pincodes };
+
+        // 1. Build base condition (Platform and Location)
+        const baseWhere = await buildAvailabilityWhereClause(commonBase);
+        const baseCondsStr = baseWhere !== '1=1' ? `${baseWhere} AND ` : '';
 
         // 2. Build Category conditions (filtered by Platform/Location/Advanced)
         const catQuery = `SELECT DISTINCT ${catCol} as value FROM rb_pdp_olap WHERE ${baseCondsStr}${catCol} IS NOT NULL AND ${catCol} != '' ORDER BY value`;
 
-        // 3. Build Brand conditions (filtered by Platform/Location/Advanced/Category)
-        const brandWhere = await buildAvailabilityWhereClause({ platform, location: cleanLocation, category, channel: filters.channel, ownBrandsOnly: false, metroFlag: filters.metroFlag, zones: filters.zones, pincodes: filters.pincodes });
+        // 2b. Build strict DB Sub-Category conditions (only when sub_category/subcategory exists in rb_pdp_olap)
+        let subCatQuery = null;
+        if (subCatCol) {
+            const subCatWhere = await buildAvailabilityWhereClause({ ...commonBase, category });
+            const subCatCondsStr = subCatWhere !== '1=1' ? `${subCatWhere} AND ` : '';
+            const valExpr = trimSubCategoryExpr(subCatCol);
+            subCatQuery = `SELECT DISTINCT ${valExpr} as value FROM rb_pdp_olap WHERE ${subCatCondsStr}isNotNull(${subCatCol}) AND ${valExpr} NOT IN ('', '0', 'null', 'NULL', 'na', 'NA', 'n/a', 'N/A', '\\n', '\\\\n', '\\\\\\\\n') ORDER BY value ASC`;
+        }
+
+        // 3. Build Brand conditions (filtered by Platform/Location/Advanced/Category/SubCategory)
+        const brandWhere = await buildAvailabilityWhereClause({ ...commonBase, category, subCategory });
         const brandCondsStr = brandWhere !== '1=1' ? `${brandWhere} AND ` : '';
         const brandQuery = `SELECT DISTINCT Brand as value FROM rb_pdp_olap WHERE ${brandCondsStr}Brand IS NOT NULL AND Brand != '' ORDER BY Brand`;
 
-        // 4. Build SKU conditions (filtered by Platform/Location/Advanced/Category/Brand)
-        const skuWhere = await buildAvailabilityWhereClause({ platform, location: cleanLocation, category, brand, channel: filters.channel, ownBrandsOnly: false, metroFlag: filters.metroFlag, zones: filters.zones, pincodes: filters.pincodes });
+        // 4. Build SKU conditions (filtered by Platform/Location/Advanced/Category/SubCategory/Brand)
+        const skuWhere = await buildAvailabilityWhereClause({ ...commonBase, category, subCategory, brand });
         const skuCondsStr = skuWhere !== '1=1' ? `${skuWhere} AND ` : '';
         const skuQuery = `SELECT DISTINCT Product as value FROM rb_pdp_olap WHERE ${skuCondsStr}Product IS NOT NULL AND Product != '' ORDER BY Product`;
 
-        const [locationResults, categoryResults, brandResults, skuResults] = await Promise.all([
+        const [locationResults, categoryResults, subCategoryResults, brandResults, skuResults] = await Promise.all([
             queryClickHouse(`SELECT DISTINCT Location as value FROM rb_pdp_olap WHERE Location IS NOT NULL AND Location != '' ORDER BY Location`),
             queryClickHouse(catQuery),
+            subCatQuery ? queryClickHouse(subCatQuery) : Promise.resolve([]),
             queryClickHouse(brandQuery),
             queryClickHouse(skuQuery)
         ]);
 
+        const seenSubCats = new Set();
+        const subCategories = [];
+        for (const r of subCategoryResults || []) {
+            const val = r?.value ? String(r.value).trim() : '';
+            if (!val) continue;
+            const low = val.toLowerCase();
+            if (!seenSubCats.has(low)) {
+                seenSubCats.add(low);
+                subCategories.push(val);
+            }
+        }
+
         return {
             locations: ['All India', ...locationResults.map(r => r.value).filter(Boolean)],
             categories: ['All', ...categoryResults.map(r => r.value).filter(Boolean)],
+            subCategories,
             brands: ['All', ...brandResults.map(r => r.value).filter(Boolean)],
             skus: ['All', ...skuResults.map(r => r.value).filter(Boolean)]
         };
     } catch (error) {
         console.error('[getAvailabilityCompetitionFilterOptions] Error:', error);
-        return { locations: ['All India'], categories: ['All'], brands: ['All'], skus: ['All'] };
+        return { locations: ['All India'], categories: ['All'], subCategories: [], brands: ['All'], skus: ['All'] };
     }
 };
 

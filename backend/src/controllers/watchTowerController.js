@@ -399,9 +399,10 @@ export const getTrendsFilterOptions = async (req, res) => {
     try {
         const filters = applyQcDateFilter({ ...req.query }, req);
         const { filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate } = filters;
+        const subCategory = filters.subCategory || filters.sub_category || filters['subCategory[]'] || filters['sub_category[]'];
         const dbName = req.user?.dbName?.toLowerCase();
-        console.log('[getTrendsFilterOptions] API call for:', { filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, dbName });
-        const data = await watchTowerService.getTrendsFilterOptions({ filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate, dbName });
+        console.log('[getTrendsFilterOptions] API call for:', { filterType, platform, brand, subBrand, category, subCategory, resellerName, sku, skuName, msl, period, startDate, endDate, dbName });
+        const data = await watchTowerService.getTrendsFilterOptions({ filterType, platform, brand, subBrand, category, subCategory, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate, dbName });
         res.json(data);
     } catch (error) {
         console.error('[getTrendsFilterOptions] Error:', error);
@@ -447,16 +448,19 @@ export const getCompetition = async (req, res) => {
 export const getCompetitionFilterOptions = async (req, res) => {
     try {
         const filters = { ...req.query, ...req.body };
-        const { platform, location, category, brand, context, resellerName } = filters;
+        const { platform, location, category, brand, context, resellerName, includeSubCategories } = filters;
+        const subCategory = filters['subCategory[]'] || filters.subCategory || filters['sub_category[]'] || filters.sub_category;
         const resolvedLocation = location && location !== 'All India' ? location : 'All';
-        console.log('[getCompetitionFilterOptions] API call with:', { platform, location: resolvedLocation, category, brand, context, resellerName });
+        console.log('[getCompetitionFilterOptions] API call with:', { platform, location: resolvedLocation, category, subCategory, brand, context, resellerName, includeSubCategories });
         const data = await watchTowerService.getCompetitionFilterOptions({
             platform: platform || 'All',
             location: resolvedLocation,
             category: category || 'All',
+            subCategory: subCategory || 'All',
             brand: brand || 'All',
             context: context || undefined,
-            resellerName: resellerName || undefined
+            resellerName: resellerName || undefined,
+            includeSubCategories
         });
 
         res.json(data);

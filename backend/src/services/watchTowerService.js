@@ -232,14 +232,30 @@ async function getAggTableStatus() {
 // =====================================================
 
 /**
+ * Resolves strict DB sub-category column (`sub_category` / `subcategory` only) in rb_pdp_olap.
+ */
+const resolveStrictSubCategoryColumn = (colsMap) => {
+    if (columnExists(colsMap, 'sub_category')) return resolveColumn(colsMap, 'sub_category');
+    if (columnExists(colsMap, 'subcategory')) return resolveColumn(colsMap, 'subcategory');
+    return null;
+};
+
+const trimSubCategorySql = (col, prefix = '') =>
+    `trim(BOTH '\\t\\n\\r ' FROM toString(${prefix}${col}))`;
+
+/**
  * Returns the appropriate SQL fields and table name based on data source availability.
  */
 async function getWatchtowerSource(filters = {}) {
     const mslArr = normalizeFilterArray(filters.msl);
     const subBrandArr = normalizeFilterArray(filters.subBrand || filters.sub_brand);
+    const subCatArr = normalizeFilterArray(
+        filters.subCategory || filters.sub_category || filters['subCategory[]'] || filters['sub_category[]']
+    );
     const hasMslFilter = mslArr && mslArr.length > 0;
     const hasSubBrandFilter = subBrandArr && subBrandArr.length > 0;
-    const useAgg = (hasMslFilter || hasSubBrandFilter) ? false : await getAggTableStatus();
+    const hasSubCategoryFilter = subCatArr && subCatArr.length > 0;
+    const useAgg = (hasMslFilter || hasSubBrandFilter || hasSubCategoryFilter) ? false : await getAggTableStatus();
     if (useAgg) {
         // Agg table has known, controlled column names — no dynamic resolution needed
         const aggCols = await getTableColumns(AGG_TABLE_NAME);
@@ -280,7 +296,8 @@ async function getWatchtowerSource(filters = {}) {
                 channel: r('channel'),
                 deliveryDays: columnExists(aggCols, 'delivery_days') ? r('delivery_days') : null,
                 msl: null,
-                subBrand: null
+                subBrand: null,
+                subCategory: null
             }
         };
     }
@@ -350,7 +367,8 @@ async function getWatchtowerSource(filters = {}) {
             channel: columnExists(cols, 'channel') ? r('channel') : null,
             deliveryDays: columnExists(cols, 'delivery_date') ? DELIVERY_TIME_SQL(r('delivery_date'), dateCol) : null,
             msl: cols.rawColumns?.has('msl') ? 'msl' : r('MSL'),
-            subBrand: columnExists(cols, 'sub_brand') ? r('sub_brand') : (columnExists(cols, 'subbrand') ? r('subbrand') : null)
+            subBrand: columnExists(cols, 'sub_brand') ? r('sub_brand') : (columnExists(cols, 'subbrand') ? r('subbrand') : null),
+            subCategory: resolveStrictSubCategoryColumn(cols)
         }
     };
 }
@@ -10151,10 +10169,10 @@ const resolveFilterDateRange = async ({ period, startDate: customStart, endDate:
  * @param {string} platform - Selected platform filter
  * @param {string} brand - Selected brand filter (for cities)
  */
-const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate, dbName: propDbName }) => {
+const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, category, subCategory, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate, dbName: propDbName }) => {
     try {
-        console.log(`[getTrendsFilterOptions] Fetching ${filterType} for platform=${platform}, brand=${brand}, subBrand=${subBrand}, category=${category}, resellerName=${resellerName}, sku=${sku || skuName}, msl=${msl}, period=${period}, startDate=${startDate}, endDate=${endDate}`);
-        const src = await getWatchtowerSource();
+        console.log(`[getTrendsFilterOptions] Fetching ${filterType} for platform=${platform}, brand=${brand}, subBrand=${subBrand}, category=${category}, subCategory=${subCategory}, resellerName=${resellerName}, sku=${sku || skuName}, msl=${msl}, period=${period}, startDate=${startDate}, endDate=${endDate}`);
+        const src = await getWatchtowerSource({ msl, subBrand, subCategory });
         const dateRange = await resolveFilterDateRange({ period, startDate, endDate, maxAllowedDate });
         const addDateCondition = (conds, dateColExpr) => {
             if (dateRange) {
@@ -10170,6 +10188,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
         const brandArr = normalizeFilterArray(brand);
         const subBrandArr = normalizeFilterArray(subBrand);
         const catArr = normalizeFilterArray(category);
+        const subCatArr = normalizeFilterArray(subCategory);
         const mslArr = (msl && msl !== 'All' && msl !== 'all') ? normalizeFilterArray(msl) : null;
 
         // Reseller_Name filter (DRL DB context only)
@@ -10184,6 +10203,11 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (resellerArr && resellerArr.length > 0) {
                 const resCol = isDrl ? 'seller_name' : 'Reseller_Name';
                 conditions.push(`${resCol} IN (${resellerArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+            }
+        };
+        const addSubCatCondition = (conditions, subCatCol = src.f.subCategory) => {
+            if (subCatArr && subCatArr.length > 0 && subCatCol) {
+                conditions.push(`lower(${trimSubCategorySql(subCatCol)}) IN (${subCatArr.map(sc => `'${escapeStr(String(sc).trim().toLowerCase())}'`).join(',')})`);
             }
         };
 
@@ -10208,6 +10232,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 const catCol = src.f.category;
                 conditions.push(`(${catArr.map(c => `lower(${catCol}) = '${escapeStr(c.toLowerCase())}'`).join(' OR ')})`);
             }
+            addSubCatCondition(conditions);
             const query = hasSkuFilter
                 ? `SELECT ${src.f.platform} as platform FROM ${src.table} WHERE ${conditions.join(' AND ')} GROUP BY ${src.f.platform} ORDER BY SUM(ifNull(toFloat64OrZero(toString(${src.f.sales})), 0)) DESC, ${src.f.platform} ASC`
                 : `SELECT DISTINCT ${src.f.platform} as platform FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY ${src.f.platform} ASC`;
@@ -10291,6 +10316,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (subBrandArr && subBrandArr.length > 0) {
                 conditions.push(`lower(sub_brand) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(conditions);
             addResellerCondition(conditions);
             addDateCondition(conditions, srcDateCol);
 
@@ -10312,6 +10338,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (subBrandArr && subBrandArr.length > 0) {
                 conditions.push(`lower(sub_brand) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(conditions);
             addResellerCondition(conditions);
             addDateCondition(conditions, srcDateCol);
 
@@ -10336,6 +10363,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (catArr && catArr.length > 0) {
                 conditions.push(`lower(${src.f.category}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(conditions);
             addResellerCondition(conditions);
             addDateCondition(conditions, srcDateCol);
 
@@ -10372,6 +10400,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 if (catArr && catArr.length > 0) {
                     pdpConditions.push(`lower(${catCol}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
                 }
+                addSubCatCondition(pdpConditions, resolveStrictSubCategoryColumn(pdpCols));
                 if (resellerArr && resellerArr.length > 0 && columnExists(pdpCols, 'Reseller_Name')) {
                     pdpConditions.push(`Reseller_Name IN (${resellerArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
                 }
@@ -10407,6 +10436,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (catArr && catArr.length > 0) {
                 conditions.push(`lower(${src.f.category}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(conditions);
             addResellerCondition(conditions);
             if (src.f.msl && mslArr && mslArr.length > 0) {
                 conditions.push(`(${mslArr.map(m => `toString(${src.f.msl}) = '${escapeStr(m)}'`).join(' OR ')})`);
@@ -10443,6 +10473,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (catArr && catArr.length > 0) {
                 pdpConditions.push(`lower(${catCol}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(pdpConditions, resolveStrictSubCategoryColumn(pdpCols));
             addResellerCondition(pdpConditions);
             addDateCondition(pdpConditions, 'toDate(DATE)');
 
@@ -11436,8 +11467,8 @@ const getCompetitionData = async (filters = {}) => {
  */
 const getCompetitionFilterOptions = async (filters = {}) => {
     try {
-        const { platform = 'All', location = 'All', category = 'All', brand = 'All', context, resellerName } = filters;
-        console.log('[getCompetitionFilterOptions] Cascading filters:', { platform, location, category, brand, context, resellerName });
+        const { platform = 'All', location = 'All', category = 'All', subCategory = 'All', brand = 'All', context, resellerName, includeSubCategories } = filters;
+        console.log('[getCompetitionFilterOptions] Cascading filters:', { platform, location, category, subCategory, brand, context, resellerName, includeSubCategories });
 
         // Helper to escape strings for ClickHouse
         const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -11445,6 +11476,7 @@ const getCompetitionFilterOptions = async (filters = {}) => {
         const platArr = normalizeFilterArray(platform);
         const locArr = normalizeFilterArray(location).filter(l => l !== 'All India');
         const catArr = normalizeFilterArray(category);
+        const subCatArr = normalizeFilterArray(filters['subCategory[]'] || subCategory);
         const brandArr = normalizeFilterArray(brand);
 
         const dbName = String(getCurrentDbName() || '').toLowerCase();
@@ -11477,10 +11509,23 @@ const getCompetitionFilterOptions = async (filters = {}) => {
             const vals = arr.map(v => `'${escapeStr(prestigeDb ? String(v || '').trim().toLowerCase() : String(v || '').toLowerCase())}'`).join(',');
             conds.push(`${colExpr} IN (${vals})`);
         };
+        const addSubCatInCond = (conds, col) => {
+            if (!col || !subCatArr || subCatArr.length === 0) return;
+            const vals = subCatArr.map(v => `'${escapeStr(String(v || '').trim().toLowerCase())}'`).join(',');
+            conds.push(`lower(${trimSubCategorySql(col)}) IN (${vals})`);
+        };
 
-        const src = await getWatchtowerSource();
+        const shouldFetchSubCategories = (
+            includeSubCategories === true ||
+            includeSubCategories === 'true' ||
+            context === 'availability'
+        );
+        const pdpColsForSubCat = shouldFetchSubCategories ? await getTableColumns('rb_pdp_olap') : null;
+        const strictSubCatCol = pdpColsForSubCat ? resolveStrictSubCategoryColumn(pdpColsForSubCat) : null;
+
+        const src = await getWatchtowerSource({ subCategory: subCatArr });
         // Run all queries in parallel using ClickHouse
-        const [locationResults, categoryResults, brandResults, skuResults] = await Promise.all([
+        const [locationResults, categoryResults, brandResults, skuResults, subCategoryResults] = await Promise.all([
             // Fetch distinct locations from dynamic source
             (() => {
                 const conds = [`${src.f.location} IS NOT NULL`, `${src.f.location} != ''`];
@@ -11490,6 +11535,7 @@ const getCompetitionFilterOptions = async (filters = {}) => {
                     addInCond(conds, src.f.brand, brandArr);
                     addInCond(conds, src.f.category, catArr);
                 }
+                addSubCatInCond(conds, src.f.subCategory);
                 addResellerCondition(conds);
                 return queryClickHouse(`SELECT DISTINCT ${src.f.location} as location FROM ${src.table} WHERE ${conds.join(' AND ')} ORDER BY location`);
             })(),
@@ -11502,13 +11548,14 @@ const getCompetitionFilterOptions = async (filters = {}) => {
                 if (prestigeDb) {
                     addInCond(conds, src.f.brand, brandArr);
                 }
+                addSubCatInCond(conds, src.f.subCategory);
                 const catCol = src.f.category;
                 conds.push(`${catCol} IS NOT NULL`, `${catCol} != ''`, `${catCol} != 'Others'`);
                 addResellerCondition(conds);
                 return queryClickHouse(`SELECT DISTINCT ${catCol} as category FROM ${src.table} WHERE ${conds.length > 0 ? conds.join(' AND ') : '1=1'} ORDER BY category`);
             })(),
 
-            // Fetch distinct brands filtered by platform/location + category
+            // Fetch distinct brands filtered by platform/location + category + subCategory
             (() => {
                 const conds = [];
                 addInCond(conds, src.f.platform, platArr);
@@ -11520,21 +11567,43 @@ const getCompetitionFilterOptions = async (filters = {}) => {
                     conds.push(`toString(${src.f.compFlag}) IN ('0', '1')`);
                 }
                 addInCond(conds, src.f.category, catArr);
+                addSubCatInCond(conds, src.f.subCategory);
                 addResellerCondition(conds);
                 return queryClickHouse(`SELECT DISTINCT ${src.f.brand} as brand FROM ${src.table} WHERE ${conds.length > 0 ? conds.join(' AND ') : '1=1'} ORDER BY brand`);
             })(),
 
-            // Fetch distinct SKUs from dynamic source filtered by platform/location + category + brand
+            // Fetch distinct SKUs from dynamic source filtered by platform/location + category + subCategory + brand
             (() => {
                 const conds = [];
                 addInCond(conds, src.f.platform, platArr);
                 addInCond(conds, src.f.location, effectiveLocArr);
                 addInCond(conds, src.f.category, catArr);
+                addSubCatInCond(conds, src.f.subCategory);
                 addInCond(conds, src.f.brand, brandArr);
                 // No comp_flag filter for SKUs - show all products from rb_pdp_olap
                 conds.push(`${src.f.product} IS NOT NULL`, `${src.f.product} != ''`, `${src.f.skuCode} IS NOT NULL`, `${src.f.skuCode} != ''`);
                 addResellerCondition(conds);
                 return queryClickHouse(`SELECT DISTINCT ${src.f.product} as skuName, toString(${src.f.skuCode}) as skuCode FROM ${src.table} WHERE ${conds.length > 0 ? conds.join(' AND ') : '1=1'} ORDER BY skuName`);
+            })(),
+
+            // Fetch distinct strict DB sub_category values from rb_pdp_olap when requested & column exists
+            (() => {
+                if (!strictSubCatCol) return Promise.resolve([]);
+                const pdpPlatCol = resolveColumn(pdpColsForSubCat, 'Platform', 'Platform');
+                const pdpLocCol = resolveColumn(pdpColsForSubCat, 'Location', 'Location');
+                const pdpCatCol = resolveColumn(pdpColsForSubCat, 'Category', 'Category');
+                const pdpBrandCol = resolveColumn(pdpColsForSubCat, 'Brand', 'Brand');
+                const valExpr = trimSubCategorySql(strictSubCatCol);
+                const conds = [
+                    `isNotNull(${strictSubCatCol})`,
+                    `${valExpr} NOT IN ('', '0', 'null', 'NULL', 'na', 'NA', 'n/a', 'N/A', '\\n', '\\\\n', '\\\\\\\\n')`
+                ];
+                addInCond(conds, pdpPlatCol, platArr);
+                addInCond(conds, pdpLocCol, effectiveLocArr);
+                addInCond(conds, pdpCatCol, catArr);
+                addInCond(conds, pdpBrandCol, brandArr);
+                addResellerCondition(conds);
+                return queryClickHouse(`SELECT DISTINCT ${valExpr} as sub_category FROM rb_pdp_olap WHERE ${conds.join(' AND ')} ORDER BY sub_category ASC`);
             })()
         ]);
 
@@ -11543,16 +11612,28 @@ const getCompetitionFilterOptions = async (filters = {}) => {
         const brands = brandResults.map(b => b.brand).filter(Boolean);
         const skuNames = skuResults.map(s => s.skuName).filter(Boolean);
         const skuCodes = skuResults.map(s => s.skuCode).filter(Boolean);
+        const subCategorySeen = new Set();
+        const subCategories = [];
+        for (const row of subCategoryResults || []) {
+            const val = row?.sub_category ? String(row.sub_category).trim() : '';
+            if (!val) continue;
+            const low = val.toLowerCase();
+            if (!subCategorySeen.has(low)) {
+                subCategorySeen.add(low);
+                subCategories.push(val);
+            }
+        }
 
         // Ensure uniqueness
         const uniqueSkuNames = [...new Set(skuNames)];
         const uniqueSkuCodes = [...new Set(skuCodes)];
 
-        console.log(`[getCompetitionFilterOptions] Found ${locations.length} locations, ${categories.length} categories, ${brands.length} brands, ${uniqueSkuNames.length} SKUs`);
+        console.log(`[getCompetitionFilterOptions] Found ${locations.length} locations, ${categories.length} categories, ${subCategories.length} subCategories, ${brands.length} brands, ${uniqueSkuNames.length} SKUs`);
 
         return {
             locations: ['All India', ...locations],
             categories,
+            subCategories,
             brands,
             skuNames: uniqueSkuNames,
             skuCodes: uniqueSkuCodes,
@@ -16062,11 +16143,13 @@ const getCrossPlatformBrandMatrix = async (filters) => {
         const rawPlatform = filters['platform[]'] || filters.platform;
         const rawBrand = filters['brand[]'] || filters.brand;
         const rawCategory = filters['category[]'] || filters.category;
+        const rawSubCategory = filters['subCategory[]'] || filters.subCategory || filters['sub_category[]'] || filters.sub_category;
         const rawLocation = filters['location[]'] || filters.location;
 
         const platformArr = normalizeFilterArray(rawPlatform);
         const brandArr = normalizeFilterArray(rawBrand);
         const categoryArr = normalizeFilterArray(rawCategory);
+        const subCategoryArr = normalizeFilterArray(rawSubCategory);
         const locationArr = normalizeFilterArray(rawLocation);
 
         const monthsBack = parseInt(months, 10) || 1;
@@ -16098,6 +16181,7 @@ const getCrossPlatformBrandMatrix = async (filters) => {
         const normPlatforms = normalizeFilterValues(platformArr);
         const normBrands = normalizeFilterValues(brandArr);
         const normCategories = normalizeFilterValues(categoryArr);
+        const normSubCategories = normalizeFilterValues(subCategoryArr);
         const expandedLocations = [];
         for (const loc of normalizeFilterValues(locationArr)) {
             expandedLocations.push(loc);
@@ -16140,6 +16224,9 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             if (normCategories.length > 0) {
                 const catCol = src.isAgg ? 'category' : PRODUCT_CATEGORY_SQL;
                 conds.push(`lower(trim(${catCol})) IN (${normCategories.map(c => `'${escapeStr(c)}'`).join(', ')})`);
+            }
+            if (normSubCategories.length > 0 && src.f.subCategory) {
+                conds.push(`lower(${trimSubCategorySql(src.f.subCategory)}) IN (${normSubCategories.map(sc => `'${escapeStr(sc)}'`).join(', ')})`);
             }
             if (normLocations.length > 0) {
                 const locCol = src.isAgg ? 'location' : 'Location';
@@ -16319,6 +16406,13 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             return itemMap.get(key);
         };
 
+        const findExistingItemEntry = (itemName) => {
+            const lowerKey = String(itemName || '').trim().toLowerCase();
+            if (!lowerKey) return null;
+            const key = itemKeyMap.get(lowerKey);
+            return key ? itemMap.get(key) || null : null;
+        };
+
         const msTotalMap = new Map();
         (msTotalRes || []).forEach(r => {
             if (r.platform) msTotalMap.set(String(r.platform).toLowerCase(), parseFloat(r.total_ms_sales || 0));
@@ -16335,31 +16429,7 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             }
         });
 
-        // Populate SOS metrics (Overall SOS, Sponsored SOS, Organic SOS)
-        (kwNumRes || []).forEach(r => {
-            if (!r.item || !r.platform) return;
-            const entry = getItemEntry(r.item, r.brand || r.item);
-            const pKey = String(r.platform).toLowerCase();
-            if (!entry.platforms[pKey]) entry.platforms[pKey] = {};
-
-            const denData = kwDenMap.get(pKey) || {};
-            const numOverall = parseFloat(r.num_overall || 0);
-            const numSpons = parseFloat(r.num_spons || 0);
-            const numOrganic = parseFloat(r.num_organic || 0);
-
-            const overallSos = (denData.denOverall > 0) ? (numOverall / denData.denOverall) * 100 : null;
-            const sponsoredSos = (denData.denSpons > 0) ? (numSpons / denData.denSpons) * 100 : null;
-            const organicSos = (denData.denOrganic > 0) ? (numOrganic / denData.denOrganic) * 100 : null;
-
-            entry.platforms[pKey].sos = overallSos;
-            entry.platforms[pKey].overall_sos = overallSos;
-            entry.platforms[pKey].sponsored_sos = sponsoredSos;
-            entry.platforms[pKey].adSos = sponsoredSos;
-            entry.platforms[pKey].organic_sos = organicSos;
-            entry.platforms[pKey].organicSos = organicSos;
-        });
-
-        // Populate PDP metrics (OSA, Price, Promo)
+        // Populate PDP metrics first — only brands/items present in rb_pdp_olap appear as rows
         pdpRes.forEach(r => {
             if (!r.item || !r.platform) return;
             const entry = getItemEntry(r.item, r.brand);
@@ -16386,10 +16456,36 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             entry.platforms[pKey].promoMyBrand = discount;
         });
 
-        // Populate PM metrics
+        // Enrich SOS metrics (Overall SOS, Sponsored SOS, Organic SOS) only for existing rb_pdp_olap items
+        (kwNumRes || []).forEach(r => {
+            if (!r.item || !r.platform) return;
+            const entry = findExistingItemEntry(r.item);
+            if (!entry) return;
+            const pKey = String(r.platform).toLowerCase();
+            if (!entry.platforms[pKey]) entry.platforms[pKey] = {};
+
+            const denData = kwDenMap.get(pKey) || {};
+            const numOverall = parseFloat(r.num_overall || 0);
+            const numSpons = parseFloat(r.num_spons || 0);
+            const numOrganic = parseFloat(r.num_organic || 0);
+
+            const overallSos = (denData.denOverall > 0) ? (numOverall / denData.denOverall) * 100 : null;
+            const sponsoredSos = (denData.denSpons > 0) ? (numSpons / denData.denSpons) * 100 : null;
+            const organicSos = (denData.denOrganic > 0) ? (numOrganic / denData.denOrganic) * 100 : null;
+
+            entry.platforms[pKey].sos = overallSos;
+            entry.platforms[pKey].overall_sos = overallSos;
+            entry.platforms[pKey].sponsored_sos = sponsoredSos;
+            entry.platforms[pKey].adSos = sponsoredSos;
+            entry.platforms[pKey].organic_sos = organicSos;
+            entry.platforms[pKey].organicSos = organicSos;
+        });
+
+        // Enrich PM metrics only for existing rb_pdp_olap items
         pmRes.forEach(r => {
             if (!r.item || !r.platform) return;
-            const entry = getItemEntry(r.item, r.brand);
+            const entry = findExistingItemEntry(r.item);
+            if (!entry) return;
             const pKey = String(r.platform).toLowerCase();
             if (!entry.platforms[pKey]) entry.platforms[pKey] = {};
 
@@ -16405,10 +16501,11 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             entry.platforms[pKey].aov = orders > 0 ? offtake / orders : null;
         });
 
-        // Populate MS metrics (Market Share %)
+        // Enrich MS metrics (Market Share %) only for existing rb_pdp_olap items
         msRes.forEach(r => {
             if (!r.item || !r.platform) return;
-            const entry = getItemEntry(r.item, r.brand);
+            const entry = findExistingItemEntry(r.item);
+            if (!entry) return;
             const pKey = String(r.platform).toLowerCase();
             if (!entry.platforms[pKey]) entry.platforms[pKey] = {};
             const bSales = parseFloat(r.brand_ms_sales || 0);
