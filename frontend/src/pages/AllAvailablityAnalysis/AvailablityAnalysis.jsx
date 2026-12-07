@@ -662,7 +662,7 @@ export default function AvailablityAnalysis() {
         fetchPlatformKpi(genReqId('platformKpi'));
         fetchFormatKpi(genReqId('formatKpi'));
         fetchCityKpi(genReqId('cityKpi'));
-        fetchSubCategoryKpi(genReqId('subCategoryKpi'));
+        // Sub-Category tab hidden on Availability Analysis UI as of now
         fetchDoi(queryParams, genReqId('doi'));
         fetchMetroCity(queryParams, genReqId('metroCity'));
         fetchOsaDetail(osaDetailParams, genReqId('osaDetail'));

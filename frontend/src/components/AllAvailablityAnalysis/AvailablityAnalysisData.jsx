@@ -178,7 +178,7 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
         const token = sessionStorage.getItem('token');
         const headers = token ? { Authorization: `Bearer ${token}` } : {};
 
-        const shouldFetchSubCategory = Boolean(apiData?.platformKpi?.hasSubCategory ?? apiData?.subCategoryKpi?.hasSubCategory);
+        const shouldFetchSubCategory = false;
         const [resPlatform, resFormat, resCity, resSubCategory] = await Promise.all([
           fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Platform')}`, { headers }).then(r => r.json()),
           fetch(`/api/availability-analysis/absolute-osa/platform-kpi-matrix?${buildQueryParams('Format')}`, { headers }).then(r => r.json()),
@@ -288,10 +288,8 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
   };
 
   // ---------------- TABS ----------------
-  const hasSubCategoryTab = Boolean(
-    effectiveApiData?.platformKpi?.hasSubCategory ??
-    effectiveApiData?.subCategoryKpi?.hasSubCategory
-  );
+  // Hide Sub-Category tab & segment filter on Availability Analysis UI as of now
+  const hasSubCategoryTab = false;
 
   useEffect(() => {
     if (activeTab === "subCategory" && !hasSubCategoryTab) {
