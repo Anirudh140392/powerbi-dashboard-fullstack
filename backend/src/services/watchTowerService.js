@@ -2150,6 +2150,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                         SELECT 
                             ${dateCol} as date, 
                             SUM(${src.f.sales}) as total_sales,
+                            SUM(${src.f.qty}) as total_qty,
                             countIf(${salesValidCond}) as valid_sales_count
                         FROM ${src.table} 
                         WHERE ${offtakeCondStr}
@@ -2266,15 +2267,19 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                     const result = await queryClickHouse(`
                         SELECT 
                             SUM(${src.f.sales}) as total,
+                            SUM(${src.f.qty}) as total_qty,
                             countIf(${salesValidCond}) as valid_sales_count 
                         FROM ${src.table} 
                         WHERE ${prevOfftakeCondStr}
                     `);
                     const validCount = parseInt(result[0]?.valid_sales_count || 0, 10);
-                    return validCount > 0 ? parseFloat(result[0]?.total || 0) : null;
+                    return {
+                        total: validCount > 0 ? parseFloat(result[0]?.total || 0) : null,
+                        total_qty: parseFloat(result[0]?.total_qty || 0)
+                    };
                 } catch (err) {
                     console.error('[PrevOfftake] ClickHouse error:', err.message);
-                    return null;
+                    return { total: null, total_qty: 0 };
                 }
             })(),
             // 12. Previous Market Share
@@ -2357,7 +2362,10 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         };
 
         let totalOfftake = (offtakeData.length > 0) ? offtakeData.reduce((sum, d) => sum + parseFloat(d.total_sales || 0), 0) : null;
-        let prevOfftakeVal = prevOfftakeResult !== null ? parseFloat(prevOfftakeResult) : null;
+        let prevOfftakeVal = prevOfftakeResult?.total !== undefined ? prevOfftakeResult.total : (prevOfftakeResult !== null ? parseFloat(prevOfftakeResult) : null);
+
+        let totalQty = (offtakeData.length > 0) ? offtakeData.reduce((sum, d) => sum + parseFloat(d.total_qty || 0), 0) : null;
+        let prevQtyVal = prevOfftakeResult?.total_qty !== undefined ? parseFloat(prevOfftakeResult.total_qty) : null;
 
         const isDrlDbMain = getCurrentDbName() === 'drl';
         const drlResellerInfoMain = getDrlResellerConds(filters);
@@ -2402,6 +2410,23 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 offtakeTrendStr = "N/A";
             }
         }
+
+        // Calculate Quantity Sold Trend & Chart
+        let qtyChange = 0;
+        let qtyTrendStr = "N/A";
+        if (totalQty !== null) {
+            if (prevQtyVal !== null && prevQtyVal > 0) {
+                qtyChange = ((totalQty - prevQtyVal) / prevQtyVal) * 100;
+                qtyTrendStr = (qtyChange >= 0 ? "+" : "") + qtyChange.toFixed(2) + "%";
+            } else if (totalQty > 0 && (prevQtyVal === 0 || prevQtyVal === null)) {
+                qtyChange = 100;
+                qtyTrendStr = "+100.00%";
+            } else if (prevQtyVal === null) {
+                qtyTrendStr = "N/A";
+            }
+        }
+        const formattedQtySold = totalQty !== null && totalQty > 0 ? Math.round(totalQty).toLocaleString('en-IN') : "0";
+        const qtyChart = mapToWeeks(offtakeData, weekBuckets, 'total_qty');
 
         // Process Market Share Data
         const marketShareChart = weekBuckets.map(b => {
@@ -2483,6 +2508,8 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         const summaryMetrics = {
             offtakes: formattedOfftake,
             offtakesTrend: offtakeTrendStr,
+            quantitySold: formattedQtySold,
+            quantitySoldTrend: qtyTrendStr,
             shareOfSearch: formattedShareOfSearch,
             shareOfSearchTrend: sosTrendStr,
             stockAvailability: formattedAvailability,
@@ -2510,6 +2537,18 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 units: "",
                 unitsTrend: "",
                 chart: offtakeChart.map(p => p.value),
+                labels: chartLabels
+            },
+            {
+                name: "Quantity Sold",
+                label: formattedQtySold,
+                subtitle: subtitle,
+                trend: qtyTrendStr,
+                trendType: qtyChange >= 0 ? "positive" : "negative",
+                comparison: "vs Previous Period",
+                units: "Units",
+                unitsTrend: "",
+                chart: qtyChart.map(p => p.value),
                 labels: chartLabels
             },
             {
