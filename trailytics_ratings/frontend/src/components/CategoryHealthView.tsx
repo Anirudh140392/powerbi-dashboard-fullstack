@@ -199,55 +199,59 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                 : reviews.filter(r => r.paretoStatus === paretoFilter);
         }
         return filtered.map(r => {
-            const productCategory = r.category || 'General';
-            const specType = specTypeMappings[productCategory] || 'generic';
-            
+            const rawCategory = String(r.category || 'General');
+            const productCategory = normalizeCategory(rawCategory);
+            const feedbackCategory = normalizeCategory(String(r.sentimentCategory || 'General'));
+            const specType =
+                specTypeMappings[rawCategory] ||
+                specTypeMappings[productCategory] ||
+                specTypeMappings[rawCategory.toLowerCase()] ||
+                'generic';
+
             // Derive spec from DB fields depending on the configured type rule
             let productSpec = 'Standard';
             if (specType === 'wattage' && r.wattage) productSpec = r.wattage;
             else if (specType === 'material' && r.material) productSpec = r.material;
             else if (r.wattage) productSpec = r.wattage;
             else if (r.material) productSpec = r.material;
-            
-            return { ...r, productCategory, productSpec };
+
+            return { ...r, productCategory, feedbackCategory, productSpec };
         });
     }, [reviews, paretoFilter, specTypeMappings]);
-    
-    // --- Automatic drill-down if only one category is present (e.g. from global filter) ---
+
+    const getParentCategory = useCallback(
+        (r: { feedbackCategory: string; productCategory: string }) =>
+            viewDimension === 'feedback' ? r.feedbackCategory : r.productCategory,
+        [viewDimension]
+    );
+
+    // --- Automatic drill-down if only one category is present (Product view) or reset stale selection ---
     useEffect(() => {
         if (enrichedReviews.length === 0) return;
 
-        // Check how many unique categories are in the current data
-        const uniqueCats = new Set(enrichedReviews.map(r => 
-            normalizeCategory(
-                viewDimension === 'feedback' 
-                    ? String(r.sentimentCategory || 'General') 
-                    : r.category || 'General'
-            )
-        ));
+        // Match exact card keys (normalized) so clicking lowercase feedback/product cards never snaps back to overview
+        const uniqueCats = new Set(enrichedReviews.map(r => getParentCategory(r)));
 
-        if (uniqueCats.size === 1) {
+        if (viewDimension === 'product' && uniqueCats.size === 1) {
             const soleCategory = Array.from(uniqueCats)[0];
-            // Auto drill down if not already on this category or if at overview level
             if (selectedCategory !== soleCategory || drillLevel === 'overview') {
                 setSelectedCategory(soleCategory);
+                setSelectedSubcategory(null);
                 setDrillLevel('subcategories');
-                setViewDimension('product'); // Show product sub-categories by default when drilling down
             }
         } else if (selectedCategory && !uniqueCats.has(selectedCategory)) {
             // Current selection is no longer in the data (filter changed or cleared)
             setSelectedCategory(null);
+            setSelectedSubcategory(null);
             setDrillLevel('overview');
         }
-    }, [enrichedReviews, viewDimension, selectedCategory, drillLevel]);
+    }, [enrichedReviews, getParentCategory, viewDimension, selectedCategory, drillLevel]);
 
     // --- Compute category cards (Level 1) ---
     const categoryCards = useMemo((): CategoryCard[] => {
         const catMap = new Map<string, typeof enrichedReviews>();
         enrichedReviews.forEach(r => {
-            const key = viewDimension === 'feedback'
-                ? String(r.sentimentCategory || 'General')
-                : r.productCategory;
+            const key = getParentCategory(r);
             if (!catMap.has(key)) catMap.set(key, []);
             catMap.get(key)!.push(r);
         });
@@ -305,7 +309,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                 };
             })
             .sort((a, b) => b.totalReviews - a.totalReviews);
-    }, [enrichedReviews, viewDimension]);
+    }, [enrichedReviews, getParentCategory]);
 
     // --- Subcategory insights for selected category (Level 2) ---
     const subcategoryInsights = useMemo((): SubcategoryInsight[] => {
@@ -313,11 +317,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
         const totalAll = enrichedReviews.length;
 
         // Get reviews in the selected parent category
-        const parentReviews = enrichedReviews.filter(r => {
-            return viewDimension === 'feedback'
-                ? String(r.sentimentCategory || 'General') === selectedCategory
-                : r.productCategory === selectedCategory;
-        });
+        const parentReviews = enrichedReviews.filter(r => getParentCategory(r) === selectedCategory);
 
         // Group by subcategory or product spec
         const subMap = new Map<string, typeof enrichedReviews>();
@@ -352,7 +352,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                 subReviews.forEach(r => {
                     const crossKey = viewDimension === 'feedback'
                         ? (r.product || 'Unknown')
-                        : String(r.sentimentCategory || 'General');
+                        : r.feedbackCategory;
                     const e = crossMap.get(crossKey) || { count: 0, totalRating: 0 };
                     e.count++; e.totalRating += r.rating;
                     crossMap.set(crossKey, e);
@@ -402,7 +402,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                 };
             })
             .sort((a, b) => b.count - a.count);
-    }, [enrichedReviews, selectedCategory, viewDimension]);
+    }, [enrichedReviews, selectedCategory, viewDimension, getParentCategory]);
 
     // --- Product dimension: classification cards from dynamic data ---
     const classificationCards = useMemo(() => {
@@ -440,9 +440,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
 
         return enrichedReviews
             .filter(r => {
-                const parentMatch = viewDimension === 'feedback'
-                    ? String(r.sentimentCategory || 'General') === selectedCategory
-                    : r.productCategory === selectedCategory;
+                const parentMatch = getParentCategory(r) === selectedCategory;
 
                 const subMatch = viewDimension === 'feedback'
                     ? (r.subcategory || 'General') === selectedSubcategory
@@ -451,7 +449,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                 return parentMatch && subMatch;
             })
             .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-    }, [enrichedReviews, selectedCategory, selectedSubcategory, viewDimension]);
+    }, [enrichedReviews, selectedCategory, selectedSubcategory, viewDimension, getParentCategory]);
 
     // --- Product dimension Level 3: SKU master list for selected classification ---
     const level3SkuList = useMemo(() => {
@@ -534,9 +532,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
         if (!selectedIssue || !selectedCategory) return [];
         // Get reviews matching the parent category + selected issue subcategory
         const issueReviews = enrichedReviews.filter(r => {
-            const parentMatch = viewDimension === 'feedback'
-                ? String(r.sentimentCategory || 'General') === selectedCategory
-                : r.productCategory === selectedCategory;
+            const parentMatch = getParentCategory(r) === selectedCategory;
             const subMatch = viewDimension === 'feedback'
                 ? (r.subcategory || 'General') === selectedIssue
                 : (r.productSpec || 'Standard') === selectedIssue;
@@ -563,15 +559,13 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                 return { name, count, avgRating, positive, negative, positivePct, negativePct, pdpRating };
             })
             .sort((a, b) => b.count - a.count);
-    }, [enrichedReviews, selectedIssue, selectedCategory, viewDimension]);
+    }, [enrichedReviews, selectedIssue, selectedCategory, viewDimension, getParentCategory]);
 
     // Issue SKU modal reviews — filtered by selected SKU within the issue modal
     const issueSkuReviews = useMemo(() => {
         if (!issueSkuSelected || !selectedIssue || !selectedCategory) return [];
         let filtered = enrichedReviews.filter(r => {
-            const parentMatch = viewDimension === 'feedback'
-                ? String(r.sentimentCategory || 'General') === selectedCategory
-                : r.productCategory === selectedCategory;
+            const parentMatch = getParentCategory(r) === selectedCategory;
             const subMatch = viewDimension === 'feedback'
                 ? (r.subcategory || 'General') === selectedIssue
                 : (r.productSpec || 'Standard') === selectedIssue;
@@ -581,7 +575,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
             filtered = filtered.filter(r => r.rating === issueRatingFilter);
         }
         return filtered.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-    }, [enrichedReviews, issueSkuSelected, selectedIssue, selectedCategory, viewDimension, issueRatingFilter]);
+    }, [enrichedReviews, issueSkuSelected, selectedIssue, selectedCategory, viewDimension, issueRatingFilter, getParentCategory]);
 
     const getSeverityStyle = (sev: SubcategoryInsight['severity']) => {
         switch (sev) {
@@ -1300,9 +1294,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                                                     </button>
                                                     {[5, 4, 3, 2, 1].map(star => {
                                                         const allSkuRevs = enrichedReviews.filter(r => {
-                                                            const parentMatch = viewDimension === 'feedback'
-                                                                ? String(r.sentimentCategory || 'General') === selectedCategory
-                                                                : r.productCategory === selectedCategory;
+                                                            const parentMatch = getParentCategory(r) === selectedCategory;
                                                             const subMatch = viewDimension === 'feedback'
                                                                 ? (r.subcategory || 'General') === selectedIssue
                                                                 : (r.productSpec || 'Standard') === selectedIssue;
