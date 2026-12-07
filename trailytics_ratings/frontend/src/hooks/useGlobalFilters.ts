@@ -469,9 +469,13 @@ export function useGlobalFilters({ allPrestigeReviews, allCompetitorReviews, ser
 
         // Apply Product Category filter
         if (filters.productCategory) {
+            const pcLower = filters.productCategory.toLowerCase();
             result = result.filter(r => {
                 const rAny = r as any;
-                return rAny.category === filters.productCategory || rAny.productCategory === filters.productCategory;
+                return (
+                    String(rAny.category || '').toLowerCase() === pcLower ||
+                    String(rAny.productCategory || '').toLowerCase() === pcLower
+                );
             });
         }
 

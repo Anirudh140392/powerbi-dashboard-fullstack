@@ -38,6 +38,7 @@ export interface ReviewRow {
     quality_score: number | null;
     specific_issue: string | null;
     category: string | null;
+    product_subcategory?: string | null;
     material: string | null;
     wattage: string | null;
     is_competitor: boolean;

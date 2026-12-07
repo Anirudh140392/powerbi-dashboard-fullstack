@@ -44,6 +44,7 @@ export interface Review {
     paretoStatus?: string;           // 'Pareto' | 'Non-Pareto' | 'NPD' | null
     material?: string;               // Material type from SKU master
     wattage?: string;                // Wattage from SKU master
+    productSubcategory?: string;     // Sub-category / spec from OLAP table
     masterCategory?: string;         // Category from SKU master
     brand?: string;                  // Brand name from db
     is_competitor?: boolean;         // Is this a competitor review

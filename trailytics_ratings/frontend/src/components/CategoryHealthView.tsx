@@ -206,6 +206,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                 specTypeMappings[rawCategory] ||
                 specTypeMappings[productCategory] ||
                 specTypeMappings[rawCategory.toLowerCase()] ||
+                specTypeMappings[productCategory.toLowerCase()] ||
                 'generic';
 
             // Derive spec from DB fields depending on the configured type rule
@@ -214,6 +215,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
             else if (specType === 'material' && r.material) productSpec = r.material;
             else if (r.wattage) productSpec = r.wattage;
             else if (r.material) productSpec = r.material;
+            else if (r.productSubcategory) productSpec = normalizeCategory(r.productSubcategory);
 
             return { ...r, productCategory, feedbackCategory, productSpec };
         });
@@ -486,7 +488,7 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
 
     // --- Navigation ---
     const handleCategoryDrill = useCallback((name: string) => {
-        setSelectedCategory(name);
+        setSelectedCategory(normalizeCategory(name));
         setSelectedSubcategory(null);
         setLevel3Sku(null);
         setLevel3RatingFilter(null);
