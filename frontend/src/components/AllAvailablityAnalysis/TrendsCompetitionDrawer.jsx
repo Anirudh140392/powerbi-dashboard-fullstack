@@ -4601,7 +4601,7 @@ export default function TrendsCompetitionDrawer({
           open={isCrossPlatformOpen}
           onClose={() => setIsCrossPlatformOpen(false)}
           initialLevel={compTab === "SKUs" ? "sku" : "brand"}
-          enableSubCategoryFilter={dynamicKey === "availability"}
+          enableSubCategoryFilter={["availability", "platform_overview_tower", "performance_dashboard_tower"].includes(dynamicKey)}
           kpiColumns={dynamicKey === "pricing" ? PRICING_KPI_COLUMNS : dynamicKey === "visibility" ? VISIBILITY_KPI_COLUMNS : DEFAULT_KPI_COLUMNS}
           initialFilters={{
             ...(dynamicKey === "availability" && drawerFilters.Format && drawerFilters.Format !== "All"
