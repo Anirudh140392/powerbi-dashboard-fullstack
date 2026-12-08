@@ -641,6 +641,9 @@ const Dashboard: React.FC = () => {
                 reviews={useMemo(() => ownReviewRows.map(toReview), [ownReviewRows])}
                 onClose={() => setSelectedProductInsight(null)}
                 productHealthInfo={serverProductHealth?.find(p => p.product === selectedProductInsight)}
+                trendPeriodMonths={trendPeriodMonths}
+                dateFrom={apiFilters.date_from as string | undefined}
+                dateTo={apiFilters.date_to as string | undefined}
             />
 
             {/* Competitor Benchmark Panel */}
