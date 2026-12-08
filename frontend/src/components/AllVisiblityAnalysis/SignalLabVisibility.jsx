@@ -1261,7 +1261,7 @@ function SignalCard({ sku, metricType, onShowDetails }) {
                                 {metricType === "inventory" ? "DOI" : (isPrestige ? primary.label : "Offtakes")}
                             </div>
                             <div className="text-base font-semibold">
-                                {metricType === "inventory" ? (sku.kpis?.doi || '-') : (isPrestige ? (sku.kpis[primary.key] || '-') : sku.offtakeValue)}
+                                {metricType === "inventory" ? (sku.kpis?.doi || '-') : (isPrestige ? (primary.key === "offtakeValue" ? (sku.offtakeValue || '-') : (sku.kpis[primary.key] || '-')) : sku.offtakeValue)}
                             </div>
                         </div>
                     ) : <div />}

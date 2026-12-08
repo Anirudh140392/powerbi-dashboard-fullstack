@@ -207,7 +207,7 @@ export default function CompareSkuFilterModal({ isOpen, onClose, filters, onAppl
 
     const getDefaultKpis = () => {
         if (isPrestige) {
-            return ['availability', 'shareOfVolume', 'ad_sov', 'organic_sos'];
+            return ['offtakes', 'availability', 'shareOfVolume', 'ad_sov', 'organic_sos'];
         }
         return ['offtakes', 'spend', 'availability', 'marketShare', 'conversion'].filter(k => {
             if (k === 'categorySize' || k === 'shareOfVolume' || k === 'ad_sov' || k === 'organic_sos') return false;

@@ -17,7 +17,7 @@ export default function SalesGainerDrainerWrapper({ data, tabs, defaultTab, isPr
 
     const rawTabs = tabs || defaultTabs;
     const tabOptions = isPrestige
-        ? rawTabs.filter(t => t.key !== "performance" && t.key !== "sales")
+        ? rawTabs.filter(t => t.key !== "performance")
         : rawTabs;
     const [activeTab, setActiveTab] = useState(defaultTab && tabOptions.some(t => t.key === defaultTab) ? defaultTab : (tabOptions[0]?.key || "availability"));
 

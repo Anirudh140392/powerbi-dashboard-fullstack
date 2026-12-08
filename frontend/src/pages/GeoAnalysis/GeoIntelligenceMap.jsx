@@ -247,7 +247,7 @@ export default function GeoIntelligenceMap() {
 
     useEffect(() => {
         if ((platform.toLowerCase().includes('amazon') && metric === 'Market Share') ||
-            (isPrestige && (metric === 'Market Share' || metric === 'Sales' || metric === 'Orders'))) {
+            (isPrestige && metric === 'Market Share')) {
             setMetric('OSA %');
         }
     }, [platform, metric, isPrestige]);
@@ -647,7 +647,7 @@ export default function GeoIntelligenceMap() {
                         <div style={{ display: "flex", gap: "4px", background: "#f8fafc", padding: "3px", borderRadius: "10px", border: "1px solid #e2e8f0", flexShrink: 0 }}>
                             {["OSA %", "Market Share", "Sales", "Orders"]
                                 .filter(m => !(m === 'Market Share' && platform.toLowerCase().includes('amazon')))
-                                .filter(m => !(isPrestige && (m === 'Market Share' || m === 'Sales' || m === 'Orders')))
+                                .filter(m => !(isPrestige && m === 'Market Share'))
                                 .map(m => (
                                 <button
                                     key={m}

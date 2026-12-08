@@ -1334,7 +1334,7 @@ const SnapshotOverview = ({
     }, [kpis, variant, seed]);
 
     if (variant === 'watchtower') {
-        const topCardCount = loading ? (topKpis.length || (isPrestigeAccount() ? 3 : 5)) : topKpis.length;
+        const topCardCount = loading ? (topKpis.length || (isPrestigeAccount() ? 4 : 5)) : topKpis.length;
         const bottomCardCount = performanceLoading ? 5 : bottomKpis.length;
 
         return (

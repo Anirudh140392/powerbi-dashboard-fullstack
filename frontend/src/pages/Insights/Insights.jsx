@@ -3433,7 +3433,7 @@ const InsightsSignalHub = () => {
     const [corrEndDate, setCorrEndDate] = useState(dayjs().format("YYYY-MM-DD"));
     const [showCorrelationsInfo, setShowCorrelationsInfo] = useState(false);
     const [activeTrendKPIs, setActiveTrendKPIs] = useState(() => ({
-        sales: !isPrestigeAccount(user),
+        sales: true,
         drr: true,
         osa: true,
         promo: true,
@@ -4452,7 +4452,7 @@ const InsightsSignalHub = () => {
                                                         {/* Interactive KPI Selectors */}
                                                         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "20px" }}>
                                                             {[
-                                                                ...(!isPrestigeAccount(user) ? [{ key: "sales", label: "Sales (₹)", color: "#6366f1", bg: "rgba(99, 102, 241, 0.08)" }] : []),
+                                                                { key: "sales", label: "Sales (₹)", color: "#6366f1", bg: "rgba(99, 102, 241, 0.08)" },
                                                                 { key: "drr", label: "DRR (Units)", color: "#8b5cf6", bg: "rgba(139, 92, 246, 0.08)" },
                                                                 { key: "osa", label: "OSA (%)", color: "#10b981", bg: "rgba(16, 185, 129, 0.08)" },
                                                                 { key: "promo", label: "Promo (%)", color: "#f59e0b", bg: "rgba(245, 158, 11, 0.08)" },
@@ -4726,7 +4726,7 @@ const InsightsSignalHub = () => {
                                                                     <th style={{ padding: "8px 12px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Brand</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>SKU</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Location</th>
-                                                                    {!isPrestigeAccount(user) && <th style={{ padding: "8px 12px", textAlign: "right", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Sales</th>}
+                                                                    <th style={{ padding: "8px 12px", textAlign: "right", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Sales</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "right", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>DRR</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "right", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>OSA</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "center", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Trend</th>
@@ -4771,23 +4771,21 @@ const InsightsSignalHub = () => {
                                                                             <td style={{ padding: "10px 12px", color: "#374151", fontWeight: 600 }}>{row.brand || "-"}</td>
                                                                             <td style={{ padding: "10px 12px", color: "#6b7280", maxWidth: "160px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.sku || "-"}</td>
                                                                             <td style={{ padding: "10px 12px", color: "#374151" }}>{row.location || "-"}</td>
-                                                                            {!isPrestigeAccount(user) && (
-                                                                                <td style={{ padding: "10px 12px", textAlign: "right" }}>
-                                                                                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-                                                                                        <span style={{ fontWeight: 700, color: "#1e293b" }}>
-                                                                                            {row.sales != null ? formatINRCompact(row.sales) : "-"}
-                                                                                        </span>
-                                                                                        <span style={{
-                                                                                            fontSize: "9px", fontWeight: 700,
-                                                                                            color: salesUp ? "#16a34a" : "#dc2626",
-                                                                                            display: "flex", alignItems: "center", gap: "2px",
-                                                                                        }}>
-                                                                                            {salesUp ? <TrendingUp size={9} /> : <TrendingDown size={9} />}
-                                                                                            {salesUp ? "+" : ""}{row.salesChange != null ? `${row.salesChange}%` : "-"}
-                                                                                        </span>
-                                                                                    </div>
-                                                                                </td>
-                                                                            )}
+                                                                            <td style={{ padding: "10px 12px", textAlign: "right" }}>
+                                                                                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+                                                                                    <span style={{ fontWeight: 700, color: "#1e293b" }}>
+                                                                                        {row.sales != null ? formatINRCompact(row.sales) : "-"}
+                                                                                    </span>
+                                                                                    <span style={{
+                                                                                        fontSize: "9px", fontWeight: 700,
+                                                                                        color: salesUp ? "#16a34a" : "#dc2626",
+                                                                                        display: "flex", alignItems: "center", gap: "2px",
+                                                                                    }}>
+                                                                                        {salesUp ? <TrendingUp size={9} /> : <TrendingDown size={9} />}
+                                                                                        {salesUp ? "+" : ""}{row.salesChange != null ? `${row.salesChange}%` : "-"}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </td>
                                                                             <td style={{ padding: "10px 12px", textAlign: "right" }}>
                                                                                 <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
                                                                                     <span style={{ fontWeight: 700, color: "#1e293b" }}>

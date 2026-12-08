@@ -2819,11 +2819,11 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
         const msA = Number(a.MarketShare?.value ?? a.marketShare?.value ?? a.MarketShare ?? a.marketShare ?? 0) || 0;
         const msB = Number(b.MarketShare?.value ?? b.marketShare?.value ?? b.MarketShare ?? b.marketShare ?? 0) || 0;
         if (Math.abs(msB - msA) > 0.0001) return msB - msA;
-
-        const salesA = Number(a.total_sales || a.Sales?.value || a.Sales || 0) || 0;
-        const salesB = Number(b.total_sales || b.Sales?.value || b.Sales || 0) || 0;
-        if (salesB !== salesA) return salesB - salesA;
       }
+
+      const salesA = Number(a.total_sales || a.Sales?.value || a.Sales || 0) || 0;
+      const salesB = Number(b.total_sales || b.Sales?.value || b.Sales || 0) || 0;
+      if (salesB !== salesA) return salesB - salesA;
 
       const osaA = Number(a.OSA?.value ?? a.OSA ?? a.osa ?? 0) || 0;
       const osaB = Number(b.OSA?.value ?? b.OSA ?? b.osa ?? 0) || 0;
