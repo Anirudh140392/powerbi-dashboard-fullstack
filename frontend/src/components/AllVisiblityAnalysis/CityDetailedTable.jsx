@@ -190,7 +190,7 @@ export default function CityDetailedTable({ sku, onClose }) {
                                     <th className="px-4 py-3 font-semibold text-center bg-slate-50">OSA %</th>
                                     {sku.metricType === 'sales' && (
                                         <>
-                                            {!isPrestige && <th className="px-4 py-3 font-semibold text-center bg-slate-50">Offtakes</th>}
+                                            <th className="px-4 py-3 font-semibold text-center bg-slate-50">Offtakes</th>
                                             <th className="px-4 py-3 font-semibold text-center bg-slate-50">Orders</th>
                                             <th className="px-4 py-3 font-semibold text-center bg-slate-50">ASP</th>
                                         </>
@@ -256,11 +256,9 @@ export default function CityDetailedTable({ sku, onClose }) {
                                         {/* Metrics based on Type */}
                                         {sku.metricType === 'sales' && (
                                             <>
-                                                {!isPrestige && (
-                                                    <td className="px-4 py-3 text-center font-bold text-slate-700">
-                                                        <div className="flex justify-center w-full text-center">{row.offtakes}</div>
-                                                    </td>
-                                                )}
+                                                <td className="px-4 py-3 text-center font-bold text-slate-700">
+                                                    <div className="flex justify-center w-full text-center">{row.offtakes}</div>
+                                                </td>
                                                 <td className="px-4 py-3 text-center font-bold text-slate-700">
                                                     <div className="flex justify-center w-full text-center">{row.orders}</div>
                                                 </td>

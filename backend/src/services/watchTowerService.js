@@ -975,8 +975,6 @@ const isPrestigeDb = () => {
 };
 
 const PRESTIGE_HIDDEN_KPI_TITLES = new Set([
-    'offtakes', 'offtake', 'sp offtake', 'mrp offtake',
-    'quantity sold', 'qty sold',
     'category size',
     'spend', 'ad spend', 'promo spends', 'promo spend',
     'tacos', 'roas', 'inorg sales', 'inorganic sales', 'conversion', 'cpm', 'cpc', 'aov',
@@ -11426,10 +11424,10 @@ const getCompetitionData = async (filters = {}) => {
                 const msA = Number(a.MarketShare?.value ?? a.MarketShare) || 0;
                 const msB = Number(b.MarketShare?.value ?? b.MarketShare) || 0;
                 if (Math.abs(msB - msA) > 0.0001) return msB - msA;
-                const salesA = Number(a.total_sales) || 0;
-                const salesB = Number(b.total_sales) || 0;
-                if (salesB !== salesA) return salesB - salesA;
             }
+            const salesA = Number(a.total_sales) || 0;
+            const salesB = Number(b.total_sales) || 0;
+            if (salesB !== salesA) return salesB - salesA;
             const osaA = Number(a.OSA?.value ?? a.OSA) || 0;
             const osaB = Number(b.OSA?.value ?? b.OSA) || 0;
             return osaB - osaA;
@@ -12272,8 +12270,8 @@ const getCompetitionBrandTrends = async (filters = {}) => {
                     categoryShare: (kpiAvailability.ms && hasMsBucketData && categoryShare !== null) ? parseFloat(categoryShare.toFixed(2)) : null,
                     MarketShare: (kpiAvailability.ms && hasMsBucketData && marketShare !== null) ? parseFloat(marketShare.toFixed(2)) : null,
                     marketShare: (kpiAvailability.ms && hasMsBucketData && marketShare !== null) ? parseFloat(marketShare.toFixed(2)) : null,
-                    Offtakes: (!prestigeDb && kpiAvailability.pdp && hasPdpBucketData && row.Offtakes !== undefined) ? parseFloat(row.Offtakes) : null,
-                    offtakes: (!prestigeDb && kpiAvailability.pdp && hasPdpBucketData && row.Offtakes !== undefined) ? parseFloat(row.Offtakes) : null,
+                    Offtakes: (kpiAvailability.pdp && hasPdpBucketData && row.Offtakes !== undefined) ? parseFloat(row.Offtakes) : null,
+                    offtakes: (kpiAvailability.pdp && hasPdpBucketData && row.Offtakes !== undefined) ? parseFloat(row.Offtakes) : null,
                     InorganicSales: (kpiAvailability.pm && hasPmBucketData && inorganicSales !== null) ? parseFloat(inorganicSales.toFixed(2)) : null,
                     inorganicSales: (kpiAvailability.pm && hasPmBucketData && inorganicSales !== null) ? parseFloat(inorganicSales.toFixed(2)) : null
                 };

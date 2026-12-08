@@ -257,7 +257,7 @@ export const getDefaultReportConfig = (user = null) => {
     if (!isPrestigeAccount(user)) return DEFAULT_CONFIG;
     return {
         sources: ["pdp"],
-        columns: ["date", "platform", "brand", "osa"],
+        columns: ["date", "platform", "brand", "offtake", "osa"],
         brandScope: "own",
     };
 };
@@ -472,7 +472,7 @@ export const getTemplateCatalog = (dbName) => {
         return { category: TEMPLATE_CATEGORIES.general, templates: GENERAL_TEMPLATES };
     }
     const visibleTemplates = GENERAL_TEMPLATES
-        .filter((tpl) => !tpl.sources.some((s) => s === "ms" || s === "pm") && tpl.id !== "category_performance")
+        .filter((tpl) => !tpl.sources.some((s) => s === "ms" || s === "pm"))
         .map((tpl) => {
             const cols = tpl.columns.filter((k) => !isPrestigeHiddenKpi(k));
             const values = (tpl.pivot?.areas?.values || []).filter((k) => !isPrestigeHiddenKpi(k));
@@ -480,7 +480,6 @@ export const getTemplateCatalog = (dbName) => {
             const cleanValues = values.length > 0 ? values : ["osa"];
             return {
                 ...tpl,
-                description: tpl.description.replace(/Offtake and |Offtake, /gi, ""),
                 columns: cleanCols,
                 pivot: tpl.pivot
                     ? { ...tpl.pivot, areas: { ...tpl.pivot.areas, values: cleanValues } }

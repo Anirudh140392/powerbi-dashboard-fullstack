@@ -1256,7 +1256,6 @@ export default function CreateIntelligentAlertModal({ open, onClose, onSaveAlert
                                         >
                                             {ALERT_PRESETS
                                                 .filter(preset => {
-                                                    if (isPrestige && preset.id.includes("offtake")) return false;
                                                     if (preset.prestigeOnly && !isPrestige) return false;
                                                     return true;
                                                 })

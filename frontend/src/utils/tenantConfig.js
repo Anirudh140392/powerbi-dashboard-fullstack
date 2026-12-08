@@ -19,29 +19,26 @@ export const isPrestigeAccount = (user = null) => {
 
 /**
  * Checks if a KPI key or label is one of the hidden KPIs for Prestige:
- * 1. Offtakes (SP Offtake, MRP Offtake, offtake, offtakes, Offtakes Sales)
- * 2. Ad spend (Spend, Ad Spend, spend, ad_spend, Promo Spends)
- * 3. All KPIs related to pm_olap:
+ * 1. Ad spend (Spend, Ad Spend, spend, ad_spend, Promo Spends)
+ * 2. All KPIs related to pm_olap:
  *    spend, inorgSales, inorg_sales, roas, roas_x, roas_new, tacos,
- *    conversion, cpm, cpc, ad_sov, ad_sos, ad_sales, impressions, clicks,
- *    aov, bmi, bmisalesratio
- * 4. Market share KPI (Market Share, Mkt Share, marketShare, MWMarketShare, MLMarketShare, etc.)
- * 5. Category Size (Category Size, Cat Size, categorySize, est_cat_share)
- * 6. Wt. Discount (Wt Discount, Wt. Discount, Wt. Discount%, wtDiscount, wt_discount)
- * 7. Overall SOV (Overall SOV, Overall Sov, overall_sov, overallSOV, Overall SOS, overallSos)
+ *    conversion, cpm, cpc, ad_sales, impressions, clicks,
+ *    ad_units, ad_quantity_sold, aov, bmi, bmisalesratio
+ * 3. Market share & Offtake Share KPIs (Market Share, Mkt Share, Offtake Share, marketShare, MWMarketShare, MLMarketShare, etc.)
+ * 4. Category Size (Category Size, Cat Size, categorySize, est_cat_share)
+ * 5. Wt. Discount (Wt Discount, Wt. Discount, Wt. Discount%, wtDiscount, wt_discount)
+ * 6. Overall SOV (Overall SOV, Overall Sov, overall_sov, overallSOV; keep overallSOS from rb_kw_olap visible)
+ * 7. Inventory / DOI (DOI, Days of Inventory)
  */
 export const isPrestigeHiddenKpi = (kpiKeyOrLabel) => {
     if (!kpiKeyOrLabel) return false;
     const str = String(kpiKeyOrLabel).trim();
     const normalized = str.toLowerCase().replace(/[^a-z0-9]/g, '');
 
-    // 1. Offtakes & Quantity Sold
-    if (normalized.includes('offtake') || normalized === 'quantitysold' || normalized === 'qtysold') return true;
-
-    // 2. Ad spend
+    // 1. Ad spend
     if (normalized === 'spend' || normalized === 'adspend' || normalized === 'promospends' || normalized === 'promospend') return true;
 
-    // 3. pm_olap metrics (Note: ad_sov/ad_sos and overall_sos belong to rb_kw_olap, NOT rb_pm_olap)
+    // 2. pm_olap metrics (Note: ad_sov/ad_sos and overall_sos belong to rb_kw_olap, NOT rb_pm_olap)
     const PM_METRICS = [
         'inorgsales', 'inorganicsales', 'inorganic',
         'roas', 'roasx', 'roasnew',
@@ -61,19 +58,26 @@ export const isPrestigeHiddenKpi = (kpiKeyOrLabel) => {
     ];
     if (PM_METRICS.includes(normalized)) return true;
 
-    // 4. Market share KPI
-    if (normalized.includes('marketshare') || normalized === 'mktshare' || normalized === 'mwmarketshare' || normalized === 'mlmarketshare' || normalized === 'estmktshare') return true;
+    // 3. Market share & Offtake Share KPIs
+    if (
+        normalized.includes('marketshare') ||
+        normalized === 'mktshare' ||
+        normalized === 'mwmarketshare' ||
+        normalized === 'mlmarketshare' ||
+        normalized === 'estmktshare' ||
+        normalized === 'offtakeshare'
+    ) return true;
 
-    // 5. Category Size
+    // 4. Category Size
     if (normalized === 'categorysize' || normalized === 'catsize' || normalized === 'estcatshare') return true;
 
-    // 6. Wt. Discount
+    // 5. Wt. Discount
     if (normalized === 'wtdiscount' || normalized === 'weighteddiscount' || normalized === 'wtdisc') return true;
 
-    // 7. Overall SOV (keep overallSOS / adSOS / organicSOS from rb_kw_olap visible)
+    // 6. Overall SOV (keep overallSOS / adSOS / organicSOS from rb_kw_olap visible)
     if (normalized === 'overallsov') return true;
 
-    // 8. Inventory / DOI (missing for Prestige)
+    // 7. Inventory / DOI (missing for Prestige)
     if (
         normalized === 'doi' ||
         normalized === 'doidays' ||
