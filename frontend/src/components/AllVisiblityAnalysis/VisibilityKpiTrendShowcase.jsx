@@ -2291,6 +2291,8 @@ export const VisibilityKpiTrendShowcase = ({ competitionData = { brands: [], sku
         open={isCrossPlatformOpen}
         onClose={() => setIsCrossPlatformOpen(false)}
         initialLevel={tab === 'sku' ? 'sku' : 'brand'}
+        enableSubCategoryFilter={true}
+        initialFilters={{ categories: filters?.categories || filters?.formats || [] }}
         kpiColumns={VISIBILITY_KPI_COLUMNS}
       />
     </div>

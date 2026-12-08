@@ -533,12 +533,24 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     mode === "brand" ? "category" : "sku"
   );
   const [search, setSearch] = useState("");
-  const [localValue, setLocalValue] = useState(value);
+  const [localValue, setLocalValue] = useState(() => ({
+    categories: value.categories || [],
+    subCategories: value.subCategories || [],
+    brands: value.brands || [],
+    skus: value.skus || [],
+    msl: value.msl || []
+  }));
 
   // Sync draft state with actual values when dialog is opened
   useEffect(() => {
     if (open) {
-      setLocalValue(value);
+      setLocalValue({
+        categories: value.categories || [],
+        subCategories: value.subCategories || [],
+        brands: value.brands || [],
+        skus: value.skus || [],
+        msl: value.msl || []
+      });
     }
   }, [open, value]);
 
@@ -550,6 +562,7 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
   // Dynamic filter options from API
   const [filterOptions, setFilterOptions] = useState({
     categories: [],
+    subCategories: [],
     brands: [],
     skus: [],
     loading: false,
@@ -571,6 +584,9 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
         if (localValue.categories.length > 0) {
           params.append('category', localValue.categories.join(','));
         }
+        if ((localValue.subCategories || []).length > 0) {
+          params.append('subCategory', localValue.subCategories.join(','));
+        }
         if (localValue.brands.length > 0) {
           params.append('brand', localValue.brands.join(','));
         }
@@ -580,20 +596,28 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
         let endpoint = '/watchtower/competition-filter-options';
         if (dynamicKey === 'marketshare') {
           endpoint = '/market-share/competition-filter-options';
+        } else {
+          params.append('includeSubCategories', 'true');
         }
 
         const response = await axiosInstance.get(`${endpoint}?${params.toString()}`);
 
         if (response.data) {
+          const nextSubCats = (response.data.subCategories || []).filter(sc => sc && sc !== 'All');
           setFilterOptions({
             categories: (response.data.categories || []).filter(c => c && c !== 'All'),
+            subCategories: nextSubCats,
             brands: (response.data.brands || []).filter(b => b && b !== 'All'),
             skus: (response.data.skuNames || response.data.skus || response.data.skuCodes || []).filter(s => s && s !== 'All'),
             loading: false,
             error: null
           });
+          if (nextSubCats.length === 0) {
+            setActiveTab(prevTab => (prevTab === 'subCategory' ? (mode === 'brand' ? 'category' : 'sku') : prevTab));
+          }
           console.log('[FilterDialog] Loaded filter options:', {
             categories: response.data.categories?.length || 0,
+            subCategories: nextSubCats.length,
             brands: response.data.brands?.length || 0,
             skus: response.data.skuCodes?.length || response.data.skus?.length || 0
           });
@@ -609,7 +633,7 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     };
 
     fetchFilterOptions();
-  }, [open, localValue.categories, localValue.brands, platform, location, dynamicKey, resellerName, isDrl]); // Refetch when categories, brands, platform or location change (cascading filters)
+  }, [open, localValue.categories, localValue.subCategories, localValue.brands, platform, location, dynamicKey, resellerName, isDrl, mode]); // Refetch when categories, subCategories, brands, platform or location change (cascading filters)
 
   // Use API-fetched options instead of hardcoded ones
   const getCategoryOptions = () => filterOptions.categories;
@@ -624,10 +648,11 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     return filterOptions.skus;
   };
 
-  const tabOptions = ["category", "brand", "sku", "msl"]; // always show all four
+  const tabOptions = ["category", ...(filterOptions.subCategories.length > 0 ? ["subCategory"] : []), "brand", "sku", "msl"];
 
   const getListForTab = () => {
     if (activeTab === "category") return getCategoryOptions();
+    if (activeTab === "subCategory") return filterOptions.subCategories;
     if (activeTab === "brand") return getBrandOptions();
     if (activeTab === "msl") return ["Top SKUs", "All SKUs"];
     return getSkuOptions();
@@ -643,11 +668,13 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
   const currentKey =
     activeTab === "category"
       ? "categories"
-      : activeTab === "brand"
-        ? "brands"
-        : activeTab === "msl"
-          ? "msl"
-          : "skus";
+      : activeTab === "subCategory"
+        ? "subCategories"
+        : activeTab === "brand"
+          ? "brands"
+          : activeTab === "msl"
+            ? "msl"
+            : "skus";
 
   // strict dependency: parent change clears children
   const handleToggle = (type, item) => {
@@ -658,7 +685,11 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     const next = { ...localValue, [type]: Array.from(current) };
 
     if (type === "categories") {
-      // changing categories resets brands & skus
+      // changing categories resets subCategories, brands & skus
+      next.subCategories = [];
+      next.brands = [];
+      next.skus = [];
+    } else if (type === "subCategories") {
       next.brands = [];
       next.skus = [];
     } else if (type === "brands") {
@@ -677,6 +708,10 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     const next = { ...localValue, [type]: allSelected ? [] : items.slice() };
 
     if (type === "categories") {
+      next.subCategories = [];
+      next.brands = [];
+      next.skus = [];
+    } else if (type === "subCategories") {
       next.brands = [];
       next.skus = [];
     } else if (type === "brands") {
@@ -689,7 +724,7 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
   const allItemsForCurrentTab = getListForTab();
   const allSelectedForCurrentTab =
     allItemsForCurrentTab.length > 0 &&
-    allItemsForCurrentTab.every((i) => localValue[currentKey].includes(i));
+    allItemsForCurrentTab.every((i) => (localValue[currentKey] || []).includes(i));
 
   return (
     <Dialog open={open} onOpenChange={(isOpen) => !isOpen && onClose()}>
@@ -718,6 +753,7 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
                     className="justify-start rounded-lg px-3 py-2 text-sm font-medium"
                   >
                     {t === "category" && "Category"}
+                    {t === "subCategory" && "Sub-Category"}
                     {t === "brand" && "Brand"}
                     {t === "sku" && "SKU"}
                     {t === "msl" && "Top SKU"}
@@ -766,7 +802,7 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
                     className="flex cursor-pointer items-center gap-3 rounded-md bg-white px-3 py-2 text-sm hover:bg-slate-100"
                   >
                     <Checkbox
-                      checked={localValue[currentKey].includes(item)}
+                      checked={(localValue[currentKey] || []).includes(item)}
                       onCheckedChange={() => handleToggle(currentKey, item)}
                     />
                     <span className="truncate">{item}</span>
@@ -1595,6 +1631,7 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
     if (drawerFilters) {
       return {
         categories: drawerFilters.Format === 'All' ? [] : drawerFilters.Format.split(',').map(s => s.trim()).filter(Boolean),
+        subCategories: (!drawerFilters.SubCategory || drawerFilters.SubCategory === 'All') ? [] : drawerFilters.SubCategory.split(',').map(s => s.trim()).filter(Boolean),
         brands: drawerFilters.Brand === 'All' ? [] : drawerFilters.Brand.split(',').map(s => s.trim()).filter(Boolean),
         skus: drawerFilters.SKU === 'All' ? [] : drawerFilters.SKU.split(',').map(s => s.trim()).filter(Boolean),
         msl: getLocalMslFromGlobal(drawerFilters.Msl)
@@ -1602,6 +1639,7 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
     }
     return {
       categories: [],
+      subCategories: [],
       brands: [],
       skus: [],
       msl: getLocalMslFromGlobal(selectedMsl)
@@ -1615,28 +1653,32 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
 
     const newCity = (!drawerFilters.City || drawerFilters.City === 'All') ? 'All India' : drawerFilters.City;
     const newCategories = (!drawerFilters.Format || drawerFilters.Format === 'All') ? [] : drawerFilters.Format.split(',').map(s => s.trim()).filter(Boolean);
+    const newSubCategories = (!drawerFilters.SubCategory || drawerFilters.SubCategory === 'All') ? [] : drawerFilters.SubCategory.split(',').map(s => s.trim()).filter(Boolean);
     const newBrands = (!drawerFilters.Brand || drawerFilters.Brand === 'All') ? [] : drawerFilters.Brand.split(',').map(s => s.trim()).filter(Boolean);
     const newSkus = (!drawerFilters.SKU || drawerFilters.SKU === 'All') ? [] : drawerFilters.SKU.split(',').map(s => s.trim()).filter(Boolean);
     const newMsl = getLocalMslFromGlobal(drawerFilters.Msl);
 
     setCity(prev => (prev !== newCity ? newCity : prev));
     setFilters(prev => {
+      const prevSubCats = prev.subCategories || [];
       const isCategoriesSame = prev.categories.length === newCategories.length && prev.categories.every((v, i) => v === newCategories[i]);
+      const isSubCategoriesSame = prevSubCats.length === newSubCategories.length && prevSubCats.every((v, i) => v === newSubCategories[i]);
       const isBrandsSame = prev.brands.length === newBrands.length && prev.brands.every((v, i) => v === newBrands[i]);
       const isSkusSame = prev.skus.length === newSkus.length && prev.skus.every((v, i) => v === newSkus[i]);
       const isMslSame = prev.msl.length === newMsl.length && prev.msl.every((v, i) => v === newMsl[i]);
       
-      if (isCategoriesSame && isBrandsSame && isSkusSame && isMslSame) {
+      if (isCategoriesSame && isSubCategoriesSame && isBrandsSame && isSkusSame && isMslSame) {
         return prev;
       }
       return {
         categories: newCategories,
+        subCategories: newSubCategories,
         brands: newBrands,
         skus: newSkus,
         msl: newMsl
       };
     });
-  }, [drawerFilters?.City, drawerFilters?.Format, drawerFilters?.Brand, drawerFilters?.SKU, drawerFilters?.Msl]);
+  }, [drawerFilters?.City, drawerFilters?.Format, drawerFilters?.SubCategory, drawerFilters?.Brand, drawerFilters?.SKU, drawerFilters?.Msl]);
 
   // Handle city change from local dropdown
   const handleCityChange = useCallback((newCity) => {
@@ -1654,12 +1696,14 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
     setFilters(newFilters);
     if (setDrawerFilters) {
       const formatVal = newFilters.categories?.length > 0 ? newFilters.categories.join(',') : 'All';
+      const subCatVal = newFilters.subCategories?.length > 0 ? newFilters.subCategories.join(',') : 'All';
       const brandVal = newFilters.brands?.length > 0 ? newFilters.brands.join(',') : 'All';
       const skuVal = newFilters.skus?.length > 0 ? newFilters.skus.join(',') : 'All';
       const mslVal = getApiMslFromLocal(newFilters.msl, 'All') || 'All';
       setDrawerFilters(prev => ({
         ...prev,
         Format: formatVal,
+        SubCategory: subCatVal,
         Brand: brandVal,
         SKU: skuVal,
         Msl: mslVal
@@ -1717,11 +1761,12 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
     setResellerName('All');
   }, [platform]);
 
-  // Reset downstream filters (categories, brands, skus, city) when resellerName changes
+  // Reset downstream filters (categories, subCategories, brands, skus, city) when resellerName changes
   useEffect(() => {
     setFilters(prev => ({
       ...prev,
       categories: [],
+      subCategories: [],
       brands: [],
       skus: [],
     }));
@@ -1842,6 +1887,7 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
             platform: platform || 'All',
             location: isCityFilterActive ? city : 'All',
             category: isCategoryFilterActive ? filters.categories.join(',') : 'All',
+            subCategory: (filters.subCategories || []).length > 0 ? filters.subCategories.join(',') : 'All',
             brand: isBrandFilterActive ? filters.brands.join(',') : 'All',
             sku: filters.skus.length > 0 ? filters.skus.join(',') : 'All',
             period: '1M',
@@ -1878,7 +1924,7 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
 
 
   const selectionCount =
-    filters.categories.length + filters.brands.length + filters.skus.length + (filters.msl ? filters.msl.length : 0);
+    filters.categories.length + (filters.subCategories ? filters.subCategories.length : 0) + filters.brands.length + filters.skus.length + (filters.msl ? filters.msl.length : 0);
 
   // Brand rows from API data (top 8 sorted by OSA)
   const brandRows = useMemo(() => {
@@ -2187,6 +2233,7 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
             skus: tab === 'sku' ? trendTargets.join(',') : 'All',
             location: isCityFilterActive ? city : 'All',
             category: isCategoryFilterActive ? filters.categories.join(',') : (dimensionType === 'category' ? dimensionValue : 'All'),
+            subCategory: (filters.subCategories || []).length > 0 ? filters.subCategories.join(',') : 'All',
             period: '1M',
             startDate: timeStart?.format('YYYY-MM-DD'),
             endDate: timeEnd?.format('YYYY-MM-DD'),
@@ -2247,6 +2294,16 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
                 All Categories
               </Badge>
             )}
+
+            {/* Sub-Categories: Show when selected */}
+            {(filters.subCategories || []).map((sc) => (
+              <Badge
+                key={sc}
+                className="bg-sky-50 text-sky-700 border-sky-100"
+              >
+                {sc}
+              </Badge>
+            ))}
 
             {/* Brands: Always show selected */}
             {filters.brands.map((b) => (
@@ -2499,7 +2556,11 @@ export const KpiTrendShowcase = ({ dynamicKey, dimensionValue, dimensionType, pl
         open={isCrossPlatformOpen}
         onClose={() => setIsCrossPlatformOpen(false)}
         initialLevel={tab === 'sku' ? 'sku' : 'brand'}
-        enableSubCategoryFilter={["platform_overview_tower", "performance_dashboard_tower"].includes(dynamicKey)}
+        enableSubCategoryFilter={true}
+        initialFilters={{
+          categories: filters.categories || [],
+          subCategories: filters.subCategories || [],
+        }}
         kpiColumns={dynamicKey === "pricing" ? PRICING_KPI_COLUMNS : dynamicKey === "visibility" ? VISIBILITY_KPI_COLUMNS : DEFAULT_KPI_COLUMNS}
       />
     </div>

@@ -2355,6 +2355,12 @@ export default function VisibilityTrendsCompetitionDrawer({
           open={isCrossPlatformOpen}
           onClose={() => setIsCrossPlatformOpen(false)}
           initialLevel={compTab === "SKUs" ? "sku" : "brand"}
+          enableSubCategoryFilter={true}
+          initialFilters={{
+            ...(drawerFilters?.Format && drawerFilters.Format !== "All"
+              ? { categories: String(drawerFilters.Format).split(",").map(s => s.trim()).filter(Boolean) }
+              : {}),
+          }}
           kpiColumns={VISIBILITY_KPI_COLUMNS}
         />
       </Box>
