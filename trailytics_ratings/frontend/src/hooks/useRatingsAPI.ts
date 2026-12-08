@@ -278,6 +278,7 @@ export interface TrendItem {
 export interface TrendsResponse {
     escalating: TrendItem[];
     improving: TrendItem[];
+    all?: TrendItem[];
 }
 
 export interface TimelineMonth {
