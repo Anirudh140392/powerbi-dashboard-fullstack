@@ -611,26 +611,28 @@ export const getAvailabilityCompetition = async (req, res) => {
 export const getAvailabilityCompetitionFilterOptions = async (req, res) => {
     try {
         const { platform, location, category, brand } = req.query;
+        const subCategory = getSubCategoryFilter(req);
         console.log('\n========== AVAILABILITY COMPETITION FILTER OPTIONS API ==========');
-        console.log('[REQUEST] platform:', platform, 'location:', location, 'category:', category, 'brand:', brand);
+        console.log('[REQUEST] platform:', platform, 'location:', location, 'category:', category, 'subCategory:', subCategory, 'brand:', brand);
 
         const filters = applyQcDateFilter({
             platform: parseFilter(platform),
             location: parseFilter(location),
             category: parseFilter(category),
+            subCategory,
             brand: parseFilter(brand),
             channel: req.query.channel
         }, req);
 
         const data = await availabilityService.getAvailabilityCompetitionFilterOptions(filters);
 
-        console.log('[RESPONSE]:', data.locations?.length, 'locations,', data.categories?.length, 'categories,', data.brands?.length, 'brands');
+        console.log('[RESPONSE]:', data.locations?.length, 'locations,', data.categories?.length, 'categories,', data.subCategories?.length || 0, 'subCategories,', data.brands?.length, 'brands');
         console.log('=================================================================\n');
 
         res.json(data);
     } catch (error) {
         console.error('[ERROR] Availability Competition Filter Options:', error);
-        res.status(500).json({ locations: ['All India'], categories: ['All'], brands: ['All'], skus: ['All'] });
+        res.status(500).json({ locations: ['All India'], categories: ['All'], subCategories: [], brands: ['All'], skus: ['All'] });
     }
 };
 
@@ -646,8 +648,10 @@ export const getAvailabilityCompetitionBrandTrends = async (req, res) => {
 
         const filters = applyQcDateFilter({
             brands: parseFilter(raw.brands || 'All'),
+            platform: parseFilter(raw.platform || 'All'),
             location: parseFilter(raw.location || 'All'),
             category: parseFilter(raw.category || 'All'),
+            subCategory: parseFilter(raw.subCategory || raw.sub_category || raw['subCategory[]'] || raw['sub_category[]']),
             period: raw.period || '1M',
             channel: raw.channel,
             startDate: raw.startDate,
@@ -682,8 +686,10 @@ export const getAvailabilityCompetitionSkuTrends = async (req, res) => {
 
         const filters = applyQcDateFilter({
             skus: parseFilter(raw.skus || 'All'),
+            platform: parseFilter(raw.platform || 'All'),
             location: parseFilter(raw.location || 'All'),
             category: parseFilter(raw.category || 'All'),
+            subCategory: parseFilter(raw.subCategory || raw.sub_category || raw['subCategory[]'] || raw['sub_category[]']),
             period: raw.period || '1M',
             channel: raw.channel,
             startDate: raw.startDate,

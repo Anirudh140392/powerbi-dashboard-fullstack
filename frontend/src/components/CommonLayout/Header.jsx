@@ -1930,8 +1930,8 @@ function AvailabilityFilterModal({
     setLocalSubCategories(Array.isArray(subCategories) ? subCategories : []);
   }, [subCategories]);
 
-  // Hide Sub-category filter on Availability Analysis UI as of now
-  const hasSubCategories = false;
+  // Only show Sub-category tab for clients whose rb_pdp_olap table contains sub_category data
+  const hasSubCategories = Array.isArray(subCategories) && subCategories.length > 0;
 
   const baseTabs = hideChannel ? AVAIL_FILTER_TABS.filter(t => t.key !== "channel") : AVAIL_FILTER_TABS;
   let availableTabs = [...baseTabs];
@@ -5070,6 +5070,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                         }
                         if (selectedCategory !== "All" && !(Array.isArray(selectedCategory) && selectedCategory.length === categories.length)) count++;
                         if (title === "Availability Analysis") {
+                          if (availSubCategories.length > 0 && selectedAvailSubCategory !== "All" && !(Array.isArray(selectedAvailSubCategory) && (selectedAvailSubCategory.includes("All") || selectedAvailSubCategory.length === availSubCategories.length))) count++;
                           if (selectedBrand !== "All" && !(Array.isArray(selectedBrand) && selectedBrand.includes("All"))) count++;
                           if (selectedLocation !== "All" && !(Array.isArray(selectedLocation) && selectedLocation.length === locations.length)) count++;
                           if (selectedMsl !== "All" && !(Array.isArray(selectedMsl) && selectedMsl.includes("All"))) count++;

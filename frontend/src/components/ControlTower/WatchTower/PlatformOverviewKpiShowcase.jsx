@@ -1099,6 +1099,7 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
 
   const [localValue, setLocalValue] = useState(() => ({
     categories: value.categories || [],
+    subCategories: value.subCategories || [],
     brands: value.brands || [],
     skus: value.skus || [],
     msl: value.msl || []
@@ -1108,6 +1109,7 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     if (open) {
       setLocalValue({
         categories: value.categories || [],
+        subCategories: value.subCategories || [],
         brands: value.brands || [],
         skus: value.skus || [],
         msl: value.msl || []
@@ -1117,6 +1119,7 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
 
   const [filterOptions, setFilterOptions] = useState({
     categories: [],
+    subCategories: [],
     brands: [],
     skus: [],
     loading: false,
@@ -1135,17 +1138,24 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
           platform: platform || 'All',
           location: location === 'All India' ? 'All' : location,
           category: localValue.categories,
-          brand: localValue.brands
+          subCategory: localValue.subCategories,
+          brand: localValue.brands,
+          includeSubCategories: true
         });
 
         if (response.data) {
+          const nextSubCats = (response.data.subCategories || []).filter(sc => sc && sc !== 'All');
           setFilterOptions({
             categories: (response.data.categories || []).filter(c => c && c !== 'All'),
+            subCategories: nextSubCats,
             brands: (response.data.brands || []).filter(b => b && b !== 'All'),
             skus: (response.data.skus || []).filter(s => s && s !== 'All'),
             loading: false,
             error: null
           });
+          if (nextSubCats.length === 0) {
+            setActiveTab(prevTab => (prevTab === 'subCategory' ? (mode === 'brand' ? 'category' : 'sku') : prevTab));
+          }
         }
       } catch (error) {
         console.error('[FilterDialog] Error:', error);
@@ -1158,10 +1168,11 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     };
 
     fetchFilterOptions();
-  }, [open, localValue.categories, localValue.brands, platform, location]);
+  }, [open, localValue.categories, localValue.subCategories, localValue.brands, platform, location, mode]);
 
   const getListForTab = () => {
     if (activeTab === "category") return filterOptions.categories;
+    if (activeTab === "subCategory") return filterOptions.subCategories;
     if (activeTab === "brand") return filterOptions.brands;
     if (activeTab === "sku") return filterOptions.skus;
     if (activeTab === "msl") return ["1", "0"];
@@ -1178,11 +1189,13 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
   const currentKey =
     activeTab === "category"
       ? "categories"
-      : activeTab === "brand"
-        ? "brands"
-        : activeTab === "sku"
-          ? "skus"
-          : "msl";
+      : activeTab === "subCategory"
+        ? "subCategories"
+        : activeTab === "brand"
+          ? "brands"
+          : activeTab === "sku"
+            ? "skus"
+            : "msl";
 
   const handleToggle = (type, item) => {
     const current = new Set(localValue[type] || []);
@@ -1192,6 +1205,10 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     const next = { ...localValue, [type]: Array.from(current) };
 
     if (type === "categories") {
+      next.subCategories = [];
+      next.brands = [];
+      next.skus = [];
+    } else if (type === "subCategories") {
       next.brands = [];
       next.skus = [];
     } else if (type === "brands") {
@@ -1208,6 +1225,10 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
     const next = { ...localValue, [type]: allSelected ? [] : items.slice() };
 
     if (type === "categories") {
+      next.subCategories = [];
+      next.brands = [];
+      next.skus = [];
+    } else if (type === "subCategories") {
       next.brands = [];
       next.skus = [];
     } else if (type === "brands") {
@@ -1247,13 +1268,14 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, platform, location
               className="flex-1"
             >
               <TabsList className="flex flex-col items-stretch gap-1 bg-transparent p-0">
-                {["category", "brand", "sku", "msl"].map((t) => (
+                {["category", ...(filterOptions.subCategories.length > 0 ? ["subCategory"] : []), "brand", "sku", "msl"].map((t) => (
                   <TabsTrigger
                     key={t}
                     value={t}
                     className="justify-start rounded-lg px-3 py-2 text-sm font-medium"
                   >
                     {t === "category" && "Category"}
+                    {t === "subCategory" && "Sub-Category"}
                     {t === "brand" && "Brand"}
                     {t === "sku" && "SKU"}
                     {t === "msl" && "Top SKU"}
@@ -1478,6 +1500,9 @@ const TrendView = ({ mode, filters, city, platform, brandRows, skuRows, onBackTo
         category: filters.categories.length > 0
           ? filters.categories.map(c => typeof c === 'string' ? c : (c.name || c.id || String(c))).join(",")
           : "All",
+        subCategory: filters.subCategories?.length > 0
+          ? filters.subCategories.join(",")
+          : "All",
         period: period || "1M",
         timeStep: localTimeStep || "Daily",
       };
@@ -1516,7 +1541,7 @@ const TrendView = ({ mode, filters, city, platform, brandRows, skuRows, onBackTo
     } finally {
       setTrendLoading(false);
     }
-  }, [visibleIds, city, platform, isBrandMode, filters.categories, period, localTimeStep]);
+  }, [visibleIds, city, platform, isBrandMode, filters.categories, filters.subCategories, period, localTimeStep]);
 
   useEffect(() => {
     fetchTrendData();
@@ -2685,6 +2710,7 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
   const [isCrossPlatformOpen, setIsCrossPlatformOpen] = useState(false);
   const [filters, setFilters] = useState({
     categories: [],
+    subCategories: [],
     brands: [],
     skus: [],
     msl: [],
@@ -2712,6 +2738,7 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
     if (drawerFilters) {
       return {
         categories: drawerFilters.Format === 'All' ? [] : String(drawerFilters.Format).split(',').filter(Boolean),
+        subCategories: (!drawerFilters.SubCategory || drawerFilters.SubCategory === 'All') ? [] : String(drawerFilters.SubCategory).split(',').map(s => s.trim()).filter(Boolean),
         brands: drawerFilters.Brand === 'All' ? [] : String(drawerFilters.Brand).split(',').filter(Boolean),
         skus: drawerFilters.SKU === 'All' || !drawerFilters.SKU ? [] : [String(drawerFilters.SKU)],
         msl: drawerFilters.Msl === 'All' ? [] : String(drawerFilters.Msl).split(',').filter(Boolean)
@@ -2736,10 +2763,11 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
     setFilters(newFilters);
     if (setDrawerFilters) {
       const localFormat = newFilters.categories.length > 0 ? newFilters.categories.join(',') : 'All';
+      const localSubCat = newFilters.subCategories?.length > 0 ? newFilters.subCategories.join(',') : 'All';
       const localBrand = newFilters.brands.length > 0 ? newFilters.brands.join(',') : 'All';
       const localSku = newFilters.skus.length > 0 ? newFilters.skus.join(',') : 'All';
       const localMsl = newFilters.msl && newFilters.msl.length > 0 ? newFilters.msl.join(',') : 'All';
-      setDrawerFilters(prev => ({ ...prev, Format: localFormat, Brand: localBrand, SKU: localSku, Msl: localMsl }));
+      setDrawerFilters(prev => ({ ...prev, Format: localFormat, SubCategory: localSubCat, Brand: localBrand, SKU: localSku, Msl: localMsl }));
     }
   }, [setDrawerFilters]);
 
@@ -2761,6 +2789,7 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
           platform: selectedItem || 'All',
           location: activeCityString,
           category: activeFilters.categories.length > 0 ? activeFilters.categories.join(',') : 'All',
+          subCategory: activeFilters.subCategories?.length > 0 ? activeFilters.subCategories.join(',') : 'All',
           brand: activeFilters.brands.length > 0 ? activeFilters.brands.join(',') : 'All',
           sku: activeFilters.skus.length > 0 ? activeFilters.skus.join(',') : 'All',
           period: period || '1M',
@@ -2780,10 +2809,10 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
       }
     };
     fetchCompetitionData();
-  }, [selectedItem, activeCityString, activeFilters.categories, activeFilters.brands, activeFilters.skus, activeFilters.msl, selectedMsl, period, getLocationParam]);
+  }, [selectedItem, activeCityString, activeFilters.categories, activeFilters.subCategories, activeFilters.brands, activeFilters.skus, activeFilters.msl, selectedMsl, period, getLocationParam]);
 
   const selectionCount =
-    activeFilters.categories.length + activeFilters.brands.length + activeFilters.skus.length + (activeFilters.msl || []).length;
+    activeFilters.categories.length + (activeFilters.subCategories || []).length + activeFilters.brands.length + activeFilters.skus.length + (activeFilters.msl || []).length;
 
   const brandRows = useMemo(() => {
     return [...apiBrandData].sort((a, b) => {
@@ -2915,13 +2944,18 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
       {/* Header */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">
-          <div className="flex items-center gap-3 text-sm text-slate-500">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-500">
             <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
               Competition
             </span>
             <Badge className="border-blue-200 bg-blue-50 text-xs">
               {selectedItem || "All"}
             </Badge>
+            {(activeFilters.subCategories || []).map((sc) => (
+              <Badge key={sc} className="bg-sky-50 text-sky-700 border-sky-100 text-xs">
+                {sc}
+              </Badge>
+            ))}
           </div>
           <h1 className="text-lg font-semibold text-slate-900">
             Competition List
@@ -3106,7 +3140,8 @@ const PlatformOverviewKpiShowcase = ({ selectedItem, selectedLevel, filterOption
         open={isCrossPlatformOpen}
         onClose={() => setIsCrossPlatformOpen(false)}
         initialLevel={tab === 'sku' ? 'sku' : 'brand'}
-        initialFilters={{ categories: activeFilters.categories }}
+        enableSubCategoryFilter={true}
+        initialFilters={{ categories: activeFilters.categories, subCategories: activeFilters.subCategories || [] }}
         kpiColumns={ALL_KPI_COLUMNS}
       />
     </div>

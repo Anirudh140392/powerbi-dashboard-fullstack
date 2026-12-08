@@ -53,7 +53,85 @@ export const ALL_KPI_COLUMNS = [
 
 const DEFAULT_FILTERS = {};
 
-export default function CrossPlatformMatrixModal({ open, onClose, initialFilters = DEFAULT_FILTERS, initialLevel = "brand", kpiColumns = DEFAULT_KPI_COLUMNS }) {
+const DARK_FORM_CONTROL_SX = {
+  backgroundColor: "#0F172A",
+  borderRadius: "8px",
+  "& .MuiInputLabel-root": {
+    color: "#94A3B8",
+    fontSize: "13px",
+    "&.Mui-focused": { color: "#38BDF8" },
+  },
+};
+
+const DARK_SELECT_SX = {
+  color: "#F8FAFC",
+  fontSize: "13px",
+  ".MuiSvgIcon-root": { color: "#94A3B8" },
+  "& .MuiOutlinedInput-notchedOutline": {
+    borderColor: "#334155",
+  },
+  "&:hover .MuiOutlinedInput-notchedOutline": {
+    borderColor: "#475569",
+  },
+  "&.Mui-focused .MuiOutlinedInput-notchedOutline": {
+    borderColor: "#38BDF8",
+    borderWidth: "1.5px",
+  },
+};
+
+const DARK_MENU_PROPS = {
+  anchorOrigin: { vertical: "bottom", horizontal: "left" },
+  transformOrigin: { vertical: "top", horizontal: "left" },
+  PaperProps: {
+    sx: {
+      mt: 0.75,
+      maxHeight: 280,
+      backgroundColor: "#0F172A",
+      backgroundImage: "none",
+      color: "#F8FAFC",
+      border: "1px solid #334155",
+      borderRadius: "10px",
+      boxShadow: "0 18px 38px rgba(2, 6, 23, 0.65)",
+      "&::-webkit-scrollbar": { width: "6px" },
+      "&::-webkit-scrollbar-track": { backgroundColor: "#0F172A", borderRadius: "10px" },
+      "&::-webkit-scrollbar-thumb": { backgroundColor: "#334155", borderRadius: "10px" },
+      "&::-webkit-scrollbar-thumb:hover": { backgroundColor: "#475569" },
+    },
+  },
+  MenuListProps: {
+    sx: { py: 0.5 },
+  },
+};
+
+const DARK_MENU_ITEM_SX = {
+  fontSize: "13px",
+  color: "#E2E8F0",
+  py: 0.55,
+  px: 1.5,
+  minHeight: "34px",
+  gap: 0.5,
+  "&:hover": {
+    backgroundColor: "rgba(56, 189, 248, 0.12)",
+    color: "#F8FAFC",
+  },
+  "&.Mui-selected": {
+    backgroundColor: "rgba(37, 99, 235, 0.22)",
+    color: "#FFFFFF",
+    "&:hover": {
+      backgroundColor: "rgba(37, 99, 235, 0.32)",
+    },
+  },
+};
+
+const DARK_CHECKBOX_SX = {
+  color: "#64748B",
+  p: 0.5,
+  "&.Mui-checked": {
+    color: "#38BDF8",
+  },
+};
+
+export default function CrossPlatformMatrixModal({ open, onClose, initialFilters = DEFAULT_FILTERS, initialLevel = "brand", kpiColumns = DEFAULT_KPI_COLUMNS, enableSubCategoryFilter = true }) {
   const isPrestige = isPrestigeAccount();
   const rawKpiColumns = kpiColumns || DEFAULT_KPI_COLUMNS;
   const activeKpiColumns = isPrestige
@@ -68,13 +146,16 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
   const [selectedPlatforms, setSelectedPlatforms] = useState([]);
   const [selectedBrands, setSelectedBrands] = useState([]);
   const [selectedCategories, setSelectedCategories] = useState([]);
+  const [selectedSubCategories, setSelectedSubCategories] = useState([]);
   const [selectedLocations, setSelectedLocations] = useState([]);
+  const [hasDbSubCategories, setHasDbSubCategories] = useState(false);
 
   // Available options
   const [filterOptions, setFilterOptions] = useState({
     platforms: ["Blinkit", "Instamart", "Zepto"],
     brands: [],
     categories: [],
+    subCategories: [],
     locations: []
   });
 
@@ -96,6 +177,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
   const filterEndDate = initialFilters?.endDate;
   const filterMonths = initialFilters?.months;
   const initCatsKey = JSON.stringify((initialFilters?.categories || []).filter((c) => c && c !== "All"));
+  const initSubCatsKey = JSON.stringify((initialFilters?.subCategories || []).filter((sc) => sc && sc !== "All"));
 
   useEffect(() => {
     if (open) {
@@ -108,12 +190,16 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
         setDateRange(filterMonths === 3 ? "3M" : filterMonths === 6 ? "6M" : "1M");
       }
 
-      // Apply the category carried from the parent drawer/competition filters only when opening or parent filter changes
+      // Apply the category and sub-category carried from the parent drawer/competition filters only when opening or parent filter changes
       const nextCats = (initialFilters?.categories || []).filter((c) => c && c !== "All");
+      const nextSubCats = enableSubCategoryFilter
+        ? (initialFilters?.subCategories || []).filter((sc) => sc && sc !== "All")
+        : [];
       setSelectedCategories(nextCats);
+      setSelectedSubCategories(nextSubCats);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialLevel, filterStartDate, filterEndDate, filterMonths, initCatsKey]);
+  }, [open, initialLevel, filterStartDate, filterEndDate, filterMonths, initCatsKey, initSubCatsKey, enableSubCategoryFilter]);
 
   // Fetch initial filter options when modal opens (and platforms for Prestige)
   useEffect(() => {
@@ -123,8 +209,11 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
     const loadInitialOptions = async () => {
       try {
         if (!isPrestige) {
+          const optParams = enableSubCategoryFilter
+            ? { includeSubCategories: "true", context: "availability" }
+            : undefined;
           const [compRes, platRes] = await Promise.all([
-            axiosInstance.get("/watchtower/competition-filter-options"),
+            axiosInstance.get("/watchtower/competition-filter-options", { params: optParams }),
             axiosInstance.get("/watchtower/pdp-platforms")
           ]);
           if (ignore) return;
@@ -132,11 +221,14 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
           const platList = Array.isArray(platRes.data) && platRes.data.length > 0
             ? platRes.data
             : ["Blinkit", "Instamart", "Zepto"];
+          const nextSubCats = enableSubCategoryFilter ? (optData.subCategories || []) : [];
+          setHasDbSubCategories(enableSubCategoryFilter && nextSubCats.length > 0);
 
           setFilterOptions({
             platforms: platList,
             brands: optData.brands || [],
             categories: optData.categories || [],
+            subCategories: nextSubCats,
             locations: (optData.locations || []).filter(l => l !== "All India")
           });
         } else {
@@ -156,31 +248,78 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
 
     loadInitialOptions();
     return () => { ignore = true; };
-  }, [open, isPrestige]);
+  }, [open, isPrestige, enableSubCategoryFilter]);
 
-  // Prestige only: cascade DB options when Brand / Platform / Category / Location selections change
+  // Non-Prestige Availability DBs with strict DB sub_category: cascade sub-category options when Platform/Brand/Category/Location change
+  useEffect(() => {
+    if (!open || isPrestige || !enableSubCategoryFilter || !hasDbSubCategories) return;
+
+    let ignore = false;
+    const loadNonPrestigeSubCategories = async () => {
+      try {
+        const compRes = await axiosInstance.post("/watchtower/competition-filter-options", {
+          platform: selectedPlatforms.length > 0 ? selectedPlatforms : "All",
+          brand: selectedBrands.length > 0 ? selectedBrands : "All",
+          category: selectedCategories.length > 0 ? selectedCategories : "All",
+          location: selectedLocations.length > 0 ? selectedLocations : "All",
+          includeSubCategories: true,
+          context: "availability"
+        });
+        if (ignore) return;
+        const nextSubCats = compRes.data?.subCategories || [];
+        const validSubCatSet = new Set(nextSubCats.map(sc => String(sc).trim().toLowerCase()));
+        setSelectedSubCategories(prev => {
+          const pruned = prev.filter(sc => validSubCatSet.has(String(sc).trim().toLowerCase()));
+          return pruned.length !== prev.length ? pruned : prev;
+        });
+        setFilterOptions(prev => ({ ...prev, subCategories: nextSubCats }));
+      } catch (err) {
+        if (!ignore) {
+          console.error("[CrossPlatformMatrixModal] Error cascading sub-categories:", err);
+        }
+      }
+    };
+
+    loadNonPrestigeSubCategories();
+    return () => { ignore = true; };
+  }, [open, isPrestige, enableSubCategoryFilter, hasDbSubCategories, selectedPlatforms, selectedBrands, selectedCategories, selectedLocations]);
+
+  // Prestige only: cascade DB options when Brand / Platform / Category / Sub-Category / Location selections change
   useEffect(() => {
     if (!open || !isPrestige) return;
 
     let ignore = false;
     const loadPrestigeCascadingOptions = async () => {
       try {
-        const compRes = await axiosInstance.post("/watchtower/competition-filter-options", {
+        const payload = {
           platform: selectedPlatforms.length > 0 ? selectedPlatforms : "All",
           brand: selectedBrands.length > 0 ? selectedBrands : "All",
           category: selectedCategories.length > 0 ? selectedCategories : "All",
           location: selectedLocations.length > 0 ? selectedLocations : "All"
-        });
+        };
+        if (enableSubCategoryFilter) {
+          payload.subCategory = selectedSubCategories.length > 0 ? selectedSubCategories : "All";
+          payload.includeSubCategories = true;
+          payload.context = "availability";
+        }
+        const compRes = await axiosInstance.post("/watchtower/competition-filter-options", payload);
         if (ignore) return;
 
         const optData = compRes.data || {};
         const nextBrands = optData.brands || [];
         const nextCategories = optData.categories || [];
+        const nextSubCategories = enableSubCategoryFilter ? (optData.subCategories || []) : [];
         const nextLocations = (optData.locations || []).filter(l => l && l !== "All India");
 
         const validCatSet = new Set(nextCategories.map(c => String(c).trim().toLowerCase()));
         const prunedCats = selectedCategories.filter(c => validCatSet.has(String(c).trim().toLowerCase()));
         const catsWerePruned = prunedCats.length !== selectedCategories.length;
+
+        const validSubCatSet = new Set(nextSubCategories.map(sc => String(sc).trim().toLowerCase()));
+        const prunedSubCats = enableSubCategoryFilter
+          ? selectedSubCategories.filter(sc => validSubCatSet.has(String(sc).trim().toLowerCase()))
+          : [];
+        const subCatsWerePruned = enableSubCategoryFilter && prunedSubCats.length !== selectedSubCategories.length;
 
         const validLocSet = new Set(nextLocations.map(l => String(l).trim().toLowerCase()));
         const prunedLocs = selectedLocations.filter(l => validLocSet.has(String(l).trim().toLowerCase()));
@@ -202,10 +341,15 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
           setSelectedLocations(prunedLocs);
         }
 
+        if (subCatsWerePruned) {
+          setSelectedSubCategories(prunedSubCats);
+        }
+
         setFilterOptions(prev => ({
           ...prev,
           brands: nextBrands,
           categories: locsWerePruned && nextCategories.length === 0 ? prev.categories : nextCategories,
+          subCategories: enableSubCategoryFilter ? nextSubCategories : [],
           locations: catsWerePruned && nextLocations.length === 0 ? prev.locations : nextLocations
         }));
       } catch (err) {
@@ -217,7 +361,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
 
     loadPrestigeCascadingOptions();
     return () => { ignore = true; };
-  }, [open, isPrestige, selectedPlatforms, selectedBrands, selectedCategories, selectedLocations]);
+  }, [open, isPrestige, enableSubCategoryFilter, selectedPlatforms, selectedBrands, selectedCategories, selectedSubCategories, selectedLocations]);
 
   // Fetch Matrix Data
   const fetchMatrix = useCallback(async () => {
@@ -231,6 +375,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
       if (selectedPlatforms.length > 0) params["platform[]"] = selectedPlatforms;
       if (selectedBrands.length > 0) params["brand[]"] = selectedBrands;
       if (selectedCategories.length > 0) params["category[]"] = selectedCategories;
+      if (enableSubCategoryFilter && selectedSubCategories.length > 0) params["subCategory[]"] = selectedSubCategories;
       if (selectedLocations.length > 0) params["location[]"] = selectedLocations;
 
       if (dateRange === "Custom") {
@@ -251,7 +396,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
     } finally {
       setLoading(false);
     }
-  }, [open, matrixLevel, selectedPlatforms, selectedBrands, selectedCategories, selectedLocations, dateRange, customStartDate, customEndDate]);
+  }, [open, matrixLevel, selectedPlatforms, selectedBrands, selectedCategories, enableSubCategoryFilter, selectedSubCategories, selectedLocations, dateRange, customStartDate, customEndDate]);
 
   useEffect(() => {
     fetchMatrix();
@@ -261,6 +406,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
     setSelectedPlatforms([]);
     setSelectedBrands([]);
     setSelectedCategories([]);
+    setSelectedSubCategories([]);
     setSelectedLocations([]);
   };
 
@@ -660,7 +806,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
               },
             }}
           >
-            Filter {(selectedPlatforms.length + selectedBrands.length + selectedCategories.length + selectedLocations.length) > 0 ? `(${selectedPlatforms.length + selectedBrands.length + selectedCategories.length + selectedLocations.length})` : ""}
+            Filter {(selectedPlatforms.length + selectedBrands.length + selectedCategories.length + (enableSubCategoryFilter ? selectedSubCategories.length : 0) + selectedLocations.length) > 0 ? `(${selectedPlatforms.length + selectedBrands.length + selectedCategories.length + (enableSubCategoryFilter ? selectedSubCategories.length : 0) + selectedLocations.length})` : ""}
           </Button>
 
           {/* Download Button */}
@@ -711,100 +857,90 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
               size="small"
               startIcon={<RefreshCw size={14} />}
               onClick={handleResetFilters}
-              sx={{ color: "#94A3B8", textTransform: "none", fontSize: "12px" }}
+              sx={{
+                color: "#94A3B8",
+                textTransform: "none",
+                fontSize: "12px",
+                "&:hover": { color: "#F8FAFC", backgroundColor: "rgba(255,255,255,0.06)" },
+              }}
             >
               Reset Filters
             </Button>
           </Box>
 
-          <Box display="grid" gridTemplateColumns={{ xs: "1fr", sm: "1fr 1fr", md: "1fr 1fr 1fr 1fr" }} gap={2}>
-            {/* 1. Platform Filter */}
-            <FormControl size="small" fullWidth sx={{ backgroundColor: "#0F172A", borderRadius: "8px" }}>
-              <InputLabel sx={{ color: "#94A3B8", fontSize: "13px" }}>Platform</InputLabel>
-              <Select
-                multiple
-                value={selectedPlatforms}
-                onChange={(e) => setSelectedPlatforms(e.target.value)}
-                label="Platform"
-                renderValue={(selected) =>
-                  selected.length === 0 ? "All Platforms" : selected.join(", ")
-                }
-                sx={{ color: "#F8FAFC", ".MuiSvgIcon-root": { color: "#94A3B8" } }}
-              >
-                {filterOptions.platforms.map((p) => (
-                  <MenuItem key={p} value={p}>
-                    <Checkbox checked={selectedPlatforms.indexOf(p) > -1} size="small" />
-                    <ListItemText primary={p} />
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-
-            {/* 2. Brand Filter */}
-            <FormControl size="small" fullWidth sx={{ backgroundColor: "#0F172A", borderRadius: "8px" }}>
-              <InputLabel sx={{ color: "#94A3B8", fontSize: "13px" }}>Brand</InputLabel>
-              <Select
-                multiple
-                value={selectedBrands}
-                onChange={(e) => setSelectedBrands(e.target.value)}
-                label="Brand"
-                renderValue={(selected) =>
-                  selected.length === 0 ? "All Brands" : `${selected.length} selected`
-                }
-                sx={{ color: "#F8FAFC", ".MuiSvgIcon-root": { color: "#94A3B8" } }}
-              >
-                {filterOptions.brands.map((b) => (
-                  <MenuItem key={b} value={b}>
-                    <Checkbox checked={selectedBrands.indexOf(b) > -1} size="small" />
-                    <ListItemText primary={b} />
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-
-            {/* 3. Category Filter */}
-            <FormControl size="small" fullWidth sx={{ backgroundColor: "#0F172A", borderRadius: "8px" }}>
-              <InputLabel sx={{ color: "#94A3B8", fontSize: "13px" }}>Category</InputLabel>
-              <Select
-                multiple
-                value={selectedCategories}
-                onChange={(e) => setSelectedCategories(e.target.value)}
-                label="Category"
-                renderValue={(selected) =>
-                  selected.length === 0 ? "All Categories" : `${selected.length} selected`
-                }
-                sx={{ color: "#F8FAFC", ".MuiSvgIcon-root": { color: "#94A3B8" } }}
-              >
-                {filterOptions.categories.map((c) => (
-                  <MenuItem key={c} value={c}>
-                    <Checkbox checked={selectedCategories.indexOf(c) > -1} size="small" />
-                    <ListItemText primary={c} />
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
-
-            {/* 4. Location Filter */}
-            <FormControl size="small" fullWidth sx={{ backgroundColor: "#0F172A", borderRadius: "8px" }}>
-              <InputLabel sx={{ color: "#94A3B8", fontSize: "13px" }}>Location</InputLabel>
-              <Select
-                multiple
-                value={selectedLocations}
-                onChange={(e) => setSelectedLocations(e.target.value)}
-                label="Location"
-                renderValue={(selected) =>
-                  selected.length === 0 ? "All Locations" : `${selected.length} selected`
-                }
-                sx={{ color: "#F8FAFC", ".MuiSvgIcon-root": { color: "#94A3B8" } }}
-              >
-                {filterOptions.locations.map((loc) => (
-                  <MenuItem key={loc} value={loc}>
-                    <Checkbox checked={selectedLocations.indexOf(loc) > -1} size="small" />
-                    <ListItemText primary={loc} />
-                  </MenuItem>
-                ))}
-              </Select>
-            </FormControl>
+          <Box display="grid" gridTemplateColumns={{ xs: "1fr", sm: "1fr 1fr", md: (enableSubCategoryFilter && (filterOptions.subCategories.length > 0 || selectedSubCategories.length > 0)) ? "repeat(5, 1fr)" : "1fr 1fr 1fr 1fr" }} gap={2}>
+            {[
+              {
+                key: "platform",
+                label: "Platform",
+                emptyLabel: "All Platforms",
+                value: selectedPlatforms,
+                onChange: setSelectedPlatforms,
+                options: filterOptions.platforms,
+                formatSelected: (sel) => sel.join(", "),
+              },
+              {
+                key: "brand",
+                label: "Brand",
+                emptyLabel: "All Brands",
+                value: selectedBrands,
+                onChange: setSelectedBrands,
+                options: filterOptions.brands,
+              },
+              {
+                key: "category",
+                label: "Category",
+                emptyLabel: "All Categories",
+                value: selectedCategories,
+                onChange: setSelectedCategories,
+                options: filterOptions.categories,
+              },
+              ...(enableSubCategoryFilter && (filterOptions.subCategories.length > 0 || selectedSubCategories.length > 0)
+                ? [{
+                    key: "subCategory",
+                    label: "Sub-Category",
+                    emptyLabel: "All Sub-Categories",
+                    value: selectedSubCategories,
+                    onChange: setSelectedSubCategories,
+                    options: filterOptions.subCategories,
+                  }]
+                : []),
+              {
+                key: "location",
+                label: "Location",
+                emptyLabel: "All Locations",
+                value: selectedLocations,
+                onChange: setSelectedLocations,
+                options: filterOptions.locations,
+              },
+            ].map((ctrl) => (
+              <FormControl key={ctrl.key} size="small" fullWidth sx={DARK_FORM_CONTROL_SX}>
+                <InputLabel>{ctrl.label}</InputLabel>
+                <Select
+                  multiple
+                  value={ctrl.value}
+                  onChange={(e) => ctrl.onChange(e.target.value)}
+                  label={ctrl.label}
+                  MenuProps={DARK_MENU_PROPS}
+                  renderValue={(selected) =>
+                    selected.length === 0
+                      ? ctrl.emptyLabel
+                      : (ctrl.formatSelected ? ctrl.formatSelected(selected) : `${selected.length} selected`)
+                  }
+                  sx={DARK_SELECT_SX}
+                >
+                  {ctrl.options.map((opt) => (
+                    <MenuItem key={opt} value={opt} sx={DARK_MENU_ITEM_SX}>
+                      <Checkbox checked={ctrl.value.indexOf(opt) > -1} size="small" sx={DARK_CHECKBOX_SX} />
+                      <ListItemText
+                        primary={opt}
+                        primaryTypographyProps={{ fontSize: "13px", fontWeight: 500, noWrap: true }}
+                      />
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            ))}
           </Box>
         </Paper>
       )}

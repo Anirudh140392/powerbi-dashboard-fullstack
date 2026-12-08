@@ -556,7 +556,7 @@ export const getIssueDrilldown = async (req, res) => {
             queryParams.dateTo = date_to;
         }
         
-        const w = `company_id = {companyId:String} AND (specific_issue = {name:String} OR sentiment_category = {name:String} OR sentiment_subcategory = {name:String}) ${extraWhere}`;
+        const w = `company_id = {companyId:String} AND (ilike(coalesce(specific_issue, ''), {name:String}) OR ilike(coalesce(sentiment_category, ''), {name:String}) OR ilike(coalesce(sentiment_subcategory, ''), {name:String})) ${extraWhere}`;
 
         const [skus, brands, trend, samples] = await Promise.all([
             // Top affected SKUs
@@ -640,12 +640,16 @@ export const getIssueDrilldown = async (req, res) => {
         const mappings = await chMappingRes.json();
         const teamMap = {};
         mappings.forEach(m => {
-            teamMap[m.sentiment_subcategory] = m.stakeholder;
+            const k = String(m.sentiment_subcategory || '');
+            if (k) {
+                teamMap[k] = m.stakeholder;
+                teamMap[k.toLowerCase()] = m.stakeholder;
+            }
         });
 
         res.json({
             issue: name,
-            suggestedTeam: teamMap[name] || 'Quality / R&D',
+            suggestedTeam: teamMap[name] || teamMap[String(name || '').toLowerCase()] || 'Quality / R&D',
             topSkus: skusRows.map(r => ({ ...r, neg: parseInt(r.neg), reviews: parseInt(r.reviews), avg_rating: parseFloat(r.avg_rating) })),
             brandBreakdown: brandsRows.map(r => ({ ...r, reviews: parseInt(r.reviews), avg_rating: parseFloat(r.avg_rating) })),
             monthlyTrend: trendRows.map(r => ({ ...r, month: r.month, reviews: parseInt(r.reviews), avg_rating: parseFloat(r.avg_rating) })),
