@@ -1968,6 +1968,12 @@ function AvailabilityFilterModal({
   const [activeTab, setActiveTab] = React.useState(hideChannel ? "category" : "channel");
   const [searchTerm, setSearchTerm] = React.useState("");
 
+  React.useEffect(() => {
+    if (activeTab === "subCategory" && !hasSubCategories) {
+      setActiveTab(hideChannel ? "category" : "channel");
+    }
+  }, [activeTab, hasSubCategories, hideChannel]);
+
   const [draftChannel, setDraftChannel] = React.useState(selectedChannel);
   const [draftPlatform, setDraftPlatform] = React.useState(platform);
   const [draftCategory, setDraftCategory] = React.useState(selectedCategory);
@@ -5064,7 +5070,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                         }
                         if (selectedCategory !== "All" && !(Array.isArray(selectedCategory) && selectedCategory.length === categories.length)) count++;
                         if (title === "Availability Analysis") {
-                          if (selectedAvailSubCategory !== "All" && !(Array.isArray(selectedAvailSubCategory) && (selectedAvailSubCategory.includes("All") || (availSubCategories.length > 0 && selectedAvailSubCategory.length === availSubCategories.length)))) count++;
+                          if (availSubCategories.length > 0 && selectedAvailSubCategory !== "All" && !(Array.isArray(selectedAvailSubCategory) && (selectedAvailSubCategory.includes("All") || selectedAvailSubCategory.length === availSubCategories.length))) count++;
                           if (selectedBrand !== "All" && !(Array.isArray(selectedBrand) && selectedBrand.includes("All"))) count++;
                           if (selectedLocation !== "All" && !(Array.isArray(selectedLocation) && selectedLocation.length === locations.length)) count++;
                           if (selectedMsl !== "All" && !(Array.isArray(selectedMsl) && selectedMsl.includes("All"))) count++;
