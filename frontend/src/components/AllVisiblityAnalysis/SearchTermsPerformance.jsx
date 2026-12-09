@@ -3,8 +3,8 @@ import { FilterContext } from "../../utils/FilterContext";
 import { fetchSearchTermsPerformance, fetchSearchTermsLocations, fetchSearchTermsBrandBreakdown, fetchVisibilityFilterOptions } from "../../api/visibilityService";
 import { useAuth } from "../../utils/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
-import { Download, Search, X, Filter, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar } from "lucide-react";
-import SearchTermsCategoryPicker from "./SearchTermsCategoryPicker";
+import { Download, Search, X, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar } from "lucide-react";
+import SearchTermsFilterPicker from "./SearchTermsFilterPicker";
 import VisibilityTrendsCompetitionDrawer from "./VisibilityTrendsCompetitionDrawer";
 
 const ALL_KPIS = [
@@ -1029,6 +1029,36 @@ export default function SearchTermsPerformance() {
     setIsFilterModalOpen(true);
   };
 
+  const brands = localFilters.brand;
+  const brandLabel = brands.includes("__NONE__") ? "None"
+    : brands.length > 1 ? `${brands.length} selected` : brands[0];
+
+  function renderFilterPicker(field, summary) {
+    const key = field.toLowerCase();
+    const optionsKey = field === "Brand" ? "brands" : "categories";
+    return (
+      <SearchTermsFilterPicker
+        field={field}
+        open={isFilterModalOpen && activeTab === field}
+        onOpen={() => openLocalFilter(field)}
+        onClose={() => setIsFilterModalOpen(false)}
+        summary={summary}
+        options={filterOptions[optionsKey]}
+        loading={optionsLoading[optionsKey]}
+        search={optionSearch}
+        onSearch={setOptionSearch}
+        draft={tempLocalFilters[key]}
+        onChange={values => setTempLocalFilters(prev => ({ ...prev, [key]: values }))}
+        onApply={() => {
+          const values = tempLocalFilters[key];
+          setLocalFilters(prev => ({ ...prev, [key]: key === "category" && !values.length ? ["All"] : values }));
+          setPage(0);
+          setIsFilterModalOpen(false);
+        }}
+      />
+    );
+  }
+
   const viewTabs = (
     <div style={{ display: "inline-flex", background: "#e2e8f0", borderRadius: 10, padding: 3, gap: 2, flexShrink: 0 }}>
       {[{ id: "keyword", label: "My Keywords" }, { id: "sku", label: "My SKU" }, { id: "banner", label: "Banner" }].map(v => (
@@ -1062,26 +1092,7 @@ export default function SearchTermsPerformance() {
           <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a', fontFamily: "'Mulish', system-ui, sans-serif" }}>Top Search Terms</h1>
           <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748b', fontFamily: "'Mulish', system-ui, sans-serif" }}>Share of search performance by keyword</p>
         </div>
-        {activeView !== "banner" && (
-          <SearchTermsCategoryPicker
-            open={isFilterModalOpen && activeTab === "Category"}
-            onOpen={() => openLocalFilter("Category")}
-            onClose={() => setIsFilterModalOpen(false)}
-            summary={categoryLabel}
-            options={filterOptions.categories}
-            loading={optionsLoading.categories}
-            search={optionSearch}
-            onSearch={setOptionSearch}
-            draft={tempLocalFilters.category}
-            onChange={category => setTempLocalFilters(prev => ({ ...prev, category }))}
-            onApply={() => {
-              const category = tempLocalFilters.category;
-              setLocalFilters(prev => ({ ...prev, category: category.length ? category : ["All"] }));
-              setPage(0);
-              setIsFilterModalOpen(false);
-            }}
-          />
-        )}
+        {activeView !== "banner" && renderFilterPicker("Category", categoryLabel)}
       </div>
 
       {activeView === "banner" ? (
@@ -1154,24 +1165,7 @@ export default function SearchTermsPerformance() {
             )}
           </div>
 
-          {/* Local Filter Button */}
-          <button
-            onClick={() => openLocalFilter("Brand")}
-            style={{
-              padding: "6px 12px", borderRadius: 10, border: "1.5px solid #bfdbfe", background: "#eff6ff", color: "#3b82f6",
-              fontSize: 12, fontWeight: 600, fontFamily: "'Inter', sans-serif", cursor: "pointer",
-              display: "flex", alignItems: "center", gap: 6, transition: "all 0.18s", flexShrink: 0,
-              whiteSpace: "nowrap"
-            }}
-            onMouseOver={(e) => { e.currentTarget.style.background = "#dbeafe"; e.currentTarget.style.borderColor = "#93c5fd"; }}
-            onMouseOut={(e) => { e.currentTarget.style.background = "#eff6ff"; e.currentTarget.style.borderColor = "#bfdbfe"; }}
-          >
-            <Filter size={14} />
-            <span>Filter Segment</span>
-            {(localFilters.brand.length > 0) && (
-               <div style={{ width: 7, height: 7, background: "#ef4444", borderRadius: "50%", marginLeft: 3 }} />
-            )}
-          </button>
+          {renderFilterPicker("Brand", brandLabel)}
         </div>
 
         <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
@@ -1781,155 +1775,6 @@ export default function SearchTermsPerformance() {
           locsLoading={keywordLocationLoading}
         />
       )}
-
-      {/* Local Filter Modal - Colorful Two-Pane Theme */}
-      <AnimatePresence>
-        {isFilterModalOpen && activeTab === "Brand" && (
-          <div style={{ position: "fixed", inset: 0, zIndex: 2000, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,0.4)", backdropFilter: "blur(4px)" }}>
-            <motion.div
-              role="dialog" aria-modal="true" aria-label={activeTab}
-              initial={{ opacity: 0, scale: 0.95, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 10 }}
-              transition={{ duration: 0.2 }}
-              style={{ background: "#f8fafc", borderRadius: 16, width: "100%", maxWidth: 650, height: 460, boxShadow: "0 24px 48px rgba(0,0,0,0.15)", display: "flex", flexDirection: "column", overflow: "hidden" }}
-            >
-              {/* Header */}
-              <div style={{ padding: "20px 24px", borderBottom: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#f8fafc" }}>
-                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "#0f172a", fontFamily: "'Inter', sans-serif" }}>{activeTab === "Category" ? "Category" : "Filter Segment"}</h3>
-                <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-                  <button
-                    onClick={() => setTempLocalFilters({ platform: [], category: [], brand: [] })}
-                    style={{ border: "none", background: "none", cursor: "pointer", color: "#0066ff", fontWeight: 600, fontSize: 14, fontFamily: "'Inter', sans-serif" }}
-                  >
-                    Clear All
-                  </button>
-                  <button onClick={() => setIsFilterModalOpen(false)} style={{ border: "none", background: "#f1f5f9", borderRadius: "50%", width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center", cursor: "pointer", color: "#475569" }}>
-                    <X size={16} />
-                  </button>
-                </div>
-              </div>
-
-              {/* Body */}
-              <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-                {/* Content Pane */}
-                <div style={{ flex: 1, padding: 24, overflowY: "auto", background: "#fff" }}>
-                  <div style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: "20px 24px", minHeight: 220, position: "relative" }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
-                      <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#0f172a", fontFamily: "'Inter', sans-serif" }}>{activeTab}</h4>
-                      <button
-                        onClick={() => {
-                          setTempLocalFilters(prev => ({ ...prev, [activeTab.toLowerCase()]: [] }));
-                        }}
-                        style={{ border: "none", background: "none", cursor: "pointer", color: "#64748b", fontWeight: 600, fontSize: 13, fontFamily: "'Inter', sans-serif" }}
-                      >
-                        Reset
-                      </button>
-                    </div>
-
-                    {/* Checkbox List with Search */}
-                    {(() => {
-                      const filterKey = activeTab.toLowerCase();
-                      const optionsKey = activeTab === "Category" ? "categories" : "brands";
-                      const allOptions = filterOptions[optionsKey];
-                      const isLoading = optionsLoading[optionsKey];
-                      const activeValues = tempLocalFilters[filterKey] || [];
-                      const filteredOptions = allOptions.filter(o => o.toLowerCase().includes(optionSearch.toLowerCase()));
-                      const isNoneSelected = activeValues.includes('__NONE__');
-                      const isAllSelected = activeValues.length === 0 || (!isNoneSelected && activeValues.length === allOptions.length);
-
-                      const toggleOption = (opt) => {
-                        setTempLocalFilters(prev => {
-                          let current = prev[filterKey] || [];
-                          const wasNone = current.includes('__NONE__');
-                          
-                          if (wasNone) {
-                            // If they previously deselected all, selecting one should select ONLY that one
-                            return { ...prev, [filterKey]: [opt] };
-                          }
-                          
-                          if (current.length === 0) {
-                            // If currently in "All" state, clicking one unchecks it
-                            const next = allOptions.filter(x => x !== opt);
-                            return { ...prev, [filterKey]: next.length ? next : ["__NONE__"] };
-                          } else if (current.includes(opt)) {
-                            const next = current.filter(x => x !== opt);
-                            if (next.length === 0) return { ...prev, [filterKey]: ['__NONE__'] };
-                            return { ...prev, [filterKey]: next };
-                          } else {
-                            const next = [...current, opt];
-                            if (next.length === allOptions.length) return { ...prev, [filterKey]: [] };
-                            return { ...prev, [filterKey]: next };
-                          }
-                        });
-                      };
-
-                      return (
-                        <div style={{ display: "flex", flexDirection: "column", height: 260 }}>
-                          <div style={{ marginBottom: 16, position: "relative" }}>
-                            <Search size={16} color="#94a3b8" style={{ position: "absolute", left: 12, top: 10 }} />
-                            <input 
-                              type="text" 
-                              placeholder="Search" 
-                              value={optionSearch}
-                              onChange={e => setOptionSearch(e.target.value)}
-                              style={{ width: "100%", padding: "10px 12px 10px 36px", borderRadius: 8, border: "1px solid #cbd5e1", background: "#f8fafc", fontSize: 14, outline: "none", fontFamily: "'Inter', sans-serif" }}
-                            />
-                          </div>
-                          
-                          <div style={{ flex: 1, overflowY: "auto", paddingRight: 8 }}>
-                            {isLoading ? (
-                              <div style={{ padding: 12, color: "#64748b", fontSize: 13, fontFamily: "'Inter', sans-serif" }}>Loading...</div>
-                            ) : (
-                              <>
-                                <div style={{ display: "flex", alignItems: "center", gap: 16, padding: "10px 4px", borderBottom: "1px solid #f1f5f9" }}>
-                                  <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-                                    <input type="checkbox" checked={isAllSelected} onChange={() => setTempLocalFilters(prev => ({...prev, [filterKey]: isAllSelected ? ['__NONE__'] : []}))} style={{ accentColor: "#0066ff", width: 16, height: 16, cursor: "pointer" }} />
-                                    <span style={{ fontSize: 14, color: "#334155", fontWeight: 600, fontFamily: "'Inter', sans-serif" }}>Select All</span>
-                                  </label>
-                                  <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
-                                    <input type="checkbox" checked={isNoneSelected} onChange={() => setTempLocalFilters(prev => ({...prev, [filterKey]: isNoneSelected ? [] : ['__NONE__']}))} style={{ accentColor: "#ef4444", width: 16, height: 16, cursor: "pointer" }} />
-                                    <span style={{ fontSize: 14, color: "#334155", fontWeight: 600, fontFamily: "'Inter', sans-serif" }}>Deselect All</span>
-                                  </label>
-                                </div>
-                                {filteredOptions.map(opt => (
-                                  <label key={opt} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 4px", cursor: "pointer" }}>
-                                    <input type="checkbox" checked={isAllSelected || (!isNoneSelected && activeValues.includes(opt))} onChange={() => toggleOption(opt)} style={{ accentColor: "#0066ff", width: 16, height: 16, cursor: "pointer" }} />
-                                    <span style={{ fontSize: 14, color: "#475569", fontFamily: "'Inter', sans-serif" }}>{opt}</span>
-                                  </label>
-                                ))}
-                                {filteredOptions.length === 0 && !isLoading && (
-                                  <div style={{ padding: "12px 4px", color: "#94a3b8", fontSize: 13, fontFamily: "'Inter', sans-serif" }}>No options found.</div>
-                                )}
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-                </div>
-              </div>
-
-              {/* Footer */}
-              <div style={{ padding: "16px 24px", borderTop: "1px solid #e2e8f0", display: "flex", justifyContent: "flex-end", background: "#fff" }}>
-                <button
-                  onClick={() => {
-                    const key = activeTab.toLowerCase();
-                    const values = tempLocalFilters[key];
-                    setLocalFilters(prev => ({ ...prev, [key]: key === "category" && !values.length ? ["All"] : values }));
-                    setPage(0);
-                    setIsFilterModalOpen(false);
-                  }}
-                  style={{ padding: "10px 32px", borderRadius: 8, border: "none", background: "#0066ff", color: "#fff", fontSize: 14, fontWeight: 700, cursor: "pointer", fontFamily: "'Inter', sans-serif", boxShadow: "0 4px 12px rgba(0,102,255,0.25)" }}
-                >
-                  Apply
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
 
       {/* Custom KPI Columns Modal */}
       <AnimatePresence>
