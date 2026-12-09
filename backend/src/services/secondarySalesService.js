@@ -18,6 +18,104 @@ const buildMultiCondition = (value, column) => {
 
 const BRAND_COL_EXPR = `if(Brand IS NOT NULL AND toString(Brand) != '' AND toString(Brand) != '0', toString(Brand), toString(brand_name))`;
 
+const EFFECTIVE_FY_EXPR = `if(FY IS NOT NULL AND trim(toString(FY)) != '' AND toString(FY) != '0' AND lower(trim(toString(FY))) != 'null', toString(FY), if(date IS NOT NULL, concat('fy', leftPad(toString(if(toMonth(toDate(date)) >= 4, toYear(toDate(date)), toYear(toDate(date)) - 1) % 100), 2, '0'), '-', leftPad(toString(if(toMonth(toDate(date)) >= 4, toYear(toDate(date)) + 1, toYear(toDate(date))) % 100), 2, '0')), ''))`;
+
+const EFFECTIVE_QTR_EXPR = `if(Qtr IS NOT NULL AND trim(toString(Qtr)) != '' AND toString(Qtr) != '0' AND lower(trim(toString(Qtr))) != 'null', toString(Qtr), if(date IS NOT NULL, multiIf(toMonth(toDate(date)) IN (4, 5, 6), 'q1', toMonth(toDate(date)) IN (7, 8, 9), 'q2', toMonth(toDate(date)) IN (10, 11, 12), 'q3', 'q4'), ''))`;
+
+const parseFiscalYearBounds = (fyStr) => {
+    const match = String(fyStr || '').trim().match(/^(?:fy\s*)?(\d{2,4})\s*-\s*(\d{2,4})$/i);
+    if (!match) return null;
+
+    let startYear = parseInt(match[1], 10);
+    if (startYear < 100) startYear += 2000;
+
+    let endYear = parseInt(match[2], 10);
+    if (endYear < 100) {
+        const century = Math.floor(startYear / 100) * 100;
+        endYear += century;
+        if (endYear < startYear) endYear += 100;
+    }
+
+    return {
+        startYear,
+        endYear,
+        startDate: `${startYear}-04-01`,
+        endDate: `${endYear}-03-31`,
+    };
+};
+
+const getQuarterDateRangeInFy = (fyBounds, quarterStr) => {
+    const q = String(quarterStr || '').trim().toUpperCase();
+    const { startYear, endYear } = fyBounds;
+    if (q === 'Q1') return { startDate: `${startYear}-04-01`, endDate: `${startYear}-06-30` };
+    if (q === 'Q2') return { startDate: `${startYear}-07-01`, endDate: `${startYear}-09-30` };
+    if (q === 'Q3') return { startDate: `${startYear}-10-01`, endDate: `${startYear}-12-31` };
+    if (q === 'Q4') return { startDate: `${endYear}-01-01`, endDate: `${endYear}-03-31` };
+    return null;
+};
+
+const QUARTER_MONTHS = {
+    Q1: [4, 5, 6],
+    Q2: [7, 8, 9],
+    Q3: [10, 11, 12],
+    Q4: [1, 2, 3],
+};
+
+const dateRangeHasOverlapWithQuarter = (startDateStr, endDateStr, quarters) => {
+    const start = new Date(`${startDateStr}T00:00:00Z`);
+    const end = new Date(`${endDateStr}T00:00:00Z`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return true;
+
+    const allowedMonths = new Set();
+    quarters.forEach((q) => {
+        (QUARTER_MONTHS[String(q || '').trim().toUpperCase()] || []).forEach((m) => allowedMonths.add(m));
+    });
+    if (allowedMonths.size === 0) return true;
+
+    // Walk month-by-month (up to 12 months is enough to cover every calendar month in any >=1yr span)
+    const cur = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), 1));
+    const endMonth = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+    for (let i = 0; i < 12 && cur <= endMonth; i++) {
+        if (allowedMonths.has(cur.getUTCMonth() + 1)) return true;
+        cur.setUTCMonth(cur.getUTCMonth() + 1);
+    }
+    return false;
+};
+
+const shouldApplyDateRangeWithFyQuarter = (filters) => {
+    if (!filters.startDate || !filters.endDate) return false;
+
+    const hasFy = Boolean(filters.fiscalYear && filters.fiscalYear !== 'All');
+    const hasQtr = Boolean(filters.quarter && filters.quarter !== 'All');
+    if (!hasFy && !hasQtr) return true;
+
+    const quarters = hasQtr
+        ? String(filters.quarter).split(',').map((q) => q.trim()).filter(Boolean)
+        : [];
+
+    if (hasFy) {
+        const fys = String(filters.fiscalYear).split(',').map((f) => f.trim()).filter(Boolean);
+        const ranges = [];
+        for (const fy of fys) {
+            const bounds = parseFiscalYearBounds(fy);
+            if (!bounds) return true;
+            if (quarters.length > 0) {
+                for (const q of quarters) {
+                    const qr = getQuarterDateRangeInFy(bounds, q);
+                    if (qr) ranges.push(qr);
+                }
+            } else {
+                ranges.push({ startDate: bounds.startDate, endDate: bounds.endDate });
+            }
+        }
+        if (ranges.length === 0) return true;
+        // Skip date filter when the selected period is completely outside the selected FY/Quarter window
+        return ranges.some((r) => r.startDate <= filters.endDate && r.endDate >= filters.startDate);
+    }
+
+    return dateRangeHasOverlapWithQuarter(filters.startDate, filters.endDate, quarters);
+};
+
 const buildFilterClause = (filters, ignoreDates = false) => {
     const conditions = [];
 
@@ -40,13 +138,13 @@ const buildFilterClause = (filters, ignoreDates = false) => {
         conditions.push(buildMultiCondition(filters.sapCode, '`DRL Sap Code`'));
     }
     if (filters.fiscalYear && filters.fiscalYear !== 'All') {
-        conditions.push(buildMultiCondition(filters.fiscalYear, 'FY'));
+        conditions.push(buildMultiCondition(filters.fiscalYear, EFFECTIVE_FY_EXPR));
     }
     if (filters.quarter && filters.quarter !== 'All') {
-        conditions.push(buildMultiCondition(filters.quarter, 'Qtr'));
+        conditions.push(buildMultiCondition(filters.quarter, EFFECTIVE_QTR_EXPR));
     }
 
-    if (!ignoreDates && filters.startDate && filters.endDate) {
+    if (!ignoreDates && filters.startDate && filters.endDate && shouldApplyDateRangeWithFyQuarter(filters)) {
         conditions.push(`toDate(date) >= toDate('${escapeCH(filters.startDate)}') AND toDate(date) <= toDate('${escapeCH(filters.endDate)}')`);
     }
 
@@ -79,8 +177,8 @@ export const getSecondaryFilterOptions = async (filters = {}) => {
         queryClickHouse(`SELECT DISTINCT toString(\`Sub Brand\`) AS val FROM ${table} WHERE \`Sub Brand\` IS NOT NULL AND toString(\`Sub Brand\`) != '' AND toString(\`Sub Brand\`) != '0' AND ${subBrandClause} ORDER BY val`),
         queryClickHouse(`SELECT DISTINCT toString(SKU) AS val FROM ${table} WHERE SKU IS NOT NULL AND toString(SKU) != '' AND toString(SKU) != '0' AND ${skuClause} ORDER BY val`),
         queryClickHouse(`SELECT DISTINCT toString(\`DRL Sap Code\`) AS val FROM ${table} WHERE \`DRL Sap Code\` IS NOT NULL AND toString(\`DRL Sap Code\`) != '' AND toString(\`DRL Sap Code\`) != '0' AND ${sapCodeClause} ORDER BY val`),
-        queryClickHouse(`SELECT DISTINCT toString(FY) AS val FROM ${table} WHERE FY IS NOT NULL AND toString(FY) != '' AND toString(FY) != '0' AND ${fyClause} ORDER BY val`),
-        queryClickHouse(`SELECT DISTINCT toString(Qtr) AS val FROM ${table} WHERE Qtr IS NOT NULL AND toString(Qtr) != '' AND toString(Qtr) != '0' AND ${quarterClause} ORDER BY val`),
+        queryClickHouse(`SELECT DISTINCT toString(${EFFECTIVE_FY_EXPR}) AS val FROM ${table} WHERE (${EFFECTIVE_FY_EXPR}) != '' AND ${fyClause} ORDER BY val`),
+        queryClickHouse(`SELECT DISTINCT toString(${EFFECTIVE_QTR_EXPR}) AS val FROM ${table} WHERE (${EFFECTIVE_QTR_EXPR}) != '' AND ${quarterClause} ORDER BY val`),
     ]);
 
     const formatList = (arr) => {
@@ -197,13 +295,13 @@ export const getSecondaryQuarterWise = async (filters = {}, metricType = 'MRP') 
 
     const query = `
         SELECT
-            toString(FY) AS fy,
-            toString(Qtr) AS qtr,
+            toString(${EFFECTIVE_FY_EXPR}) AS fy,
+            toString(${EFFECTIVE_QTR_EXPR}) AS qtr,
             COALESCE(SUM(toFloat64OrZero(toString(${metricCol}))), 0) AS value
         FROM ${table}
         WHERE date IS NOT NULL
-          AND FY IS NOT NULL AND toString(FY) != '' AND toString(FY) != '0'
-          AND Qtr IS NOT NULL AND toString(Qtr) != '' AND toString(Qtr) != '0'
+          AND (${EFFECTIVE_FY_EXPR}) != ''
+          AND (${EFFECTIVE_QTR_EXPR}) != ''
           AND ${filterClause}
         GROUP BY fy, qtr
         ORDER BY fy ASC, qtr ASC
@@ -306,6 +404,49 @@ export const getSecondaryTopBrands = async (filters = {}, metricType = 'MRP') =>
     };
 };
 
+const getTimelinePeriodClauses = (granularity = 'monthly') => {
+    if (granularity === 'daily') {
+        return {
+            selectPeriod: `
+                toDate(date) AS period_start,
+                formatDateTime(toDate(date), '%d %b') AS period_label`,
+            groupBy: `period_start, period_label`,
+            orderBy: `period_start ASC`,
+        };
+    }
+    if (granularity === 'weekly') {
+        return {
+            selectPeriod: `
+                toStartOfMonth(toDate(date)) AS m_start,
+                intDiv(toDayOfMonth(toDate(date)) - 1, 7) + 1 AS wk_num,
+                concat(formatDateTime(toStartOfMonth(toDate(date)), '%b'), ' Wk ', toString(wk_num)) AS period_label,
+                min(toDate(date)) AS period_start`,
+            groupBy: `m_start, wk_num, period_label`,
+            orderBy: `m_start ASC, wk_num ASC`,
+        };
+    }
+    return {
+        selectPeriod: `
+            toStartOfMonth(toDate(date)) AS period_start,
+            formatDateTime(toStartOfMonth(toDate(date)), '%b-%y') AS period_label`,
+        groupBy: `period_start, period_label`,
+        orderBy: `period_start ASC`,
+    };
+};
+
+const formatPlatformLabel = (raw) => {
+    const clean = String(raw || '').replace(/_/g, ' ').trim();
+    if (!clean) return '';
+    return clean
+        .split(/\s+/)
+        .map((w) => {
+            const upper = w.toUpperCase();
+            if (upper === 'B2B' || upper === 'D2C') return upper;
+            return w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+        })
+        .join(' ');
+};
+
 /**
  * GET MRP Sales / Units Timeline — supports daily / weekly / monthly granularity
  * granularity: 'daily' | 'weekly' | 'monthly' (default)
@@ -319,30 +460,7 @@ export const getSecondarySalesTimeline = async (filters = {}, metricType = 'MRP'
     console.log('[getSecondarySalesTimeline] Filters:', filters, '| granularity:', granularity);
     console.log('[getSecondarySalesTimeline] Filter clause:', filterClause);
 
-    let selectPeriod, groupBy, orderBy;
-
-    if (granularity === 'daily') {
-        selectPeriod = `
-            toDate(date) AS period_start,
-            formatDateTime(toDate(date), '%d %b') AS period_label`;
-        groupBy = `period_start, period_label`;
-        orderBy = `period_start ASC`;
-    } else if (granularity === 'weekly') {
-        selectPeriod = `
-            toStartOfMonth(toDate(date)) AS m_start,
-            intDiv(toDayOfMonth(toDate(date)) - 1, 7) + 1 AS wk_num,
-            concat(formatDateTime(toStartOfMonth(toDate(date)), '%b'), ' Wk ', toString(wk_num)) AS period_label,
-            min(toDate(date)) AS period_start`;
-        groupBy = `m_start, wk_num, period_label`;
-        orderBy = `m_start ASC, wk_num ASC`;
-    } else {
-        // monthly (default)
-        selectPeriod = `
-            toStartOfMonth(toDate(date)) AS period_start,
-            formatDateTime(toStartOfMonth(toDate(date)), '%b-%y') AS period_label`;
-        groupBy = `period_start, period_label`;
-        orderBy = `period_start ASC`;
-    }
+    const { selectPeriod, groupBy, orderBy } = getTimelinePeriodClauses(granularity);
 
     const query = `
         SELECT
@@ -365,4 +483,72 @@ export const getSecondarySalesTimeline = async (filters = {}, metricType = 'MRP'
         value: parseFloat(r.value || 0),
         label: formatRupeeLabel(parseFloat(r.value || 0)),
     }));
+};
+
+/**
+ * GET Platform-wise Sales Timeline — real ClickHouse series per platform
+ */
+export const getSecondaryPlatformTrend = async (filters = {}, metricType = 'MRP', granularity = 'monthly') => {
+    const dbName = getCurrentDbName();
+    const table = `${dbName}.rb_secondary_olap`;
+    const filterClause = buildFilterClause(filters);
+    const metricCol = metricType === 'Units' ? 'qty' : '`MRP Sales Final`';
+    const { selectPeriod, groupBy, orderBy } = getTimelinePeriodClauses(granularity);
+
+    const query = `
+        SELECT
+            ${selectPeriod},
+            lower(replaceAll(trim(toString(pf_name)), '_', ' ')) AS platform_key,
+            COALESCE(SUM(toFloat64OrZero(toString(${metricCol}))), 0) AS value
+        FROM ${table}
+        WHERE date IS NOT NULL
+          AND pf_name IS NOT NULL
+          AND trim(toString(pf_name)) != ''
+          AND toString(pf_name) != '0'
+          AND ${filterClause}
+        GROUP BY ${groupBy}, platform_key
+        ORDER BY ${orderBy}, value DESC
+    `;
+
+    const rows = await queryClickHouse(query);
+    const platformTotals = new Map();
+    const periodMap = new Map();
+
+    for (const r of rows) {
+        const pfLabel = formatPlatformLabel(r.platform_key);
+        if (!pfLabel) continue;
+        const val = parseFloat(r.value || 0);
+        platformTotals.set(pfLabel, (platformTotals.get(pfLabel) || 0) + val);
+
+        const sortKey = granularity === 'weekly'
+            ? `${r.m_start || ''}-${String(r.wk_num || '').padStart(2, '0')}`
+            : String(r.period_start || r.period_label || '');
+        if (!periodMap.has(sortKey)) {
+            periodMap.set(sortKey, { month: r.period_label });
+        }
+        const entry = periodMap.get(sortKey);
+        entry[pfLabel] = (entry[pfLabel] || 0) + val;
+    }
+
+    const platforms = Array.from(platformTotals.entries())
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, total]) => ({
+            name,
+            total,
+            label: formatRupeeLabel(total),
+        }));
+
+    const platformNames = platforms.map((p) => p.name);
+    const timeline = Array.from(periodMap.values()).map((row) => {
+        const out = { month: row.month };
+        for (const name of platformNames) {
+            out[name] = row[name] !== undefined ? row[name] : 0;
+        }
+        return out;
+    });
+
+    return {
+        platforms,
+        timeline,
+    };
 };

@@ -8,6 +8,7 @@ import {
     getSecondaryQuarterWiseHandler,
     getSecondaryTopBrandsHandler,
     getSecondarySalesTimelineHandler,
+    getSecondaryPlatformTrendHandler,
 } from '../controllers/secondarySalesController.js';
 
 export default (app) => {
@@ -22,4 +23,5 @@ export default (app) => {
     app.get('/api/secondary-sales/quarter-wise', getSecondaryQuarterWiseHandler);
     app.get('/api/secondary-sales/top-brands', getSecondaryTopBrandsHandler);
     app.get('/api/secondary-sales/sales-timeline', getSecondarySalesTimelineHandler);
+    app.get('/api/secondary-sales/platform-trend', getSecondaryPlatformTrendHandler);
 };
