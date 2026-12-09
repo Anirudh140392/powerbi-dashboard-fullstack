@@ -3,7 +3,7 @@ import { FilterContext } from "../../utils/FilterContext";
 import { fetchSearchTermsPerformance, fetchSearchTermsLocations, fetchSearchTermsBrandBreakdown, fetchVisibilityFilterOptions } from "../../api/visibilityService";
 import { useAuth } from "../../utils/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
-import { Download, Search, X, Filter, ChevronRight, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar } from "lucide-react";
+import { Download, Search, X, Filter, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar } from "lucide-react";
 import VisibilityTrendsCompetitionDrawer from "./VisibilityTrendsCompetitionDrawer";
 
 const ALL_KPIS = [
@@ -540,7 +540,7 @@ export default function SearchTermsPerformance() {
 
   // Local Filter State
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState("Category");
+  const [activeTab, setActiveTab] = useState("Brand");
   const [optionSearch, setOptionSearch] = useState("");
   const [localFilters, setLocalFilters] = useState({ platform: [], category: [], brand: [] });
   const [tempLocalFilters, setTempLocalFilters] = useState({ platform: [], category: [], brand: [] });
@@ -585,9 +585,7 @@ export default function SearchTermsPerformance() {
       ? (Array.isArray(localFilters.platform) ? localFilters.platform[0] : localFilters.platform)
       : (globalPlatform && globalPlatform !== "All" ? (Array.isArray(globalPlatform) ? globalPlatform[0] : globalPlatform) : "All");
 
-    const effCategory = localFilters.category.length > 0
-      ? (Array.isArray(localFilters.category) ? localFilters.category[0] : localFilters.category)
-      : (selectedCategory && selectedCategory !== "All" ? (Array.isArray(selectedCategory) ? selectedCategory[0] : selectedCategory) : "All");
+    const effCategory = normalize(localFilters.category.length ? localFilters.category : selectedCategory);
 
     const effBrand = localFilters.brand.length > 0
       ? (Array.isArray(localFilters.brand) ? localFilters.brand[0] : localFilters.brand)
@@ -714,9 +712,9 @@ export default function SearchTermsPerformance() {
       try {
         const params = {
           filterType: type,
-          platform: type === "platforms" ? "All" : normalize(tempLocalFilters.platform.length > 0 ? tempLocalFilters.platform : globalPlatform),
-          brand: type === "brands" ? "All" : normalize(tempLocalFilters.brand.length > 0 ? tempLocalFilters.brand : selectedBrand),
-          format: type === "categories" ? "All" : normalize(tempLocalFilters.category.length > 0 ? tempLocalFilters.category : selectedCategory),
+          platform: type === "platforms" ? "All" : normalize(localFilters.platform.length > 0 ? localFilters.platform : globalPlatform),
+          brand: type === "brands" ? "All" : normalize(localFilters.brand.length > 0 ? localFilters.brand : selectedBrand),
+          format: type === "categories" ? "All" : normalize(localFilters.category.length > 0 ? localFilters.category : selectedCategory),
           channel: selectedChannel,
           city: selectedLocation
         };
@@ -732,11 +730,11 @@ export default function SearchTermsPerformance() {
       }
     };
 
-    loadOptions("categories", "categories");
-    loadOptions("brands", "brands");
+    const optionType = activeTab === "Category" ? "categories" : "brands";
+    loadOptions(optionType, optionType);
 
     return () => { cancelled = true; };
-  }, [isFilterModalOpen, tempLocalFilters.category, tempLocalFilters.brand, globalPlatform, selectedBrand, selectedCategory, selectedChannel, selectedLocation]);
+  }, [isFilterModalOpen, activeTab, localFilters, globalPlatform, selectedBrand, selectedCategory, selectedChannel, selectedLocation]);
 
   const toggleRow = useCallback(async (itemName) => {
     setExpandedRows(prev => ({ ...prev, [itemName]: !prev[itemName] }));
@@ -838,7 +836,6 @@ export default function SearchTermsPerformance() {
             location: (selectedLocation && selectedLocation !== "All") 
               ? (Array.isArray(selectedLocation) ? selectedLocation.join(',').toLowerCase() : selectedLocation.toLowerCase()) 
               : "All",
-            category: selectedCategory || "All",
             sku: drilldownModal.skuName,
             ownBrandsOnly: drilldownModal.isMyKeywords,
           });
@@ -1017,6 +1014,20 @@ export default function SearchTermsPerformance() {
     return "100%";
   }, [activeKpis.length]);
 
+  const appliedCategories = filterParams?.category.split(",") || [];
+  const categoryLabel = appliedCategories.length > 1
+    ? `${appliedCategories.length} selected`
+    : appliedCategories[0] === "__NONE__" ? "None" : appliedCategories[0];
+
+  const openLocalFilter = (tab) => {
+    const category = localFilters.category.length ? localFilters.category : selectedCategory;
+    const values = Array.isArray(category) ? category : normalize(category).split(",");
+    setTempLocalFilters({ ...localFilters, category: values.includes("All") ? [] : values });
+    setActiveTab(tab);
+    setOptionSearch("");
+    setIsFilterModalOpen(true);
+  };
+
   const viewTabs = (
     <div style={{ display: "inline-flex", background: "#e2e8f0", borderRadius: 10, padding: 3, gap: 2, flexShrink: 0 }}>
       {[{ id: "keyword", label: "My Keywords" }, { id: "sku", label: "My SKU" }, { id: "banner", label: "Banner" }].map(v => (
@@ -1050,6 +1061,16 @@ export default function SearchTermsPerformance() {
           <h1 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: '#0f172a', fontFamily: "'Mulish', system-ui, sans-serif" }}>Top Search Terms</h1>
           <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748b', fontFamily: "'Mulish', system-ui, sans-serif" }}>Share of search performance by keyword</p>
         </div>
+        {activeView !== "banner" && (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            onClick={() => openLocalFilter("Category")}
+            style={{ marginLeft: "auto", padding: "7px 12px", background: "#fff", border: "1px solid #cbd5e1", borderRadius: 10, color: "#334155", cursor: "pointer" }}
+          >
+            Category · {categoryLabel}
+          </button>
+        )}
       </div>
 
       {activeView === "banner" ? (
@@ -1124,10 +1145,7 @@ export default function SearchTermsPerformance() {
 
           {/* Local Filter Button */}
           <button
-            onClick={() => {
-              setTempLocalFilters(localFilters);
-              setIsFilterModalOpen(true);
-            }}
+            onClick={() => openLocalFilter("Brand")}
             style={{
               padding: "6px 12px", borderRadius: 10, border: "1.5px solid #bfdbfe", background: "#eff6ff", color: "#3b82f6",
               fontSize: 12, fontWeight: 600, fontFamily: "'Inter', sans-serif", cursor: "pointer",
@@ -1139,7 +1157,7 @@ export default function SearchTermsPerformance() {
           >
             <Filter size={14} />
             <span>Filter Segment</span>
-            {(localFilters.platform.length > 0 || localFilters.category.length > 0 || localFilters.brand.length > 0) && (
+            {(localFilters.brand.length > 0) && (
                <div style={{ width: 7, height: 7, background: "#ef4444", borderRadius: "50%", marginLeft: 3 }} />
             )}
           </button>
@@ -1758,6 +1776,7 @@ export default function SearchTermsPerformance() {
         {isFilterModalOpen && (
           <div style={{ position: "fixed", inset: 0, zIndex: 2000, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,0.4)", backdropFilter: "blur(4px)" }}>
             <motion.div
+              role="dialog" aria-modal="true" aria-label={activeTab}
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
@@ -1766,7 +1785,7 @@ export default function SearchTermsPerformance() {
             >
               {/* Header */}
               <div style={{ padding: "20px 24px", borderBottom: "1px solid #e2e8f0", display: "flex", justifyContent: "space-between", alignItems: "center", background: "#f8fafc" }}>
-                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "#0f172a", fontFamily: "'Inter', sans-serif" }}>Filters</h3>
+                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 700, color: "#0f172a", fontFamily: "'Inter', sans-serif" }}>{activeTab === "Category" ? "Category" : "Filter Segment"}</h3>
                 <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
                   <button
                     onClick={() => setTempLocalFilters({ platform: [], category: [], brand: [] })}
@@ -1782,31 +1801,6 @@ export default function SearchTermsPerformance() {
 
               {/* Body */}
               <div style={{ display: "flex", flex: 1, overflow: "hidden" }}>
-                {/* Sidebar */}
-                <div style={{ width: 220, borderRight: "1px solid #e2e8f0", padding: "16px 0", background: "#f8fafc", overflowY: "auto" }}>
-                  {[
-                    { id: "Category", label: "Category" },
-                    { id: "Brand", label: "Brand" }
-                  ].map(tab => (
-                    <button
-                      key={tab.id}
-                      onClick={() => { setActiveTab(tab.id); setOptionSearch(""); }}
-                      style={{
-                        width: "100%", padding: "10px 20px", display: "flex", justifyContent: "space-between", alignItems: "center", border: "none",
-                        background: activeTab === tab.id ? "#eff6ff" : "transparent",
-                        color: activeTab === tab.id ? "#0066ff" : "#64748b",
-                        borderLeft: activeTab === tab.id ? "3px solid #0066ff" : "3px solid transparent",
-                        cursor: "pointer", fontSize: 14, fontWeight: activeTab === tab.id ? 600 : 500, fontFamily: "'Inter', sans-serif",
-                        transition: "all 0.1s"
-                      }}
-                    >
-                      <span>{tab.label}</span>
-                      {activeTab === tab.id && <ChevronRight size={16} color="#0066ff" />}
-                      {activeTab !== tab.id && <ChevronRight size={16} color="#cbd5e1" />}
-                    </button>
-                  ))}
-                </div>
-
                 {/* Content Pane */}
                 <div style={{ flex: 1, padding: 24, overflowY: "auto", background: "#fff" }}>
                   <div style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: "20px 24px", minHeight: 220, position: "relative" }}>
@@ -1814,8 +1808,7 @@ export default function SearchTermsPerformance() {
                       <h4 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: "#0f172a", fontFamily: "'Inter', sans-serif" }}>{activeTab}</h4>
                       <button
                         onClick={() => {
-                          const keyMap = { "Category": "category", "Brand": "brand" };
-                          setTempLocalFilters(prev => ({ ...prev, [keyMap[activeTab]]: [] }));
+                          setTempLocalFilters(prev => ({ ...prev, [activeTab.toLowerCase()]: [] }));
                         }}
                         style={{ border: "none", background: "none", cursor: "pointer", color: "#64748b", fontWeight: 600, fontSize: 13, fontFamily: "'Inter', sans-serif" }}
                       >
@@ -1825,13 +1818,10 @@ export default function SearchTermsPerformance() {
 
                     {/* Checkbox List with Search */}
                     {(() => {
-                      const keyMap = { "Category": "category", "Brand": "brand" };
-                      const optionMap = { "Category": filterOptions.categories, "Brand": filterOptions.brands };
-                      const loadingMap = { "Category": optionsLoading.categories, "Brand": optionsLoading.brands };
-                      
-                      const filterKey = keyMap[activeTab];
-                      const allOptions = optionMap[activeTab] || [];
-                      const isLoading = loadingMap[activeTab];
+                      const filterKey = activeTab.toLowerCase();
+                      const optionsKey = activeTab === "Category" ? "categories" : "brands";
+                      const allOptions = filterOptions[optionsKey];
+                      const isLoading = optionsLoading[optionsKey];
                       const activeValues = tempLocalFilters[filterKey] || [];
                       const filteredOptions = allOptions.filter(o => o.toLowerCase().includes(optionSearch.toLowerCase()));
                       const isNoneSelected = activeValues.includes('__NONE__');
@@ -1849,7 +1839,8 @@ export default function SearchTermsPerformance() {
                           
                           if (current.length === 0) {
                             // If currently in "All" state, clicking one unchecks it
-                            return { ...prev, [filterKey]: allOptions.filter(x => x !== opt) };
+                            const next = allOptions.filter(x => x !== opt);
+                            return { ...prev, [filterKey]: next.length ? next : ["__NONE__"] };
                           } else if (current.includes(opt)) {
                             const next = current.filter(x => x !== opt);
                             if (next.length === 0) return { ...prev, [filterKey]: ['__NONE__'] };
@@ -1913,7 +1904,9 @@ export default function SearchTermsPerformance() {
               <div style={{ padding: "16px 24px", borderTop: "1px solid #e2e8f0", display: "flex", justifyContent: "flex-end", background: "#fff" }}>
                 <button
                   onClick={() => {
-                    setLocalFilters(tempLocalFilters);
+                    const key = activeTab.toLowerCase();
+                    const values = tempLocalFilters[key];
+                    setLocalFilters(prev => ({ ...prev, [key]: key === "category" && !values.length ? ["All"] : values }));
                     setPage(0);
                     setIsFilterModalOpen(false);
                   }}
