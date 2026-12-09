@@ -4,6 +4,7 @@ import { fetchSearchTermsPerformance, fetchSearchTermsLocations, fetchSearchTerm
 import { useAuth } from "../../utils/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
 import { Download, Search, X, Filter, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar } from "lucide-react";
+import SearchTermsCategoryPicker from "./SearchTermsCategoryPicker";
 import VisibilityTrendsCompetitionDrawer from "./VisibilityTrendsCompetitionDrawer";
 
 const ALL_KPIS = [
@@ -1062,14 +1063,24 @@ export default function SearchTermsPerformance() {
           <p style={{ margin: '2px 0 0', fontSize: 13, color: '#64748b', fontFamily: "'Mulish', system-ui, sans-serif" }}>Share of search performance by keyword</p>
         </div>
         {activeView !== "banner" && (
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            onClick={() => openLocalFilter("Category")}
-            style={{ marginLeft: "auto", padding: "7px 12px", background: "#fff", border: "1px solid #cbd5e1", borderRadius: 10, color: "#334155", cursor: "pointer" }}
-          >
-            Category · {categoryLabel}
-          </button>
+          <SearchTermsCategoryPicker
+            open={isFilterModalOpen && activeTab === "Category"}
+            onOpen={() => openLocalFilter("Category")}
+            onClose={() => setIsFilterModalOpen(false)}
+            summary={categoryLabel}
+            options={filterOptions.categories}
+            loading={optionsLoading.categories}
+            search={optionSearch}
+            onSearch={setOptionSearch}
+            draft={tempLocalFilters.category}
+            onChange={category => setTempLocalFilters(prev => ({ ...prev, category }))}
+            onApply={() => {
+              const category = tempLocalFilters.category;
+              setLocalFilters(prev => ({ ...prev, category: category.length ? category : ["All"] }));
+              setPage(0);
+              setIsFilterModalOpen(false);
+            }}
+          />
         )}
       </div>
 
@@ -1773,7 +1784,7 @@ export default function SearchTermsPerformance() {
 
       {/* Local Filter Modal - Colorful Two-Pane Theme */}
       <AnimatePresence>
-        {isFilterModalOpen && (
+        {isFilterModalOpen && activeTab === "Brand" && (
           <div style={{ position: "fixed", inset: 0, zIndex: 2000, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(15,23,42,0.4)", backdropFilter: "blur(4px)" }}>
             <motion.div
               role="dialog" aria-modal="true" aria-label={activeTab}
