@@ -217,6 +217,26 @@ const citySummaryKpis = [
 ]
 const summaryKpis = [...citySummaryKpis, { key: 'spend', label: 'Ad Spend' }]
 
+// spOfftake and mrpOfftake remain available in Filters but are deselected by default
+const BASE_DEFAULT_KPI_KEYS = [
+    'offtakes',
+    'quantitySold',
+    'spend',
+    'inorgSales',
+    'availability',
+    'wtOsa',
+    'asp',
+    'listingPercent',
+    'overall_sov',
+    'ad_sov',
+    'organic_sov',
+    'shareOfVolume',
+    'marketShare',
+    'categorySize',
+    'roas_x',
+    'conversion'
+]
+
 const mapApiEntityToFrontend = (apiEntity, dimension) => {
     const data = {}
     if (apiEntity.columns && Array.isArray(apiEntity.columns)) {
@@ -676,26 +696,7 @@ const PlatformOverviewNew = ({
     }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, chosenBrandPlatforms]);
 
     const defaultKpiKeys = useMemo(() => {
-        let base = [
-            'offtakes',
-            'spOfftake',
-            'mrpOfftake',
-            'quantitySold',
-            'spend',
-            'inorgSales',
-            'availability',
-            'wtOsa',
-            'asp',
-            'listingPercent',
-            'overall_sov',
-            'ad_sov',
-            'organic_sov',
-            'shareOfVolume',
-            'marketShare',
-            'categorySize',
-            'roas_x',
-            'conversion'
-        ];
+        let base = [...BASE_DEFAULT_KPI_KEYS];
         if (isPrestige) {
             base = base.filter(k => !isPrestigeHiddenKpi(k));
         }
@@ -743,27 +744,7 @@ const PlatformOverviewNew = ({
     }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl]);
 
     const [glanceKpis, setGlanceKpis] = useState(() => {
-        const initial = [
-            'offtakes',
-            'spOfftake',
-            'mrpOfftake',
-            'quantitySold',
-            'spend',
-            'inorgSales',
-            'availability',
-            'wtOsa',
-            'asp',
-            'listingPercent',
-            'overall_sov',
-            'ad_sov',
-            'organic_sov',
-            'shareOfVolume',
-            'marketShare',
-            'categorySize',
-            'roas_x',
-            'conversion'
-        ];
-        return initial.filter(k => {
+        return BASE_DEFAULT_KPI_KEYS.filter(k => {
             if (isPrestigeAccount() && isPrestigeHiddenKpi(k)) return false;
             if (isDrlAccount() && isDrlHiddenKpi(k)) return false;
             return true;
