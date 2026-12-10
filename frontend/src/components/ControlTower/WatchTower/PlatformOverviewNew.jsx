@@ -1,4 +1,4 @@
-import { useState, useMemo, useContext, useEffect, useCallback, useRef } from 'react'
+import { Fragment, useState, useMemo, useContext, useEffect, useCallback, useRef } from 'react'
 import axiosInstance from '../../../api/axiosInstance'
 import { motion } from 'framer-motion'
 import { FilterContext } from '../../../utils/FilterContext'
@@ -27,12 +27,22 @@ import * as XLSX from 'xlsx'
 import dayjs from 'dayjs'
 import BrandPlatformPicker from './BrandPlatformPicker'
 import BrandKpiViews from './BrandKpiViews'
+import LockedKpiBlock from './LockedKpiBlock'
 import AdvancedFilterModal from './AdvancedFilterModal'
 import { useNavigate } from 'react-router-dom'
 import { cn } from '../../../lib/utils'
 import FlipkartLogo from '@/lib/Flipkart logo.png'
 import { copyToClipboard } from '../../../utils/clipboard'
 import { isPrestigeAccount, isPrestigeHiddenKpi, isDrlAccount, isDrlHiddenKpi } from '../../../utils/tenantConfig'
+import {
+    ALL_ENTITY_IDENTIFIERS,
+    buildMergedLockGrid,
+    formatLockedBlockCopy,
+    isAllEntityIdentifier,
+    isLockedSalesKpi,
+    LOCKED_KPI_MESSAGE,
+    orderPlatformsWithAmazonFirst,
+} from '../../../utils/platformKpiLock'
 
 /* --- HELPER COMPONENTS & UTILS --- */
 const safeLower = (val) => {
@@ -206,6 +216,26 @@ const citySummaryKpis = [
     { key: 'shareOfVolume', label: 'SOS Overall' }
 ]
 const summaryKpis = [...citySummaryKpis, { key: 'spend', label: 'Ad Spend' }]
+
+// spOfftake and mrpOfftake remain available in Filters but are deselected by default
+const BASE_DEFAULT_KPI_KEYS = [
+    'offtakes',
+    'quantitySold',
+    'spend',
+    'inorgSales',
+    'availability',
+    'wtOsa',
+    'asp',
+    'listingPercent',
+    'overall_sov',
+    'ad_sov',
+    'organic_sov',
+    'shareOfVolume',
+    'marketShare',
+    'categorySize',
+    'roas_x',
+    'conversion'
+]
 
 const mapApiEntityToFrontend = (apiEntity, dimension) => {
     const data = {}
@@ -491,6 +521,12 @@ const PlatformOverviewNew = ({
         }
     };
 
+    const handleLockedKpiClick = useCallback((platformScope, label) => {
+        const cleanPlat = platformScope && !isAllEntityIdentifier(platformScope) ? platformScope : 'this platform';
+        setToastMessage(`${LOCKED_KPI_MESSAGE} — Unlock ${label} for ${cleanPlat}`);
+        setTimeout(() => setToastMessage(''), 3000);
+    }, []);
+
     const handleExportToExcel = () => {
         if (!entities || entities.length === 0) return;
 
@@ -502,8 +538,15 @@ const PlatformOverviewNew = ({
 
                 displayKpis.forEach(kpi => {
                     const label = kpiLabels[kpi.key] || kpi.label;
+                    const metricKey = kpi.metricKey || kpi.key;
+                    const cellPlatform = getEntityPlatformScope(e, kpi.platform);
+                    if (isLockedSalesKpi({ isPrestige, kpiKey: metricKey, platformScope: cellPlatform })) {
+                        rowObj[label] = LOCKED_KPI_MESSAGE;
+                        rowObj[`${label} (Change)`] = '-';
+                        return;
+                    }
                     const cell = e.data?.[kpi.key];
-                    const val = getFullDisplayValue(kpi.metricKey || kpi.key, cell);
+                    const val = getFullDisplayValue(metricKey, cell);
                     rowObj[label] = val;
 
                     if (cell?.delta?.value) {
@@ -564,19 +607,35 @@ const PlatformOverviewNew = ({
     const brandPlatformOptions = useMemo(() => {
         const scope = effectivePlatform.toLowerCase().split(',').map(p => p.trim())
         const seen = new Set()
-        return (globalPlatforms || []).filter(platform => {
+        const filtered = (globalPlatforms || []).filter(platform => {
             const name = platform.trim().toLowerCase()
             if (!name || name === 'all' || seen.has(name) || user?.tabPermissions?.[`platform_${name}`] === false) return false
             seen.add(name)
             return scope.includes('all') || scope.includes(name)
         })
-    }, [effectivePlatform, globalPlatforms, user])
+        return isPrestige ? orderPlatformsWithAmazonFirst(filtered) : filtered
+    }, [effectivePlatform, globalPlatforms, user, isPrestige])
     const chosenBrandPlatforms = useMemo(() => {
         const selected = platformSelections[dimension] ?? brandPlatformOptions
         const chosen = new Set(selected.map(p => p.toLowerCase()))
         return brandPlatformOptions.filter(p => chosen.has(p.toLowerCase()))
     }, [brandPlatformOptions, dimension, platformSelections])
     const comparedPlatforms = comparisonTab && chosenBrandPlatforms.length > 1 ? chosenBrandPlatforms : null
+
+    const activeTabPlatformScope = dimension === 'sku'
+        ? (skuPlatformFilter !== 'All' ? skuPlatformFilter : effectivePlatform)
+        : comparisonTab
+            ? (chosenBrandPlatforms.length === 1 ? chosenBrandPlatforms[0] : effectivePlatform)
+            : (dimension !== 'platform'
+                ? (localPlatformFilter !== 'All' ? localPlatformFilter : effectivePlatform)
+                : effectivePlatform)
+
+    const getEntityPlatformScope = useCallback((entity, kpiPlatform) => {
+        if (kpiPlatform) return kpiPlatform;
+        if (dimension !== 'platform') return activeTabPlatformScope;
+        if (isAllEntityIdentifier(entity?.key) || isAllEntityIdentifier(entity?.name)) return 'All';
+        return entity?.key || entity?.name || 'All';
+    }, [dimension, activeTabPlatformScope]);
 
     // Determine the active platform filter for non-platform, non-sku dimensions
     // (Brand, Category, Month now use a platform dropdown instead of channel)
@@ -663,26 +722,7 @@ const PlatformOverviewNew = ({
     }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, chosenBrandPlatforms]);
 
     const defaultKpiKeys = useMemo(() => {
-        let base = [
-            'offtakes',
-            'spOfftake',
-            'mrpOfftake',
-            'quantitySold',
-            'spend',
-            'inorgSales',
-            'availability',
-            'wtOsa',
-            'asp',
-            'listingPercent',
-            'overall_sov',
-            'ad_sov',
-            'organic_sov',
-            'shareOfVolume',
-            'marketShare',
-            'categorySize',
-            'roas_x',
-            'conversion'
-        ];
+        let base = [...BASE_DEFAULT_KPI_KEYS];
         if (isPrestige) {
             base = base.filter(k => !isPrestigeHiddenKpi(k));
         }
@@ -730,27 +770,7 @@ const PlatformOverviewNew = ({
     }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl]);
 
     const [glanceKpis, setGlanceKpis] = useState(() => {
-        const initial = [
-            'offtakes',
-            'spOfftake',
-            'mrpOfftake',
-            'quantitySold',
-            'spend',
-            'inorgSales',
-            'availability',
-            'wtOsa',
-            'asp',
-            'listingPercent',
-            'overall_sov',
-            'ad_sov',
-            'organic_sov',
-            'shareOfVolume',
-            'marketShare',
-            'categorySize',
-            'roas_x',
-            'conversion'
-        ];
-        return initial.filter(k => {
+        return BASE_DEFAULT_KPI_KEYS.filter(k => {
             if (isPrestigeAccount() && isPrestigeHiddenKpi(k)) return false;
             if (isDrlAccount() && isDrlHiddenKpi(k)) return false;
             return true;
@@ -1107,7 +1127,7 @@ const PlatformOverviewNew = ({
         }
 
         // Check if user has any platform restriction in their tabPermissions
-        const ALL_ROW_IDENTIFIERS = ['all', 'overall', 'odd_overall', 'pan_india', 'pan india'];
+        const ALL_ROW_IDENTIFIERS = ALL_ENTITY_IDENTIFIERS;
         let hasRestrictedPlatforms = false;
         try {
             const storedUser = JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('kiryana_user') || '{}');
@@ -1155,11 +1175,19 @@ const PlatformOverviewNew = ({
                 return !ALL_ROW_IDENTIFIERS.includes(k) && !ALL_ROW_IDENTIFIERS.includes(n);
             });
 
+            const resolveEntityCellSortVal = (entity, sortKey) => {
+                const kpiObj = displayKpis.find(k => k.key === sortKey);
+                const metricKey = kpiObj?.metricKey || sortKey;
+                const cellPlatform = getEntityPlatformScope(entity, kpiObj?.platform);
+                if (isLockedSalesKpi({ isPrestige, kpiKey: metricKey, platformScope: cellPlatform })) {
+                    return null;
+                }
+                return parseKpiValue(entity.data?.[sortKey]);
+            };
+
             otherRows.sort((a, b) => {
-                const cellA = a.data?.[sortConfig.key];
-                const cellB = b.data?.[sortConfig.key];
-                const valA = parseKpiValue(cellA);
-                const valB = parseKpiValue(cellB);
+                const valA = resolveEntityCellSortVal(a, sortConfig.key);
+                const valB = resolveEntityCellSortVal(b, sortConfig.key);
 
                 if (valA === null && valB === null) return 0;
                 if (valA === null) return 1;
@@ -1169,6 +1197,8 @@ const PlatformOverviewNew = ({
             });
 
             result = [...allRows, ...otherRows];
+        } else if (dimension === 'platform' && isPrestige) {
+            result = orderPlatformsWithAmazonFirst(result, (e) => [e.key, e.name]);
         } else if (dimension === 'brand') {
             result.sort((a, b) => {
                 const valA = parseKpiValue(a.data?.marketShare) ?? 0;
@@ -1202,7 +1232,7 @@ const PlatformOverviewNew = ({
         }
 
         return result
-    }, [apiData, dimension, globalPlatform, localPlatformFilter, skuPlatformFilter, sortConfig, waitingForBrandData])
+    }, [apiData, dimension, globalPlatform, localPlatformFilter, skuPlatformFilter, sortConfig, waitingForBrandData, isPrestige, displayKpis, getEntityPlatformScope])
 
 
     // Pagination logic
@@ -1210,6 +1240,21 @@ const PlatformOverviewNew = ({
     const paginatedEntities = useMemo(() => {
         return entities.slice((currentPage - 1) * pageSize, currentPage * pageSize)
     }, [entities, currentPage, pageSize])
+
+    const mergedLockGrid = useMemo(() => {
+        if (!isPrestige || dimension === 'brand' || comparedPlatforms) {
+            return buildMergedLockGrid(0, 0, () => false);
+        }
+        return buildMergedLockGrid(
+            paginatedEntities.length,
+            selectedKpis.length,
+            (r, c) => isLockedSalesKpi({
+                isPrestige,
+                kpiKey: selectedKpis[c]?.key,
+                platformScope: getEntityPlatformScope(paginatedEntities[r]),
+            })
+        );
+    }, [isPrestige, dimension, comparedPlatforms, paginatedEntities, selectedKpis, getEntityPlatformScope])
 
     return (
         <>
@@ -1279,7 +1324,7 @@ const PlatformOverviewNew = ({
                                         style={{ fontFamily: 'Roboto, sans-serif' }}
                                     >
                                         <option value="All">All Platforms</option>
-                                        {globalPlatforms?.filter(p => p !== 'All').map(p => (
+                                        {(isPrestige ? orderPlatformsWithAmazonFirst(globalPlatforms?.filter(p => p !== 'All')) : globalPlatforms?.filter(p => p !== 'All'))?.map(p => (
                                             <option key={p} value={p}>{p}</option>
                                         ))}
                                     </select>
@@ -1306,7 +1351,7 @@ const PlatformOverviewNew = ({
                                         style={{ fontFamily: 'Roboto, sans-serif' }}
                                     >
                                         <option value="All">All Platforms</option>
-                                        {globalPlatforms?.filter(p => p !== 'All').map(p => (
+                                        {(isPrestige ? orderPlatformsWithAmazonFirst(globalPlatforms?.filter(p => p !== 'All')) : globalPlatforms?.filter(p => p !== 'All'))?.map(p => (
                                             <option key={p} value={p}>{p}</option>
                                         ))}
                                     </select>
@@ -1462,75 +1507,91 @@ const PlatformOverviewNew = ({
                             onCopy={handleCopy}
                             getFullValue={getFullDisplayValue}
                             comparison={dimension === 'month' ? 'previous month' : compareStart && compareEnd && `${compareStart.format('D MMM YYYY')} – ${compareEnd.format('D MMM YYYY')}`}
+                            isPrestige={isPrestige}
+                            activePlatform={activeTabPlatformScope}
+                            onLockedClick={handleLockedKpiClick}
                         />
                     ) : (
                         /* Normal data grid */
                         <div className="overflow-x-auto no-scrollbar pb-2">
-                            <div className="min-w-max pb-2">
+                            <div
+                                className={cn(
+                                    "grid items-stretch gap-x-1.5 sm:gap-x-2 gap-y-2 sm:gap-y-3 px-1 pb-2 w-full min-w-max",
+                                    "[--kpi-min:100px] sm:[--kpi-min:125px]",
+                                    dimension === 'sku'
+                                        ? "[--entity-col:13rem] sm:[--entity-col:20rem]"
+                                        : "[--entity-col:12rem] sm:[--entity-col:18rem]"
+                                )}
+                                style={{
+                                    gridTemplateColumns: selectedKpis.length > 0
+                                        ? `var(--entity-col) repeat(${selectedKpis.length}, minmax(var(--kpi-min), 1fr))`
+                                        : 'var(--entity-col)'
+                                }}
+                            >
                                 {/* KPI Labels Header - Premium */}
-                                <div className="flex items-center gap-2 mb-3 sm:mb-4 px-1">
-                                    <div className={cn("sticky left-0 z-30 w-48 flex-shrink-0 bg-white pr-2 sm:pr-4 border-r border-slate-200 shadow-[6px_0_10px_-8px_rgba(15,23,42,0.25)] flex items-center justify-between", dimension === 'sku' ? 'sm:w-80' : 'sm:w-72')}>
-                                        <span className="text-[10px] sm:text-xs font-bold text-slate-400 uppercase tracking-[0.15em]">Entity</span>
-                                        {dimension === 'sku' && (
-                                            <motion.button
-                                                onClick={() => navigate('/compare-skus')}
-                                                className="px-3 py-1.5 rounded-xl border border-blue-100 bg-gradient-to-r from-blue-600 to-blue-500 text-[10px] sm:text-[11px] font-bold text-white shadow-[0_4px_12px_rgba(37,99,235,0.2)] hover:shadow-[0_6px_20px_rgba(37,99,235,0.3)] hover:-translate-y-0.5 transition-all uppercase tracking-wider flex items-center gap-1.5 relative overflow-hidden group"
-                                                whileHover={{ scale: 1.05 }}
-                                                whileTap={{ scale: 0.95 }}
-                                            >
-                                                <div className="absolute inset-0 bg-white/10 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700 skew-x-[-20deg]"></div>
-                                                <Scale size={13} className="text-blue-100" strokeWidth={2.5} />
-                                                <span>Compare SKU</span>
-                                            </motion.button>
-                                        )}
-                                    </div>
-                                    {selectedKpis.map(kpi => {
-                                        const isSorted = sortConfig.key === kpi.key;
-                                        const isAsc = isSorted && sortConfig.direction === 'asc';
-                                        const isDesc = isSorted && sortConfig.direction === 'desc';
-
-                                        return (
-                                            <button
-                                                key={kpi.key}
-                                                onClick={() => handleSort(kpi.key)}
-                                                className={cn(
-                                                    'flex-1 text-center py-2 px-2 rounded-lg transition-all duration-200 cursor-pointer select-none group flex items-center justify-center gap-1.5 border',
-                                                    cardSize.minW,
-                                                    isSorted
-                                                        ? 'bg-blue-50/90 border-blue-300 shadow-sm text-blue-700 font-extrabold'
-                                                        : 'bg-white border-slate-100/80 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:bg-slate-50 hover:border-slate-300 text-slate-500'
-                                                )}
-                                                title={`Sort by ${kpiLabels[kpi.key] || kpi.label} (${isSorted ? (isDesc ? 'Descending → Click for Ascending' : 'Ascending → Click to Reset') : 'Click to sort Descending'})`}
-                                            >
-                                                <span className={cn("text-[10px] font-bold uppercase tracking-[0.12em]", isSorted ? "text-blue-700" : "text-slate-500 group-hover:text-slate-800")}>
-                                                    {kpiLabels[kpi.key] || kpi.label}
-                                                </span>
-                                                {isSorted ? (
-                                                    isAsc ? (
-                                                        <ArrowUp size={12} className="text-blue-600 flex-shrink-0 stroke-[2.5]" />
-                                                    ) : (
-                                                        <ArrowDown size={12} className="text-blue-600 flex-shrink-0 stroke-[2.5]" />
-                                                    )
-                                                ) : (
-                                                    <ArrowUpDown size={11} className="text-slate-300 group-hover:text-slate-500 transition-colors flex-shrink-0 opacity-60 group-hover:opacity-100" />
-                                                )}
-                                            </button>
-                                        )
-                                    })}
+                                <div
+                                    style={{ gridColumn: 1, gridRow: 1 }}
+                                    className="sticky left-0 z-30 bg-white pr-2 sm:pr-4 pl-1.5 sm:pl-2 mb-1 sm:mb-2 border-r border-slate-200 shadow-[6px_0_10px_-8px_rgba(15,23,42,0.25)] flex items-center justify-between"
+                                >
+                                    <span className="text-[10px] sm:text-xs font-bold text-slate-400 uppercase tracking-[0.15em]">Entity</span>
+                                    {dimension === 'sku' && (
+                                        <motion.button
+                                            onClick={() => navigate('/compare-skus')}
+                                            className="px-3 py-1.5 rounded-xl border border-blue-100 bg-gradient-to-r from-blue-600 to-blue-500 text-[10px] sm:text-[11px] font-bold text-white shadow-[0_4px_12px_rgba(37,99,235,0.2)] hover:shadow-[0_6px_20px_rgba(37,99,235,0.3)] hover:-translate-y-0.5 transition-all uppercase tracking-wider flex items-center gap-1.5 relative overflow-hidden group"
+                                            whileHover={{ scale: 1.05 }}
+                                            whileTap={{ scale: 0.95 }}
+                                        >
+                                            <div className="absolute inset-0 bg-white/10 translate-x-[-100%] group-hover:translate-x-[100%] transition-transform duration-700 skew-x-[-20deg]"></div>
+                                            <Scale size={13} className="text-blue-100" strokeWidth={2.5} />
+                                            <span>Compare SKU</span>
+                                        </motion.button>
+                                    )}
                                 </div>
+                                {selectedKpis.map((kpi, colIdx) => {
+                                    const isSorted = sortConfig.key === kpi.key;
+                                    const isAsc = isSorted && sortConfig.direction === 'asc';
+                                    const isDesc = isSorted && sortConfig.direction === 'desc';
+
+                                    return (
+                                        <button
+                                            key={kpi.key}
+                                            style={{ gridColumn: colIdx + 2, gridRow: 1 }}
+                                            onClick={() => handleSort(kpi.key)}
+                                            className={cn(
+                                                'text-center py-2 px-2 mb-1 sm:mb-2 rounded-lg transition-all duration-200 cursor-pointer select-none group flex items-center justify-center gap-1.5 border',
+                                                cardSize.minW,
+                                                isSorted
+                                                    ? 'bg-blue-50/90 border-blue-300 shadow-sm text-blue-700 font-extrabold'
+                                                    : 'bg-white border-slate-100/80 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:bg-slate-50 hover:border-slate-300 text-slate-500'
+                                            )}
+                                            title={`Sort by ${kpiLabels[kpi.key] || kpi.label} (${isSorted ? (isDesc ? 'Descending → Click for Ascending' : 'Ascending → Click to Reset') : 'Click to sort Descending'})`}
+                                        >
+                                            <span className={cn("text-[10px] font-bold uppercase tracking-[0.12em]", isSorted ? "text-blue-700" : "text-slate-500 group-hover:text-slate-800")}>
+                                                {kpiLabels[kpi.key] || kpi.label}
+                                            </span>
+                                            {isSorted ? (
+                                                isAsc ? (
+                                                    <ArrowUp size={12} className="text-blue-600 flex-shrink-0 stroke-[2.5]" />
+                                                ) : (
+                                                    <ArrowDown size={12} className="text-blue-600 flex-shrink-0 stroke-[2.5]" />
+                                                )
+                                            ) : (
+                                                <ArrowUpDown size={11} className="text-slate-300 group-hover:text-slate-500 transition-colors flex-shrink-0 opacity-60 group-hover:opacity-100" />
+                                            )}
+                                        </button>
+                                    )
+                                })}
 
                                 {/* Entity Rows */}
-                                <div className="space-y-2 sm:space-y-3 px-1">
-                                    {paginatedEntities.map((e) => (
-                                        <motion.div
-                                            key={e.key}
-                                            className="flex items-center gap-1.5 sm:gap-2 p-1.5 sm:p-2 rounded-xl hover:bg-slate-50/50 transition-colors"
-                                            initial={{ opacity: 0 }}
-                                            animate={{ opacity: 1 }}
-                                            transition={{ duration: 0.3 }}
-                                        >
+                                {paginatedEntities.map((e, rowIdx) => {
+                                    const gridRow = rowIdx + 2;
+                                    return (
+                                        <Fragment key={e.key}>
                                             {/* Keep the entity visible while KPI columns scroll behind its opaque surface. */}
-                                            <div className={cn("sticky left-0 z-30 flex-shrink-0 self-stretch flex items-center gap-1.5 sm:gap-2 bg-white pr-2 sm:pr-4 border-r border-slate-200 shadow-[6px_0_10px_-8px_rgba(15,23,42,0.25)]", dimension === 'sku' ? 'w-48 sm:w-80' : 'w-48 sm:w-72')}>
+                                            <div
+                                                style={{ gridColumn: 1, gridRow }}
+                                                className="sticky left-0 z-20 bg-white pr-2 sm:pr-4 pl-1.5 sm:pl-2 py-1.5 sm:py-2 min-h-[54px] sm:min-h-[62px] flex items-center gap-1.5 sm:gap-2 rounded-l-xl hover:bg-slate-50/70 transition-colors border-r border-slate-200 shadow-[6px_0_10px_-8px_rgba(15,23,42,0.25)]"
+                                            >
                                                 {dimension === 'location' ? (
                                                     <div className="h-6 w-6 sm:h-7 sm:w-7 rounded-lg bg-slate-100/80 flex items-center justify-center flex-shrink-0">
                                                         <MapPin size={15} className="text-slate-700" />
@@ -1628,9 +1689,54 @@ const PlatformOverviewNew = ({
                                                 </div>
                                             </div>
 
+                                            {/* KPI Cards / Merged Common Lock Block */}
+                                            {selectedKpis.map((kpi, colIdx) => {
+                                                const cellKey = `${rowIdx}:${colIdx}`;
+                                                if (mergedLockGrid.skipped.has(cellKey)) {
+                                                    return null;
+                                                }
 
-                                            {/* KPI Cards - Enhanced with gradient glow */}
-                                            {selectedKpis.map(kpi => {
+                                                const lockBlock = mergedLockGrid.blockByOrigin.get(cellKey);
+                                                if (lockBlock) {
+                                                    const spannedRows = paginatedEntities.slice(
+                                                        lockBlock.rowStart,
+                                                        lockBlock.rowStart + lockBlock.rowSpan
+                                                    );
+                                                    const spannedKpis = selectedKpis.slice(
+                                                        lockBlock.colStart,
+                                                        lockBlock.colStart + lockBlock.colSpan
+                                                    );
+                                                    const targetNames = spannedRows.flatMap(row =>
+                                                        String((dimension === 'platform' ? row.name : getEntityPlatformScope(row)) || '')
+                                                            .split(',')
+                                                            .map(s => s.trim())
+                                                            .filter(Boolean)
+                                                    );
+                                                    const blockKpiLabels = spannedKpis.map(item => kpiLabels[item.key] || item.label);
+                                                    const copy = formatLockedBlockCopy({
+                                                        targetNames,
+                                                        kpiLabels: blockKpiLabels,
+                                                    });
+
+                                                    return (
+                                                        <LockedKpiBlock
+                                                            key={`lock-${lockBlock.key}`}
+                                                            copy={copy}
+                                                            rowSpan={lockBlock.rowSpan}
+                                                            colSpan={lockBlock.colSpan}
+                                                            variant="grid"
+                                                            onClick={() => handleLockedKpiClick(
+                                                                copy.targetsText || activeTabPlatformScope,
+                                                                copy.kpisText || 'these KPIs'
+                                                            )}
+                                                            style={{
+                                                                gridColumn: `${lockBlock.colStart + 2} / span ${lockBlock.colSpan}`,
+                                                                gridRow: `${lockBlock.rowStart + 2} / span ${lockBlock.rowSpan}`,
+                                                            }}
+                                                        />
+                                                    );
+                                                }
+
                                                 let cell = e.data[kpi.key]
 
                                                 if (dimension === 'platform') {
@@ -1653,12 +1759,13 @@ const PlatformOverviewNew = ({
                                                 return (
                                                     <motion.button
                                                         key={kpi.key}
+                                                        style={{ gridColumn: colIdx + 2, gridRow }}
                                                         onClick={() => { if (!isNA) handleCopy(`${e.name} ${kpi.label}`, hoverVal) }}
                                                         className={cn(
-                                                            'flex-1 px-3 rounded-xl text-center transition-all duration-200 relative overflow-hidden',
+                                                            'w-full h-full px-3 rounded-xl text-center transition-all duration-200 relative overflow-hidden',
                                                             'bg-gradient-to-br from-white to-slate-50',
                                                             'border',
-                                                            isNA ? 'border-slate-100 cursor-not-allowed cursor-not-allowed opacity-80' : isUp ? 'border-emerald-100' : 'border-rose-100',
+                                                            isNA ? 'border-slate-100 cursor-not-allowed opacity-80' : isUp ? 'border-emerald-100' : 'border-rose-100',
                                                             'shadow-[0_4px_16px_rgba(0,0,0,0.06)]',
                                                             !isNA && 'hover:shadow-[0_8px_32px_rgba(0,0,0,0.12)] hover:-translate-y-1 active:scale-[0.98]',
                                                             cardSize.minW, cardSize.py
@@ -1690,9 +1797,9 @@ const PlatformOverviewNew = ({
                                                     </motion.button>
                                                 )
                                             })}
-                                        </motion.div>
-                                    ))}
-                                </div>
+                                        </Fragment>
+                                    )
+                                })}
                             </div>
                         </div>
                     )}
@@ -1733,7 +1840,7 @@ const PlatformOverviewNew = ({
                                     <TrendingUp size={14} className="text-white" />
                                 </div>
                                 <span className="text-slate-800 text-xs sm:text-sm font-bold">
-                                    {entities.reduce((sum, e) => sum + displayKpis.filter(k => e.data[k.key]?.delta?.dir === 'up').length, 0)}
+                                    {entities.reduce((sum, e) => sum + displayKpis.filter(k => !isLockedSalesKpi({ isPrestige, kpiKey: k.metricKey || k.key, platformScope: getEntityPlatformScope(e, k.platform) }) && e.data[k.key]?.delta?.dir === 'up').length, 0)}
                                 </span>
                                 <span className="text-slate-500 text-xs">positive</span>
                             </div>
@@ -1742,7 +1849,7 @@ const PlatformOverviewNew = ({
                                     <TrendingDown size={14} className="text-white" />
                                 </div>
                                 <span className="text-slate-800 text-xs sm:text-sm font-bold">
-                                    {entities.reduce((sum, e) => sum + displayKpis.filter(k => e.data[k.key]?.delta?.dir === 'down').length, 0)}
+                                    {entities.reduce((sum, e) => sum + displayKpis.filter(k => !isLockedSalesKpi({ isPrestige, kpiKey: k.metricKey || k.key, platformScope: getEntityPlatformScope(e, k.platform) }) && e.data[k.key]?.delta?.dir === 'down').length, 0)}
                                 </span>
                                 <span className="text-slate-500 text-xs">negative</span>
                             </div>

@@ -304,8 +304,17 @@ const Dashboard: React.FC = () => {
     // Server-side aggregated data — now filtered by global filters
     const trendPeriodMonths = filters.trendPeriodMonths || 6;
     const { data: serverTrends, loading: serverTrendsLoading } = useTrends(trendPeriodMonths, apiFilters, {
-        enabled: isOverviewTab && overviewHeavyDataEnabled,
+        enabled: (isOverviewTab && overviewHeavyDataEnabled) || Boolean(selectedCharacteristic),
     });
+    const selectedCharacteristicTrend = useMemo(() => {
+        if (!selectedCharacteristic || !serverTrends) return undefined;
+        const needle = selectedCharacteristic.trim().toLowerCase();
+        return (
+            serverTrends.all?.find(t => t.characteristic.trim().toLowerCase() === needle) ??
+            serverTrends.escalating?.find(t => t.characteristic.trim().toLowerCase() === needle) ??
+            serverTrends.improving?.find(t => t.characteristic.trim().toLowerCase() === needle)
+        );
+    }, [selectedCharacteristic, serverTrends]);
     const { data: serverProductHealth, loading: serverProductHealthLoading } = useProductHealth(apiFilters, {
         enabled: isOverviewTab && overviewHeavyDataEnabled,
     });
@@ -621,6 +630,7 @@ const Dashboard: React.FC = () => {
                 characteristic={selectedCharacteristic}
                 reviews={useMemo(() => ownReviewRows.map(toReview), [ownReviewRows])}
                 onClose={() => setSelectedCharacteristic(null)}
+                trendInfo={selectedCharacteristicTrend}
                 trendPeriodMonths={trendPeriodMonths}
                 dateFrom={apiFilters.date_from as string | undefined}
                 dateTo={apiFilters.date_to as string | undefined}
@@ -632,6 +642,9 @@ const Dashboard: React.FC = () => {
                 reviews={useMemo(() => ownReviewRows.map(toReview), [ownReviewRows])}
                 onClose={() => setSelectedProductInsight(null)}
                 productHealthInfo={serverProductHealth?.find(p => p.product === selectedProductInsight)}
+                trendPeriodMonths={trendPeriodMonths}
+                dateFrom={apiFilters.date_from as string | undefined}
+                dateTo={apiFilters.date_to as string | undefined}
             />
 
             {/* Competitor Benchmark Panel */}

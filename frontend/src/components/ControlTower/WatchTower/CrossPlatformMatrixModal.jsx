@@ -131,7 +131,7 @@ const DARK_CHECKBOX_SX = {
   },
 };
 
-export default function CrossPlatformMatrixModal({ open, onClose, initialFilters = DEFAULT_FILTERS, initialLevel = "brand", kpiColumns = DEFAULT_KPI_COLUMNS, enableSubCategoryFilter = false }) {
+export default function CrossPlatformMatrixModal({ open, onClose, initialFilters = DEFAULT_FILTERS, initialLevel = "brand", kpiColumns = DEFAULT_KPI_COLUMNS, enableSubCategoryFilter = true }) {
   const isPrestige = isPrestigeAccount();
   const rawKpiColumns = kpiColumns || DEFAULT_KPI_COLUMNS;
   const activeKpiColumns = isPrestige
@@ -209,13 +209,8 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
     const loadInitialOptions = async () => {
       try {
         if (!isPrestige) {
-          const initialCats = JSON.parse(initCatsKey);
           const optParams = enableSubCategoryFilter
-            ? {
-                includeSubCategories: "true",
-                context: "availability",
-                ...(initialCats.length > 0 ? { category: initialCats.join(",") } : {})
-              }
+            ? { includeSubCategories: "true", context: "availability" }
             : undefined;
           const [compRes, platRes] = await Promise.all([
             axiosInstance.get("/watchtower/competition-filter-options", { params: optParams }),
@@ -253,7 +248,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
 
     loadInitialOptions();
     return () => { ignore = true; };
-  }, [open, isPrestige, enableSubCategoryFilter, initCatsKey]);
+  }, [open, isPrestige, enableSubCategoryFilter]);
 
   // Non-Prestige Availability DBs with strict DB sub_category: cascade sub-category options when Platform/Brand/Category/Location change
   useEffect(() => {
@@ -873,7 +868,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
             </Button>
           </Box>
 
-          <Box display="grid" gridTemplateColumns={{ xs: "1fr", sm: "1fr 1fr", md: (enableSubCategoryFilter && filterOptions.subCategories.length > 0) ? "repeat(5, 1fr)" : "1fr 1fr 1fr 1fr" }} gap={2}>
+          <Box display="grid" gridTemplateColumns={{ xs: "1fr", sm: "1fr 1fr", md: (enableSubCategoryFilter && (filterOptions.subCategories.length > 0 || selectedSubCategories.length > 0)) ? "repeat(5, 1fr)" : "1fr 1fr 1fr 1fr" }} gap={2}>
             {[
               {
                 key: "platform",
@@ -900,7 +895,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
                 onChange: setSelectedCategories,
                 options: filterOptions.categories,
               },
-              ...(enableSubCategoryFilter && filterOptions.subCategories.length > 0
+              ...(enableSubCategoryFilter && (filterOptions.subCategories.length > 0 || selectedSubCategories.length > 0)
                 ? [{
                     key: "subCategory",
                     label: "Sub-Category",

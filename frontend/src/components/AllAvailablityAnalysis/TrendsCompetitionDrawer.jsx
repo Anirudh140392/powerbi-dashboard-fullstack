@@ -1301,7 +1301,8 @@ export default function TrendsCompetitionDrawer({
   const CITY_OPTIONS = filterOptions.cities.length > 0 ? filterOptions.cities : ["Delhi", "Mumbai", "Bangalore", "Chennai"];
   const BRAND_OPTIONS = filterOptions.brands.length > 0 ? filterOptions.brands : (brandOptions || []);
   const SUB_BRAND_OPTIONS = filterOptions.subBrands.length > 0 ? filterOptions.subBrands : (subBrands || []);
-  const SUB_CATEGORY_OPTIONS = dynamicKey === 'availability' ? (filterOptions.subCategories || []) : [];
+  const supportsSubCategoryDrawer = ['availability', 'platform_overview_tower', 'performance_dashboard_tower'].includes(dynamicKey);
+  const SUB_CATEGORY_OPTIONS = supportsSubCategoryDrawer ? (filterOptions.subCategories || []) : [];
   const SKU_OPTIONS = filterOptions.skus.length > 0 ? filterOptions.skus : [];
 
   // Derive unique SAP Code options for DRL users
@@ -1384,7 +1385,7 @@ export default function TrendsCompetitionDrawer({
     let cancelled = false;
     const platformParam = toApiParam(drawerFilters.Platform);
     const categoryParam = toApiParam(drawerFilters.Format);
-    const subCatParam = dynamicKey === 'availability' ? toApiParam(drawerFilters.SubCategory) : undefined;
+    const subCatParam = supportsSubCategoryDrawer ? toApiParam(drawerFilters.SubCategory) : undefined;
     const brandParam = toApiParam(drawerFilters.Brand);
     const subBrandParam = toApiParam(drawerFilters.SubBrand);
     const resellerParam = isDrl ? toApiParam(drawerFilters.ResellerName) : undefined;
@@ -1409,11 +1410,11 @@ export default function TrendsCompetitionDrawer({
     };
     fetchCascaded();
     return () => { cancelled = true; };
-  }, [open, dynamicKey, drawerFilters.Platform, drawerFilters.Format, drawerFilters.SubCategory, drawerFilters.Brand, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
+  }, [open, dynamicKey, supportsSubCategoryDrawer, drawerFilters.Platform, drawerFilters.Format, drawerFilters.SubCategory, drawerFilters.Brand, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
 
-  // Effect 2b (Availability only): Fetch strict DB sub-categories when platform + category + brand + subBrand + city + resellerName changes
+  // Effect 2b (Availability & Business Overview): Fetch strict DB sub-categories when platform + category + brand + subBrand + city + resellerName changes
   useEffect(() => {
-    if (!open || dynamicKey !== 'availability') {
+    if (!open || !supportsSubCategoryDrawer) {
       setFilterOptions(prev => (prev.subCategories.length > 0 ? { ...prev, subCategories: [] } : prev));
       return;
     }
@@ -1448,7 +1449,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchAvailSubCategories();
     return () => { cancelled = true; };
-  }, [open, dynamicKey, drawerFilters.Platform, drawerFilters.Format, drawerFilters.Brand, drawerFilters.SubBrand, drawerFilters.City, drawerFilters.ResellerName, isDrl]);
+  }, [open, supportsSubCategoryDrawer, drawerFilters.Platform, drawerFilters.Format, drawerFilters.Brand, drawerFilters.SubBrand, drawerFilters.City, drawerFilters.ResellerName, isDrl]);
 
   // Effect: Fetch sub-brands when platform + category + brand + resellerName changes (cascading)
   useEffect(() => {
@@ -1491,7 +1492,7 @@ export default function TrendsCompetitionDrawer({
     const platformParam = toApiParam(drawerFilters.Platform);
     const brandParam = toApiParam(drawerFilters.Brand);
     const categoryParam = toApiParam(drawerFilters.Format);
-    const subCatParam = dynamicKey === 'availability' ? toApiParam(drawerFilters.SubCategory) : undefined;
+    const subCatParam = supportsSubCategoryDrawer ? toApiParam(drawerFilters.SubCategory) : undefined;
     const subBrandParam = toApiParam(drawerFilters.SubBrand);
     const resellerParam = isDrl ? toApiParam(drawerFilters.ResellerName) : undefined;
     const fetchCities = async () => {
@@ -1509,7 +1510,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchCities();
     return () => { cancelled = true; };
-  }, [open, dynamicKey, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubCategory, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
+  }, [open, dynamicKey, supportsSubCategoryDrawer, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubCategory, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
 
   // Effect: Fetch MSL options when platform + brand + category + subCategory + subBrand + resellerName changes (cascading)
   useEffect(() => {
@@ -1517,7 +1518,7 @@ export default function TrendsCompetitionDrawer({
     let cancelled = false;
     const platformParam = toApiParam(drawerFilters.Platform);
     const categoryParam = toApiParam(drawerFilters.Format);
-    const subCatParam = dynamicKey === 'availability' ? toApiParam(drawerFilters.SubCategory) : undefined;
+    const subCatParam = supportsSubCategoryDrawer ? toApiParam(drawerFilters.SubCategory) : undefined;
     const brandParam = toApiParam(drawerFilters.Brand);
     const subBrandParam = toApiParam(drawerFilters.SubBrand);
     const resellerParam = isDrl ? toApiParam(drawerFilters.ResellerName) : undefined;
@@ -1535,7 +1536,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchMslOptions();
     return () => { cancelled = true; };
-  }, [open, dynamicKey, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubCategory, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
+  }, [open, dynamicKey, supportsSubCategoryDrawer, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubCategory, drawerFilters.SubBrand, drawerFilters.ResellerName, isDrl, dateFilterParams]);
 
   // Effect 4: Fetch SKUs when platform + brand + category + subCategory + subBrand + resellerName + msl changes (cascading)
   useEffect(() => {
@@ -1544,7 +1545,7 @@ export default function TrendsCompetitionDrawer({
     const platformParam = toApiParam(drawerFilters.Platform);
     const brandParam = toApiParam(drawerFilters.Brand);
     const categoryParam = toApiParam(drawerFilters.Format);
-    const subCatParam = dynamicKey === 'availability' ? toApiParam(drawerFilters.SubCategory) : undefined;
+    const subCatParam = supportsSubCategoryDrawer ? toApiParam(drawerFilters.SubCategory) : undefined;
     const subBrandParam = toApiParam(drawerFilters.SubBrand);
     const resellerParam = isDrl ? toApiParam(drawerFilters.ResellerName) : undefined;
     const mslParam = toApiParam(drawerFilters.Msl);
@@ -1578,7 +1579,7 @@ export default function TrendsCompetitionDrawer({
     };
     fetchSkus();
     return () => { cancelled = true; };
-  }, [open, dynamicKey, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubCategory, drawerFilters.SubBrand, drawerFilters.ResellerName, drawerFilters.Msl, isDrl, isDrlUser, dateFilterParams]);
+  }, [open, dynamicKey, supportsSubCategoryDrawer, drawerFilters.Platform, drawerFilters.Brand, drawerFilters.Format, drawerFilters.SubCategory, drawerFilters.SubBrand, drawerFilters.ResellerName, drawerFilters.Msl, isDrl, isDrlUser, dateFilterParams]);
 
   const [trendError, setTrendError] = useState(null);
 
@@ -1730,6 +1731,7 @@ export default function TrendsCompetitionDrawer({
           brand: toApiParam(drawerFilters.Brand),
           subBrand: toApiParam(drawerFilters.SubBrand),
           category: toApiParam(drawerFilters.Format),
+          subCategory: toApiParam(drawerFilters.SubCategory),
           sku: toApiParam(drawerFilters.SKU),
           skuName: toApiParam(drawerFilters.SKU),
           skuCode: toApiParam(drawerFilters.SKUWebPid === 'All' ? undefined : drawerFilters.SKUWebPid),
@@ -3698,7 +3700,7 @@ export default function TrendsCompetitionDrawer({
                     setDrawerFilters(prev => ({ ...prev, Format: v, SubCategory: 'All', SubBrand: 'All', SKU: 'All', SKUWebPid: 'All', SapCode: 'All' }));
                   }}
                 />
-                {dynamicKey === 'availability' && SUB_CATEGORY_OPTIONS.length > 0 && (
+                {supportsSubCategoryDrawer && SUB_CATEGORY_OPTIONS.length > 0 && (
                   <DrawerMultiSelect
                     title="Sub Category"
                     value={drawerFilters.SubCategory}
@@ -4603,13 +4605,13 @@ export default function TrendsCompetitionDrawer({
           open={isCrossPlatformOpen}
           onClose={() => setIsCrossPlatformOpen(false)}
           initialLevel={compTab === "SKUs" ? "sku" : "brand"}
-          enableSubCategoryFilter={["availability", "platform_overview_tower", "performance_dashboard_tower"].includes(dynamicKey)}
+          enableSubCategoryFilter={true}
           kpiColumns={dynamicKey === "pricing" ? PRICING_KPI_COLUMNS : dynamicKey === "visibility" ? VISIBILITY_KPI_COLUMNS : DEFAULT_KPI_COLUMNS}
           initialFilters={{
-            ...(dynamicKey === "availability" && drawerFilters.Format && drawerFilters.Format !== "All"
+            ...(drawerFilters.Format && drawerFilters.Format !== "All"
               ? { categories: drawerFilters.Format.split(",").map(s => s.trim()).filter(Boolean) }
               : {}),
-            ...(dynamicKey === "availability" && drawerFilters.SubCategory && drawerFilters.SubCategory !== "All"
+            ...(drawerFilters.SubCategory && drawerFilters.SubCategory !== "All"
               ? { subCategories: drawerFilters.SubCategory.split(",").map(s => s.trim()).filter(Boolean) }
               : {}),
             startDate: customStart,
