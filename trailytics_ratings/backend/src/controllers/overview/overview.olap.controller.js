@@ -282,16 +282,30 @@ export const getTrends = async (req, res) => {
         console.log(sql, queryParams); const chRes = await clickhouse.query({ database: getTargetDb(req), query: sql, query_params: queryParams, format: 'JSONEachRow' });
         const rows = await chRes.json();
 
-        const escalating = rows.filter(r => r.change > 0.01 && r.recent_neg_rate > 0.10).slice(0, 10).map(r => ({
-            characteristic: r.characteristic, recentNegativeRate: parseFloat(r.recent_neg_rate), olderNegativeRate: parseFloat(r.prior_neg_rate), change: parseFloat(r.change), recentCount: parseInt(r.recent_total), totalCount: parseInt(r.recent_total) + parseInt(r.prior_total), isEscalating: true, isImproving: false,
-        }));
-        const improving = rows.filter(r => r.change < -0.01).sort((a, b) => parseFloat(a.change) - parseFloat(b.change)).slice(0, 10).map(r => ({
-            characteristic: r.characteristic, recentNegativeRate: parseFloat(r.recent_neg_rate), olderNegativeRate: parseFloat(r.prior_neg_rate), change: parseFloat(r.change), recentCount: parseInt(r.recent_total), totalCount: parseInt(r.recent_total) + parseInt(r.prior_total), isEscalating: false, isImproving: true,
-        }));
-        res.json({ escalating, improving });
+        const toTrendItem = (r) => {
+            const change = parseFloat(r.change);
+            const recentNegativeRate = parseFloat(r.recent_neg_rate);
+            const recentTotal = parseInt(r.recent_total);
+            const priorTotal = parseInt(r.prior_total);
+            return {
+                characteristic: r.characteristic,
+                recentNegativeRate,
+                olderNegativeRate: parseFloat(r.prior_neg_rate),
+                change,
+                recentCount: recentTotal,
+                totalCount: recentTotal + priorTotal,
+                isEscalating: change > 0.01 && recentNegativeRate > 0.10,
+                isImproving: change < -0.01,
+            };
+        };
+
+        const all = rows.map(toTrendItem);
+        const escalating = all.filter(r => r.isEscalating).slice(0, 10);
+        const improving = all.filter(r => r.isImproving).sort((a, b) => a.change - b.change).slice(0, 10);
+        res.json({ escalating, improving, all });
     } catch (err) {
         console.error('[OLAP] getTrends error:', err);
-        res.json({ escalating: [], improving: [] });
+        res.json({ escalating: [], improving: [], all: [] });
     }
 };
 

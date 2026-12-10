@@ -2254,6 +2254,8 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                 open={isCrossPlatformOpen}
                 onClose={() => setIsCrossPlatformOpen(false)}
                 initialLevel={tab === 'sku' ? 'sku' : 'brand'}
+                enableSubCategoryFilter={true}
+                initialFilters={{ categories: filters?.categories || [] }}
                 kpiColumns={VISIBILITY_KPI_COLUMNS}
             />
         </div>
