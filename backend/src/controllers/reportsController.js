@@ -108,6 +108,100 @@ function processWebPidUppercase(row) {
     return row;
 }
 
+const isDoiMetricRequested = (metricsParam) => {
+    if (!metricsParam) return true;
+    const tags = String(metricsParam).split(',').map((t) => t.trim().toLowerCase()).filter(Boolean);
+    return tags.includes('doi') || tags.includes('days on hand');
+};
+
+/**
+ * Build ClickHouse CTE + LEFT JOIN fragments matching the Availability dashboard DOI logic:
+ * - For each (DATE, grouping dimensions) starting 29 days before startDate, aggregate Inventory & Qty_Sold.
+ * - Compute 30-day rolling Qty_Sold [d - 29 days, d] across each dimension partition.
+ * - For each (bucket DATE, dimensions) in [startDate, endDate], pick the latest day with Inventory > 0
+ *   (argMax for inventory and matching 30-day Qty_Sold) and compute:
+ *   DOI = round(if(latest_pos_date > '1970-01-01' AND latest_qty_30d > 0, (latest_inventory / latest_qty_30d) * 30, 0), 2).
+ */
+const buildDashboardDoiQueryParts = ({
+    col,
+    nonDateConditionsT = [],
+    startDate,
+    endDate,
+    isQcUser,
+    maxAllowedDate,
+    timeBucketExpr = 'd',
+    outerTimeExpr,
+    dimensions = [],
+}) => {
+    const colOrZero = (name) => {
+        const resolved = col(name);
+        return resolved === '0' ? '0' : `t.${resolved}`;
+    };
+
+    const dimDailySelects = dimensions.map(
+        (dim) => `ifNull(toString(${dim.expr}), '') AS k_${dim.key}`
+    );
+    const dimKeyList = dimensions.map((dim) => `k_${dim.key}`);
+    const dimGroupSuffix = dimKeyList.length > 0 ? `, ${dimKeyList.join(', ')}` : '';
+    const dimPartitionClause = dimKeyList.length > 0 ? `PARTITION BY ${dimKeyList.join(', ')} ` : '';
+
+    const qcMaxCond = !isQcUser ? ` AND toDate(t.${col('DATE')}) <= '${maxAllowedDate}'` : '';
+    const nonDatePrefix = nonDateConditionsT.length > 0
+        ? `WHERE ${nonDateConditionsT.join(' AND ')} AND `
+        : 'WHERE ';
+
+    const latestKeyExpr = `if(inv_day > 0, d, toDate('1970-01-01'))`;
+
+    const ctes = `
+        doi_daily_stats AS (
+            SELECT
+                toDate(t.${col('DATE')}) AS d${dimDailySelects.length > 0 ? `, ${dimDailySelects.join(', ')}` : ''},
+                SUM(ifNull(toFloat64OrZero(toString(${colOrZero('Inventory')})), 0)) AS inv_day,
+                SUM(ifNull(toFloat64OrZero(toString(${colOrZero('Qty_Sold')})), 0)) AS qty_day
+            FROM rb_pdp_olap t
+            ${nonDatePrefix}toDate(t.${col('DATE')}) BETWEEN dateSub(DAY, 29, toDate('${startDate}')) AND toDate('${endDate}')${qcMaxCond}
+            GROUP BY d${dimGroupSuffix}
+        ),
+        doi_rolling_stats AS (
+            SELECT
+                d,
+                ${timeBucketExpr} AS date_bucket${dimGroupSuffix},
+                inv_day,
+                SUM(qty_day) OVER (
+                    ${dimPartitionClause}ORDER BY toInt32(toRelativeDayNum(d)) ASC
+                    RANGE BETWEEN 29 PRECEDING AND CURRENT ROW
+                ) AS qty_30d
+            FROM doi_daily_stats
+        ),
+        doi_stats AS (
+            SELECT
+                date_bucket AS doi_bucket_date${dimGroupSuffix},
+                round(
+                    if(
+                        max(${latestKeyExpr}) > toDate('1970-01-01')
+                            AND argMax(qty_30d, ${latestKeyExpr}) > 0,
+                        (argMax(inv_day, ${latestKeyExpr}) / argMax(qty_30d, ${latestKeyExpr})) * 30,
+                        0
+                    ),
+                    2
+                ) AS DOI
+            FROM doi_rolling_stats
+            WHERE d BETWEEN toDate('${startDate}') AND toDate('${endDate}')
+            GROUP BY date_bucket${dimGroupSuffix}
+        )`;
+
+    const joinConditions = [
+        `${outerTimeExpr} = doi_s.doi_bucket_date`,
+        ...dimensions.map((dim) => `ifNull(toString(${dim.expr}), '') = doi_s.k_${dim.key}`),
+    ];
+
+    return {
+        ctes,
+        joinClause: `LEFT JOIN doi_stats doi_s ON ${joinConditions.join(' AND ')}`,
+        doiExpr: `ifNull(any(doi_s.DOI), 0)`,
+    };
+};
+
 /**
  * Check if a table exists in the current ClickHouse database
  */
@@ -778,22 +872,22 @@ export const downloadReport = async (req, res) => {
 
         let query = '';
         const conditions = [];
+        const nonDateConditionsT = [];
 
-        const platformCond = buildInClause(col('Platform'), platform);
-        if (platformCond) conditions.push(platformCond);
+        const pushFilterCond = (columnName, value) => {
+            if (!columnName || columnName === '0') return;
+            const c = buildInClause(columnName, value);
+            if (c) conditions.push(c);
+            const ct = buildInClause(`t.${columnName}`, value);
+            if (ct) nonDateConditionsT.push(ct);
+        };
 
-        const brandCond = buildInClause(col('Brand'), brand);
-        if (brandCond) conditions.push(brandCond);
-
-        const cityCond = buildInClause(col('Location'), city);
-        if (cityCond) conditions.push(cityCond);
-
-        const formatCond = buildInClause(catCol, format);
-        if (formatCond) conditions.push(formatCond);
-
+        pushFilterCond(col('Platform'), platform);
+        pushFilterCond(col('Brand'), brand);
+        pushFilterCond(col('Location'), city);
+        pushFilterCond(catCol, format);
         if (resellerCol && resellerParam) {
-            const resellerCond = buildInClause(resellerCol, resellerParam);
-            if (resellerCond) conditions.push(resellerCond);
+            pushFilterCond(resellerCol, resellerParam);
         }
 
         conditions.push(`toDate(${col('DATE')}) BETWEEN '${startDate}' AND '${endDate}'`);
@@ -806,15 +900,26 @@ export const downloadReport = async (req, res) => {
         if (granularitySku.includes('(Own)') && !granularitySku.includes('Comp')) {
             // Filter to proprietary explicitly
             conditions.push(`toString(Comp_flag) = '0'`);
+            nonDateConditionsT.push(`toString(t.${col('Comp_flag')}) = '0'`);
         }
 
         const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+        const whereConditionsT = [
+            ...nonDateConditionsT,
+            `toDate(t.${col('DATE')}) BETWEEN '${startDate}' AND '${endDate}'`,
+            ...(!isQcUser ? [`toDate(t.${col('DATE')}) <= '${maxAllowedDate}'`] : []),
+        ];
+        const whereClauseT = whereConditionsT.length > 0 ? `WHERE ${whereConditionsT.join(' AND ')}` : '';
 
         // Standard reseller fragments for rb_pdp_olap queries
         const resellerSelect = resellerCol ? `, ${resellerCol} as Reseller_Name` : '';
         const resellerSelectT = resellerCol ? `, t.${resellerCol} as Reseller_Name` : '';
         const resellerGroup = resellerCol ? `, ${resellerCol}` : '';
         const resellerGroupT = resellerCol ? `, t.${resellerCol}` : '';
+
+        const granTime = req.query.granularityTime || 'Daily';
+        const daysInGran = granTime === 'Monthly' ? 30.0 : (granTime === 'Weekly' ? 7.0 : 1.0);
+        const includeDoi = isDoiMetricRequested(req.query.metrics);
 
         // Check which optional tables exist for conditional JOINs
         const [hasKwOlap, hasLocationDarkstore] = await Promise.all([
@@ -860,14 +965,40 @@ export const downloadReport = async (req, res) => {
             const webPidSelectInAvail = hasWebPidInAvail ? `, t.${col('Web_Pid')} as Web_Pid` : '';
             const webPidGroupInAvail = hasWebPidInAvail ? `, t.${col('Web_Pid')}` : '';
 
+            const availDoiDims = [
+                { key: 'Platform', expr: `t.${col('Platform')}` },
+                { key: 'Brand', expr: `t.${col('Brand')}` },
+                { key: 'City', expr: `t.${col('Location')}` },
+                { key: 'Format', expr: `t.${catCol}` },
+                { key: 'Product', expr: `t.${col('Product')}` },
+                ...(resellerCol ? [{ key: 'Reseller_Name', expr: `t.${resellerCol}` }] : []),
+                ...(hasWebPidInAvail ? [{ key: 'Web_Pid', expr: `t.${col('Web_Pid')}` }] : []),
+            ];
+            const availDoi = includeDoi ? buildDashboardDoiQueryParts({
+                col,
+                nonDateConditionsT,
+                startDate,
+                endDate,
+                isQcUser,
+                maxAllowedDate,
+                timeBucketExpr: 'd',
+                outerTimeExpr: `toDate(t.${col('DATE')})`,
+                dimensions: availDoiDims,
+            }) : null;
+            const availCte = availDoi
+                ? (sosCte ? `${sosCte}, ${availDoi.ctes}` : `WITH ${availDoi.ctes}`)
+                : sosCte;
+            const availDoiJoin = availDoi ? availDoi.joinClause : '';
+            const availDoiExpr = availDoi ? availDoi.doiExpr : '0';
+
             query = `
-                ${sosCte}
+                ${availCte}
                 SELECT 
-                    t.${col('DATE')} as DATE, t.${col('Platform')} as Platform, t.${col('Brand')} as Brand, t.${col('Location')} as City, t.${col(catCol)} as Format, t.${col('Product')} as Product${resellerSelectT}${webPidSelectInAvail},
+                    t.${col('DATE')} as DATE, t.${col('Platform')} as Platform, t.${col('Brand')} as Brand, t.${col('Location')} as City, t.${catCol} as Format, t.${col('Product')} as Product${resellerSelectT}${webPidSelectInAvail},
                     round(SUM(toFloat64(t.${col('neno_osa')})) / nullIf(SUM(toFloat64(t.${col('deno_osa')})), 0) * 100, 2) as OSA_Percentage,
                     round(SUM(toFloat64(t.${col('buy_box_neno_osa')})) / nullIf(SUM(toFloat64(t.${col('deno_osa')})), 0) * 100, 2) as Buy_Box_Percentage,
                     round(100 - (SUM(toFloat64(t.${col('neno_osa')})) / nullIf(SUM(toFloat64(t.${col('deno_osa')})), 0) * 100), 2) as Stock_Out_Percentage,
-                    round(avg(toFloat64(t.${col('DIH')})), 2) as DOI,
+                    ${availDoiExpr} as DOI,
                     SUM(toFloat64(t.${col('Inventory')})) as SOH,
                     round(SUM(assumeNotNull(t.${col('Qty_Sold')})) / ${daysInGran}, 2) as DRR,
                     round(SUM(toFloat64(t.${col('buy_box_neno_osa')})) / nullIf(SUM(toFloat64(t.${col('deno_osa')})), 0) * 100, 2) as Fillrate_Percentage,
@@ -878,7 +1009,8 @@ export const downloadReport = async (req, res) => {
                 FROM rb_pdp_olap t
                 ${sosJoin}
                 ${metroJoin}
-                ${whereClause.replace(/\b(Platform|Brand|Location|Category|DATE)\b/g, (match) => match === 'Category' ? col(catCol) : 't.' + col(match))}
+                ${availDoiJoin}
+                ${whereClauseT}
                 GROUP BY t.DATE, t.Platform, t.Brand, t.Location, t.${catCol}, t.Product${resellerGroupT}${webPidGroupInAvail}
                 ORDER BY t.DATE DESC
             `;
@@ -991,7 +1123,6 @@ export const downloadReport = async (req, res) => {
             let timeAgg = `toDate(t.DATE)`;
             let cteTimeAgg = `toDate(DATE)`;
             let cteMsDateAgg = `toDate(${msDateCol})`;
-            const granTime = req.query.granularityTime || "Daily";
             if (granTime === "Weekly") {
                 timeAgg = `toStartOfWeek(toDate(t.DATE))`;
                 cteTimeAgg = `toStartOfWeek(toDate(DATE))`;
@@ -1002,8 +1133,6 @@ export const downloadReport = async (req, res) => {
                 cteTimeAgg = `toStartOfMonth(toDate(DATE))`;
                 cteMsDateAgg = `toStartOfMonth(toDate(${msDateCol}))`;
             }
-
-            const daysInGran = granTime === "Monthly" ? 30.0 : (granTime === "Weekly" ? 7.0 : 1.0);
 
             // 2. Geography / Location Granularity handling
             let reqDimensions = req.query.dimensions ? req.query.dimensions.split(',') : ['Platform', 'Brand', 'City', 'Category', 'Product'];
@@ -1383,7 +1512,32 @@ export const downloadReport = async (req, res) => {
             const metroCol = hasLocationDarkstore ? `round(SUM(if(m.is_metro = 1, toFloat64(t.${col('neno_osa')}), 0)) / nullIf(SUM(if(m.is_metro = 1, toFloat64(t.${col('deno_osa')}), 0)), 0) * 100, 2) as Metro_City_Stock_Availability,` : `0 as Metro_City_Stock_Availability,`;
 
             // If sosCte is empty, we must ensure the CTE starts properly with WITH
-            const fullCte = (hasKwOlap ? sosCte : 'WITH ') + pricingCte + msCte + catSizeCte + pmCte;
+            const masterDoiDims = [];
+            if (hasPlatform) masterDoiDims.push({ key: 'Platform', expr: `t.${col('Platform')}` });
+            if (hasBrand) masterDoiDims.push({ key: 'Brand', expr: `t.${col('Brand')}` });
+            if (hasCity) masterDoiDims.push({ key: 'City', expr: `t.${col('Location')}` });
+            if (hasFormat) masterDoiDims.push({ key: 'Format', expr: `t.${catCol}` });
+            if (hasProduct) masterDoiDims.push({ key: 'Product', expr: `t.${col('Product')}` });
+            if (granSku.includes('SKU')) masterDoiDims.push({ key: 'Web_Pid', expr: `t.${col('Web_Pid')}` });
+            if (resellerCol) masterDoiDims.push({ key: 'Reseller_Name', expr: `t.${resellerCol}` });
+
+            const masterDoiBucket = granTime === 'Monthly'
+                ? 'toStartOfMonth(d)'
+                : (granTime === 'Weekly' ? 'toStartOfWeek(d)' : 'd');
+            const masterDoi = includeDoi ? buildDashboardDoiQueryParts({
+                col,
+                nonDateConditionsT,
+                startDate,
+                endDate,
+                isQcUser,
+                maxAllowedDate,
+                timeBucketExpr: masterDoiBucket,
+                outerTimeExpr: timeAgg,
+                dimensions: masterDoiDims,
+            }) : null;
+            const fullCte = (hasKwOlap ? sosCte : 'WITH ') + pricingCte + msCte + catSizeCte + pmCte + (masterDoi ? `, ${masterDoi.ctes}` : '');
+            const masterDoiJoin = masterDoi ? masterDoi.joinClause : '';
+            const masterDoiExpr = masterDoi ? masterDoi.doiExpr : '0';
 
             query = `
                 ${fullCte}
@@ -1397,7 +1551,7 @@ export const downloadReport = async (req, res) => {
 
                     -- Availability
                     round(SUM(toFloat64(t.${col('neno_osa')})) / nullIf(SUM(toFloat64(t.${col('deno_osa')})), 0) * 100, 2) as Stock_Availability,
-                    round(avg(toFloat64(t.${col('DIH')})), 2) as DOI,
+                    ${masterDoiExpr} as DOI,
                     round(avg(ifNull(toFloat64OrZero(toString(t.${col('listing_percent')})), 0)), 2) as Listing_Percentage,
 
                     -- PM (${!usePdpForPm ? 'from rb_pm_olap' : 'from rb_pdp_olap'})
@@ -1428,7 +1582,7 @@ export const downloadReport = async (req, res) => {
                     SUM(toFloat64(t.${col('Inventory')})) as SOH,
                     round(SUM(assumeNotNull(t.${col('Qty_Sold')})) / ${daysInGran}, 2) as DRR,
                     SUM(toFloat64(t.${col('MSL')})) as Target_Inventory,
-                    round(avg(toFloat64(t.${col('DIH')})), 2) as Days_Inventory_on_Hand,
+                    ${masterDoiExpr} as Days_Inventory_on_Hand,
 
                     -- Pricing
                     round(avg(toFloat64(t.${col('Selling_Price')})), 2) as Selling_Price,
@@ -1462,7 +1616,8 @@ export const downloadReport = async (req, res) => {
                 ${msJoin}
                 ${catSizeJoin}
                 ${pmJoin}
-                ${whereClause.replace(/\b(Platform|Brand|Location|Category|DATE)\b/g, (match) => match === 'Category' ? 't.' + catCol : 't.' + match)}
+                ${masterDoiJoin}
+                ${whereClauseT}
                 GROUP BY DATE${dimGroupStr}
                 ORDER BY DATE DESC
             `;
@@ -1649,18 +1804,39 @@ export const downloadReport = async (req, res) => {
                 ORDER BY DATE DESC
             `;
         } else if (reportType === "Inventory Analysis") {
+            const invDoiDims = [
+                { key: 'Platform', expr: `t.${col('Platform')}` },
+                { key: 'Brand', expr: `t.${col('Brand')}` },
+                { key: 'City', expr: `t.${col('Location')}` },
+                { key: 'Format', expr: `t.${catCol}` },
+                { key: 'Product', expr: `t.${col('Product')}` },
+                ...(resellerCol ? [{ key: 'Reseller_Name', expr: `t.${resellerCol}` }] : []),
+            ];
+            const invDoi = includeDoi ? buildDashboardDoiQueryParts({
+                col,
+                nonDateConditionsT,
+                startDate,
+                endDate,
+                isQcUser,
+                maxAllowedDate,
+                timeBucketExpr: 'd',
+                outerTimeExpr: `toDate(t.${col('DATE')})`,
+                dimensions: invDoiDims,
+            }) : null;
             query = `
+                ${invDoi ? `WITH ${invDoi.ctes}` : ''}
                 SELECT 
-                    ${col('DATE')} as DATE, ${col('Platform')} as Platform, ${col('Brand')} as Brand, ${col('Location')} as City, ${col(catCol)} as Format, ${col('Product')} as Product${resellerSelect},
-                    SUM(toFloat64(${col('Inventory')})) as Current_Inventory,
-                    SUM(toFloat64(${col('Inventory')})) as SOH,
-                    round(SUM(assumeNotNull(${col('Qty_Sold')})) / ${daysInGran}, 2) as DRR,
-                    SUM(toFloat64(${col('MSL')})) as Target_Inventory,
-                    round(SUM(toFloat64(${col('Inventory')})) / nullIf(SUM(toFloat64(${col('MSL')})), 0) * 100, 2) as Inventory_Health_Percentage,
-                    round(avg(toFloat64(${col('DIH')})), 2) as Days_Inventory_on_Hand
-                FROM rb_pdp_olap
-                ${whereClause.replace(/\b(Platform|Brand|Location|Category|DATE)\b/g, (match) => match === 'Category' ? col(catCol) : col(match))}
-                GROUP BY DATE, Platform, Brand, City, Format, Product${resellerGroup}
+                    t.${col('DATE')} as DATE, t.${col('Platform')} as Platform, t.${col('Brand')} as Brand, t.${col('Location')} as City, t.${catCol} as Format, t.${col('Product')} as Product${resellerSelectT},
+                    SUM(toFloat64(t.${col('Inventory')})) as Current_Inventory,
+                    SUM(toFloat64(t.${col('Inventory')})) as SOH,
+                    round(SUM(assumeNotNull(t.${col('Qty_Sold')})) / ${daysInGran}, 2) as DRR,
+                    SUM(toFloat64(t.${col('MSL')})) as Target_Inventory,
+                    round(SUM(toFloat64(t.${col('Inventory')})) / nullIf(SUM(toFloat64(t.${col('MSL')})), 0) * 100, 2) as Inventory_Health_Percentage,
+                    ${invDoi ? invDoi.doiExpr : '0'} as Days_Inventory_on_Hand
+                FROM rb_pdp_olap t
+                ${invDoi ? invDoi.joinClause : ''}
+                ${whereClauseT}
+                GROUP BY DATE, Platform, Brand, City, Format, Product${resellerCol ? ', Reseller_Name' : ''}
                 ORDER BY DATE DESC
             `;
         } else if (reportType === "Category RCA") {
@@ -1691,48 +1867,90 @@ export const downloadReport = async (req, res) => {
                 ORDER BY DATE DESC
             `;
         } else if (reportType === "Business Overview") {
+            const boDoiDims = [
+                { key: 'Platform', expr: `t.${col('Platform')}` },
+                { key: 'Brand', expr: `t.${col('Brand')}` },
+                { key: 'City', expr: `t.${col('Location')}` },
+                { key: 'Format', expr: `t.${catCol}` },
+                { key: 'Product', expr: `t.${col('Product')}` },
+                ...(resellerCol ? [{ key: 'Reseller_Name', expr: `t.${resellerCol}` }] : []),
+            ];
+            const boDoi = includeDoi ? buildDashboardDoiQueryParts({
+                col,
+                nonDateConditionsT,
+                startDate,
+                endDate,
+                isQcUser,
+                maxAllowedDate,
+                timeBucketExpr: 'd',
+                outerTimeExpr: `toDate(t.${col('DATE')})`,
+                dimensions: boDoiDims,
+            }) : null;
             query = `
+                ${boDoi ? `WITH ${boDoi.ctes}` : ''}
                 SELECT 
-                    ${col('DATE')} as DATE, ${col('Platform')} as Platform, ${col('Brand')} as Brand, ${col('Location')} as City, ${col(catCol)} as Format, ${col('Product')} as Product${resellerSelect},
+                    t.${col('DATE')} as DATE, t.${col('Platform')} as Platform, t.${col('Brand')} as Brand, t.${col('Location')} as City, t.${catCol} as Format, t.${col('Product')} as Product${resellerSelectT},
                     -- Core Metrics
-                    SUM(toFloat64(${col('Sales')})) as Offtake,
-                    SUM(assumeNotNull(${col('Qty_Sold')})) as Units_Sold,
-                    round(SUM(toFloat64(${col('neno_osa')})) / nullIf(SUM(toFloat64(${col('deno_osa')})), 0) * 100, 2) as Stock_Availability,
-                    round(avg(toFloat64(${col('DIH')})), 2) as DOI,
-                    round(avg(ifNull(toFloat64OrZero(toString(${col('listing_percent')})), 0)), 2) as listing_percentage,
-                    SUM(toFloat64(${col('Inventory')})) as SOH,
-                    round(SUM(assumeNotNull(${col('Qty_Sold')})) / ${daysInGran}, 2) as DRR,
+                    SUM(toFloat64(t.${col('Sales')})) as Offtake,
+                    SUM(assumeNotNull(t.${col('Qty_Sold')})) as Units_Sold,
+                    round(SUM(toFloat64(t.${col('neno_osa')})) / nullIf(SUM(toFloat64(t.${col('deno_osa')})), 0) * 100, 2) as Stock_Availability,
+                    ${boDoi ? boDoi.doiExpr : '0'} as DOI,
+                    round(avg(ifNull(toFloat64OrZero(toString(t.${col('listing_percent')})), 0)), 2) as listing_percentage,
+                    SUM(toFloat64(t.${col('Inventory')})) as SOH,
+                    round(SUM(assumeNotNull(t.${col('Qty_Sold')})) / ${daysInGran}, 2) as DRR,
                     
                     -- Performance Marketing Metrics
-                    SUM(toFloat64(${col('Ad_Sales')})) as Inorganic_Sales,
-                    SUM(toFloat64(${col('Ad_Spend')})) as Spend,
-                    round(SUM(toFloat64(${col('Ad_Sales')})) / nullIf(SUM(toFloat64(${col('Ad_Spend')})), 0), 2) as ROAS,
-                    round((SUM(toFloat64(${col('Ad_Quantity_sold')})) / nullIf(SUM(toFloat64(${col('Ad_Clicks')})), 0)) * 100, 2) as Conversion,
-                    round((SUM(toFloat64(${col('Ad_Spend')})) / nullIf(SUM(toFloat64(${col('Ad_Impressions')})), 0)) * 1000, 2) as CPM,
-                    round(SUM(toFloat64(${col('Ad_Spend')})) / nullIf(SUM(toFloat64(${col('Ad_Clicks')})), 0), 2) as CPC,
+                    SUM(toFloat64(t.${col('Ad_Sales')})) as Inorganic_Sales,
+                    SUM(toFloat64(t.${col('Ad_Spend')})) as Spend,
+                    round(SUM(toFloat64(t.${col('Ad_Sales')})) / nullIf(SUM(toFloat64(t.${col('Ad_Spend')})), 0), 2) as ROAS,
+                    round((SUM(toFloat64(t.${col('Ad_Quantity_sold')})) / nullIf(SUM(toFloat64(t.${col('Ad_Clicks')})), 0)) * 100, 2) as Conversion,
+                    round((SUM(toFloat64(t.${col('Ad_Spend')})) / nullIf(SUM(toFloat64(t.${col('Ad_Impressions')})), 0)) * 1000, 2) as CPM,
+                    round(SUM(toFloat64(t.${col('Ad_Spend')})) / nullIf(SUM(toFloat64(t.${col('Ad_Clicks')})), 0), 2) as CPC,
                     
                     -- Ad Spend over Sales
-                    round((SUM(toFloat64(${col('Ad_Spend')})) / nullIf(SUM(toFloat64(${col('Sales')})), 0)) * 100, 2) as BMI_Sales_Ratio,
+                    round((SUM(toFloat64(t.${col('Ad_Spend')})) / nullIf(SUM(toFloat64(t.${col('Sales')})), 0)) * 100, 2) as BMI_Sales_Ratio,
                     
                     -- Promo Metrics
-                    round(avg(toFloat64(${col('Discount')})), 2) as Promo_Percentage
-                FROM rb_pdp_olap
-                ${whereClause.replace(/\b(Platform|Brand|Location|Category|DATE)\b/g, (match) => match === 'Category' ? col(catCol) : col(match))}
-                GROUP BY DATE, Platform, Brand, Location, ${catCol}, Product${resellerGroup}
+                    round(avg(toFloat64(t.${col('Discount')})), 2) as Promo_Percentage
+                FROM rb_pdp_olap t
+                ${boDoi ? boDoi.joinClause : ''}
+                ${whereClauseT}
+                GROUP BY DATE, Platform, Brand, City, Format, Product${resellerCol ? ', Reseller_Name' : ''}
                 ORDER BY DATE DESC
             `;
         } else {
             // Default generic query for other report types (Category RCA, Portfolio, Play it You)
+            const defDoiDims = [
+                { key: 'Platform', expr: `t.${col('Platform')}` },
+                { key: 'Brand', expr: `t.${col('Brand')}` },
+                { key: 'City', expr: `t.${col('Location')}` },
+                { key: 'Format', expr: `t.${catCol}` },
+                { key: 'Product', expr: `t.${col('Product')}` },
+                ...(resellerCol ? [{ key: 'Reseller_Name', expr: `t.${resellerCol}` }] : []),
+            ];
+            const defDoi = includeDoi ? buildDashboardDoiQueryParts({
+                col,
+                nonDateConditionsT,
+                startDate,
+                endDate,
+                isQcUser,
+                maxAllowedDate,
+                timeBucketExpr: 'd',
+                outerTimeExpr: `toDate(t.${col('DATE')})`,
+                dimensions: defDoiDims,
+            }) : null;
             query = `
+                ${defDoi ? `WITH ${defDoi.ctes}` : ''}
                 SELECT 
-                    ${col('DATE')} as DATE, ${col('Platform')} as Platform, ${col('Brand')} as Brand, ${col('Location')} as City, ${col(catCol)} as Format, ${col('Product')} as Product${resellerSelect},
-                    SUM(toFloat64(${col('Sales')})) as Sales,
-                    SUM(assumeNotNull(${col('Qty_Sold')})) as Qty,
-                    round(SUM(toFloat64(${col('neno_osa')})) / nullIf(SUM(toFloat64(${col('deno_osa')})), 0) * 100, 2) as OSA,
-                    round(avg(toFloat64(${col('DIH')})), 2) as DOI
-                FROM rb_pdp_olap
-                ${whereClause.replace(/\bCategory\b/g, catCol)}
-                GROUP BY DATE, Platform, Brand, Location, ${catCol}, Product${resellerGroup}
+                    t.${col('DATE')} as DATE, t.${col('Platform')} as Platform, t.${col('Brand')} as Brand, t.${col('Location')} as City, t.${catCol} as Format, t.${col('Product')} as Product${resellerSelectT},
+                    SUM(toFloat64(t.${col('Sales')})) as Sales,
+                    SUM(assumeNotNull(t.${col('Qty_Sold')})) as Qty,
+                    round(SUM(toFloat64(t.${col('neno_osa')})) / nullIf(SUM(toFloat64(t.${col('deno_osa')})), 0) * 100, 2) as OSA,
+                    ${defDoi ? defDoi.doiExpr : '0'} as DOI
+                FROM rb_pdp_olap t
+                ${defDoi ? defDoi.joinClause : ''}
+                ${whereClauseT}
+                GROUP BY DATE, Platform, Brand, City, Format, Product${resellerCol ? ', Reseller_Name' : ''}
                 ORDER BY DATE DESC
             `;
         }
