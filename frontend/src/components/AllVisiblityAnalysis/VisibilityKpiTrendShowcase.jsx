@@ -1,7 +1,6 @@
 import React, { useMemo, useState, useEffect, useContext, createContext } from "react";
 import axiosInstance from "../../api/axiosInstance";
 import { FilterContext } from "../../utils/FilterContext";
-import { isPrestigeAccount } from "../../utils/tenantConfig";
 import PaginationFooter from "../CommonLayout/PaginationFooter";
 import {
   Filter,
@@ -920,7 +919,7 @@ const TrendView = ({ mode, filters, city, onBackToTable, onSwitchToKpi, competit
 
   const activeKpiKeys = useMemo(() => {
     const keys = [...BASE_KPI_KEYS];
-    if (!hasKeywordFilter && !isPrestigeAccount()) {
+    if (!hasKeywordFilter) {
       keys.push(...OFFTAKE_KPI_KEYS);
     }
     keys.push({ ...SEARCH_RANK_KPI_KEY, disabled: !hasKeywordFilter });
@@ -2291,6 +2290,8 @@ export const VisibilityKpiTrendShowcase = ({ competitionData = { brands: [], sku
         open={isCrossPlatformOpen}
         onClose={() => setIsCrossPlatformOpen(false)}
         initialLevel={tab === 'sku' ? 'sku' : 'brand'}
+        enableSubCategoryFilter={true}
+        initialFilters={{ categories: filters?.categories || filters?.formats || [] }}
         kpiColumns={VISIBILITY_KPI_COLUMNS}
       />
     </div>

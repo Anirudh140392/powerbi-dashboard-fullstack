@@ -314,6 +314,20 @@ const shouldSendBasedOnFrequency = (lastSentDateStr, alertFrequency) => {
         }
     }
 
+    if (freqLower.includes('twice a month') || freqLower.includes('bi-monthly') || freqLower.includes('bimonthly') || freqLower.includes('15 day')) {
+        const biMonthlyMs = 15 * 24 * 60 * 60 * 1000;
+        const daysPassed = (diffMs / (24 * 60 * 60 * 1000)).toFixed(1);
+        if (diffMs >= biMonthlyMs) {
+            return { allowed: true, reason: `Twice a Month frequency met (${daysPassed} days passed)` };
+        } else {
+            const daysRemaining = ((biMonthlyMs - diffMs) / (24 * 60 * 60 * 1000)).toFixed(1);
+            return {
+                allowed: false,
+                reason: `Frequency is Twice a Month (every 15 days). Only ${daysPassed} days passed since last dispatch (${lastSentDateStr} IST). Waiting ${daysRemaining} more days.`
+            };
+        }
+    }
+
     if (freqLower.includes('weekly') || freqLower.includes('week')) {
         const oneWeekMs = 7 * 24 * 60 * 60 * 1000;
         if (diffMs >= oneWeekMs) {
@@ -665,7 +679,9 @@ export const runEmailAlertsJob = async (targetAlertId = null) => {
             const pdpFilterClause = buildPdpFilterClause(alert.platforms, alert.brands);
             const pmFilterClause = buildPmFilterClause(alert.platforms, alert.brands);
             const kwFilterClause = buildKwFilterClause(alert.platforms, alert.brands);
-            const threshold = parseFloat(alert.threshold_value) || 85;
+            const threshold = (alert.threshold_value !== undefined && alert.threshold_value !== null && Number(alert.threshold_value) > 0)
+                ? parseFloat(alert.threshold_value)
+                : (alertType === 'npd_pareto_rating_alert' ? 3.5 : 85);
 
             let isTriggered = false;
             let metricDetails = {};
@@ -1883,6 +1899,269 @@ export const runEmailAlertsJob = async (targetAlertId = null) => {
                         conditionText: 'Manual / Scheduled WhatsApp Test Trigger',
                     };
                 }
+                // Rule 9: NPD Alert (Pareto Status) — Prestige Only (rb_review_olap / rb_reviews_olap rating column)
+                else if (alertType === 'npd_pareto_rating_alert') {
+                    if (!dbName || !dbName.toLowerCase().includes('prestige')) {
+                        console.log(`[AlertCron] Rule "${alert.alert_name}" (npd_pareto_rating_alert) is restricted to Prestige only. Skipping for ${dbName}.`);
+                        continue;
+                    }
+
+                    isDynamicAlert = true;
+                    const ratingThreshold = parseFloat(alert.threshold_value) > 0 ? parseFloat(alert.threshold_value) : 3.5;
+
+                    // Resolve review table dynamically: check rb_review_olap first, fallback to rb_reviews_olap
+                    let reviewTable = 'rb_review_olap';
+                    try {
+                        const chkRev = await queryAdminDB(`EXISTS TABLE \`${dbName}\`.rb_review_olap`);
+                        const hasReview = chkRev?.[0]?.result == 1;
+                        if (!hasReview) {
+                            const chkRevs = await queryAdminDB(`EXISTS TABLE \`${dbName}\`.rb_reviews_olap`);
+                            if (chkRevs?.[0]?.result == 1) {
+                                reviewTable = 'rb_reviews_olap';
+                            }
+                        }
+                    } catch (_) {
+                        reviewTable = 'rb_reviews_olap';
+                    }
+
+                    // Check optional pareto lookup tables (pareto_webpid_map_3011 & products)
+                    let hasParetoMap = false;
+                    let hasProducts = false;
+                    try {
+                        const [chkMap, chkProd] = await Promise.all([
+                            queryAdminDB(`EXISTS TABLE \`${dbName}\`.pareto_webpid_map_3011`),
+                            queryAdminDB(`EXISTS TABLE \`${dbName}\`.products`)
+                        ]);
+                        hasParetoMap = chkMap?.[0]?.result == 1;
+                        hasProducts = chkProd?.[0]?.result == 1;
+                    } catch (_) {}
+
+                    const revConds = [];
+                    if (Array.isArray(alert.platforms) && alert.platforms.length > 0) {
+                        const filteredPlats = alert.platforms.filter(p => p && p !== 'All Platforms');
+                        if (filteredPlats.length > 0) {
+                            revConds.push(`lower(r.platform) IN (${filteredPlats.map(p => `'${p.trim().toLowerCase().replace(/'/g, "\\'")}'`).join(',')})`);
+                        }
+                    }
+                    if (Array.isArray(alert.brands) && alert.brands.length > 0) {
+                        const filteredBrands = alert.brands.filter(b => b && b !== 'All Brands');
+                        if (filteredBrands.length > 0) {
+                            revConds.push(`lower(r.brand) IN (${filteredBrands.map(b => `'${b.trim().toLowerCase().replace(/'/g, "\\'")}'`).join(',')})`);
+                        }
+                    }
+                    const revFilterClause = revConds.length > 0 ? ' AND ' + revConds.join(' AND ') : '';
+                    const pmPlatFilterClause = revConds.length > 0 ? ' AND ' + revConds.map(c => c.replace(/r\./g, '')).join(' AND ') : '';
+
+                    const paretoCoalesceParts = [`nullIf(trim(r.pareto_status), '')`];
+                    let paretoJoinClause = '';
+                    if (hasParetoMap) {
+                        paretoJoinClause += ` ANY LEFT JOIN \`${dbName}\`.pareto_webpid_map_3011 mp ON r.web_pid = mp.web_pid`;
+                        paretoCoalesceParts.push(`nullIf(trim(mp.pareto_status), '')`);
+                    }
+                    if (hasProducts) {
+                        paretoJoinClause += ` LEFT JOIN (SELECT product_external_id, pareto_status FROM \`${dbName}\`.products WHERE pareto_status IS NOT NULL AND trim(pareto_status) != '' LIMIT 1 BY product_external_id) pr ON r.web_pid = pr.product_external_id`;
+                        paretoCoalesceParts.push(`nullIf(trim(pr.pareto_status), '')`);
+                    }
+                    paretoCoalesceParts.push(`'Non-Pareto'`);
+                    const resolvedParetoExpr = `coalesce(${paretoCoalesceParts.join(', ')})`;
+
+                    const ratingQuery = `
+                        WITH plat_max AS (
+                            SELECT
+                                lower(platform) AS plat_key,
+                                max(toDate(review_date)) AS max_d
+                            FROM \`${dbName}\`.\`${reviewTable}\`
+                            WHERE review_date IS NOT NULL
+                              AND toDate(review_date) > '2000-01-01'
+                              AND coalesce(is_competitor, 0) = 0
+                              AND rating IS NOT NULL
+                              ${pmPlatFilterClause}
+                            GROUP BY plat_key
+                        ),
+                        sku_weekly AS (
+                            SELECT
+                                r.platform AS platform,
+                                r.web_pid AS web_pid,
+                                any(r.product_name) AS product_name,
+                                any(r.brand) AS brand,
+                                any(${resolvedParetoExpr}) AS pareto_status,
+                                pm.max_d AS cw_end,
+                                pm.max_d - 6 AS cw_start,
+                                pm.max_d - 7 AS pw_end,
+                                pm.max_d - 13 AS pw_start,
+                                countIf(toDate(r.review_date) >= pm.max_d - 6 AND toDate(r.review_date) <= pm.max_d) AS cw_cnt,
+                                countIf(toDate(r.review_date) >= pm.max_d - 13 AND toDate(r.review_date) <= pm.max_d - 7) AS pw_cnt,
+                                round(avgIf(toFloat64OrZero(toString(r.rating)), toDate(r.review_date) >= pm.max_d - 6 AND toDate(r.review_date) <= pm.max_d), 2) AS cw_rating,
+                                round(avgIf(toFloat64OrZero(toString(r.rating)), toDate(r.review_date) >= pm.max_d - 13 AND toDate(r.review_date) <= pm.max_d - 7), 2) AS pw_rating
+                            FROM \`${dbName}\`.\`${reviewTable}\` r
+                            INNER JOIN plat_max pm ON lower(r.platform) = pm.plat_key
+                            ${paretoJoinClause}
+                            WHERE coalesce(r.is_competitor, 0) = 0
+                              AND r.rating IS NOT NULL
+                              AND r.review_date IS NOT NULL
+                              AND toDate(r.review_date) >= pm.max_d - 13
+                              ${revFilterClause}
+                            GROUP BY r.platform, r.web_pid, pm.max_d
+                        )
+                        SELECT
+                            platform,
+                            web_pid,
+                            product_name,
+                            brand,
+                            pareto_status,
+                            toString(cw_start) AS cw_start,
+                            toString(cw_end) AS cw_end,
+                            toString(pw_start) AS pw_start,
+                            toString(pw_end) AS pw_end,
+                            cw_cnt,
+                            pw_cnt,
+                            cw_rating,
+                            pw_rating,
+                            if(pw_cnt > 0, round(cw_rating - pw_rating, 2), NULL) AS delta
+                        FROM sku_weekly
+                        WHERE (cw_cnt > 0 AND cw_rating < ${ratingThreshold})
+                           OR (cw_cnt > 0 AND pw_cnt > 0 AND cw_rating < pw_rating)
+                        ORDER BY
+                            CASE
+                                WHEN pareto_status = 'NPD' THEN 1
+                                WHEN pareto_status = 'Pareto' THEN 2
+                                ELSE 3
+                            END ASC,
+                            cw_rating ASC
+                    `;
+
+                    const aggRatingQuery = `
+                        WITH plat_max AS (
+                            SELECT
+                                lower(platform) AS plat_key,
+                                max(toDate(review_date)) AS max_d
+                            FROM \`${dbName}\`.\`${reviewTable}\`
+                            WHERE review_date IS NOT NULL
+                              AND toDate(review_date) > '2000-01-01'
+                              AND coalesce(is_competitor, 0) = 0
+                              AND rating IS NOT NULL
+                              ${pmPlatFilterClause}
+                            GROUP BY plat_key
+                        )
+                        SELECT
+                            round(avgIf(toFloat64OrZero(toString(r.rating)), toDate(r.review_date) >= pm.max_d - 6 AND toDate(r.review_date) <= pm.max_d), 2) AS overall_cw_rating,
+                            round(avgIf(toFloat64OrZero(toString(r.rating)), toDate(r.review_date) >= pm.max_d - 13 AND toDate(r.review_date) <= pm.max_d - 7), 2) AS overall_pw_rating,
+                            toString(min(pm.max_d - 6)) AS min_cw_start,
+                            toString(max(pm.max_d)) AS max_cw_end,
+                            toString(min(pm.max_d - 13)) AS min_pw_start,
+                            toString(max(pm.max_d - 7)) AS max_pw_end
+                        FROM \`${dbName}\`.\`${reviewTable}\` r
+                        INNER JOIN plat_max pm ON lower(r.platform) = pm.plat_key
+                        WHERE coalesce(r.is_competitor, 0) = 0
+                          AND r.rating IS NOT NULL
+                          AND r.review_date IS NOT NULL
+                          AND toDate(r.review_date) >= pm.max_d - 13
+                          ${revFilterClause}
+                    `;
+
+                    const [ratingRows, aggRows] = await Promise.all([
+                        queryAdminDB(ratingQuery),
+                        queryAdminDB(aggRatingQuery)
+                    ]);
+
+                    isTriggered = ratingRows.length > 0;
+
+                    const overallCwRating = parseFloat(aggRows[0]?.overall_cw_rating) || 0;
+                    const overallPwRating = parseFloat(aggRows[0]?.overall_pw_rating) || 0;
+                    const aggDelta = overallPwRating > 0 ? (overallCwRating - overallPwRating) : 0;
+
+                    const paretoSortRank = (st) => {
+                        const s = String(st || '').toLowerCase();
+                        if (s === 'npd') return 1;
+                        if (s === 'pareto') return 2;
+                        return 3;
+                    };
+
+                    const platLabel = getPlatformLabel(alert.platforms);
+                    const platPrefix = platLabel ? `${platLabel} ` : '';
+
+                    metricDetails = {
+                        ruleType: 'NPD Alert (Pareto Status)',
+                        calculatedOSA: `${overallCwRating.toFixed(2)} ★`,
+                        aggDelta: `${aggDelta >= 0 ? '+' : ''}${aggDelta.toFixed(2)} ★`,
+                        thresholdDisplay: `${ratingThreshold} ★`,
+                        comparisonLabel: 'Bi-Monthly Rating Snapshot (rb_review_olap)',
+                        conditionText: `${platPrefix}Rating < ${ratingThreshold} or dropped vs Previous Week (${ratingRows.length} SKU alerts)`,
+                        customDateRange: {
+                            cwStart: aggRows[0]?.min_cw_start || '',
+                            cwEnd: aggRows[0]?.max_cw_end || '',
+                            pwStart: aggRows[0]?.min_pw_start || '',
+                            pwEnd: aggRows[0]?.max_pw_end || ''
+                        }
+                    };
+
+                    if (isTriggered) {
+                        const platforms = [...new Set(ratingRows.map(r => r.platform).filter(Boolean))];
+                        dynamicEmailData = platforms.map(plat => {
+                            const platRows = ratingRows.filter(r => r.platform === plat);
+
+                            const lowRatingItems = platRows
+                                .filter(r => Number(r.cw_cnt) > 0 && parseFloat(r.cw_rating) < ratingThreshold)
+                                .sort((a, b) => {
+                                    const rankDiff = paretoSortRank(a.pareto_status) - paretoSortRank(b.pareto_status);
+                                    if (rankDiff !== 0) return rankDiff;
+                                    return parseFloat(a.cw_rating) - parseFloat(b.cw_rating);
+                                })
+                                .slice(0, 25);
+
+                            const droppedItems = platRows
+                                .filter(r => Number(r.cw_cnt) > 0 && Number(r.pw_cnt) > 0 && parseFloat(r.cw_rating) < parseFloat(r.pw_rating))
+                                .sort((a, b) => {
+                                    const rankDiff = paretoSortRank(a.pareto_status) - paretoSortRank(b.pareto_status);
+                                    if (rankDiff !== 0) return rankDiff;
+                                    return parseFloat(a.delta) - parseFloat(b.delta);
+                                })
+                                .slice(0, 25);
+
+                            const tables = [];
+                            if (lowRatingItems.length > 0) {
+                                tables.push({
+                                    tableName: `Ratings Below ${ratingThreshold} (Current Week)`,
+                                    headers: ['Product Name', 'Web PID', 'Pareto Status', 'CW Rating', 'PW Rating', 'Delta', 'Reviews (CW)'],
+                                    rows: lowRatingItems.map(item => [
+                                        item.product_name || 'Unknown',
+                                        item.web_pid || '-',
+                                        item.pareto_status || 'Non-Pareto',
+                                        item.cw_rating != null ? `${parseFloat(item.cw_rating).toFixed(2)}` : 'N/A',
+                                        (Number(item.pw_cnt) > 0 && item.pw_rating != null) ? `${parseFloat(item.pw_rating).toFixed(2)}` : 'N/A',
+                                        (item.delta !== null && item.delta !== undefined) ? `${parseFloat(item.delta) >= 0 ? '+' : ''}${parseFloat(item.delta).toFixed(2)}` : 'N/A',
+                                        String(item.cw_cnt || 0)
+                                    ])
+                                });
+                            }
+
+                            if (droppedItems.length > 0) {
+                                tables.push({
+                                    tableName: 'Rating Dropped (Current Week vs Previous Week)',
+                                    headers: ['Product Name', 'Web PID', 'Pareto Status', 'CW Rating', 'PW Rating', 'Delta', 'Reviews (CW/PW)'],
+                                    rows: droppedItems.map(item => [
+                                        item.product_name || 'Unknown',
+                                        item.web_pid || '-',
+                                        item.pareto_status || 'Non-Pareto',
+                                        item.cw_rating != null ? `${parseFloat(item.cw_rating).toFixed(2)}` : 'N/A',
+                                        item.pw_rating != null ? `${parseFloat(item.pw_rating).toFixed(2)}` : 'N/A',
+                                        item.delta != null ? `${parseFloat(item.delta) >= 0 ? '+' : ''}${parseFloat(item.delta).toFixed(2)}` : 'N/A',
+                                        `${item.cw_cnt || 0} / ${item.pw_cnt || 0}`
+                                    ])
+                                });
+                            }
+
+                            return {
+                                platformName: plat,
+                                tables
+                            };
+                        }).filter(p => p.tables && p.tables.length > 0);
+
+                        if (dynamicEmailData.length === 0) {
+                            isTriggered = false;
+                        }
+                    }
+                }
                 // Fallback default (OSA Check)
                 else {
                     const pdpQuery = `
@@ -1926,48 +2205,50 @@ export const runEmailAlertsJob = async (targetAlertId = null) => {
                         ? alert.platforms.filter(p => p && p !== 'All Platforms')
                         : [];
 
-                    // Fetch aggregate OSA for header metrics
+                    // Fetch aggregate OSA & platform data only for non-dynamic OSA rules
                     let aggregateOsa = { currentOsa: 0, previousOsa: 0, delta: 0 };
-                    try {
-                        aggregateOsa = await getAggregateOsa(
-                            dbName, alert.platforms, alert.brands,
-                            dateRanges.currentStart, dateRanges.currentEnd,
-                            dateRanges.prevStart, dateRanges.prevEnd
-                        );
-                    } catch (aggErr) {
-                        console.warn(`[AlertCron] Could not fetch aggregate OSA for "${alert.alert_name}":`, aggErr.message);
-                    }
-
-                    // Fetch per-platform brand OSA + impacted SKUs
                     const platformData = [];
-                    for (const plat of (alertPlatforms.length > 0 ? alertPlatforms : [''])) {
-                        let brands = [];
-                        let skus = [];
+                    if (!isDynamicAlert) {
                         try {
-                            if (plat) {
-                                brands = await getBrandOsaByPlatform(
-                                    dbName, plat, alert.brands,
-                                    dateRanges.currentStart, dateRanges.currentEnd,
-                                    dateRanges.prevStart, dateRanges.prevEnd,
-                                    alert.threshold_value
-                                );
-                                skus = await getImpactedSkus(
-                                    dbName, plat, alert.brands,
-                                    dateRanges.currentStart, dateRanges.currentEnd,
-                                    dateRanges.prevStart, dateRanges.prevEnd,
-                                    3,
-                                    alert.threshold_value
-                                );
-                                console.log(`[AlertCron] ${plat}: ${brands.length} brands, ${skus.length} impacted SKUs returned (threshold=${alert.threshold_value})`);
-                            }
-                        } catch (pdErr) {
-                            console.warn(`[AlertCron] Could not fetch platform data for ${plat} on ${dbName}:`, pdErr.message);
+                            aggregateOsa = await getAggregateOsa(
+                                dbName, alert.platforms, alert.brands,
+                                dateRanges.currentStart, dateRanges.currentEnd,
+                                dateRanges.prevStart, dateRanges.prevEnd
+                            );
+                        } catch (aggErr) {
+                            console.warn(`[AlertCron] Could not fetch aggregate OSA for "${alert.alert_name}":`, aggErr.message);
                         }
-                        platformData.push({
-                            platform: plat || 'All Platforms',
-                            brands,
-                            skus,
-                        });
+
+                        // Fetch per-platform brand OSA + impacted SKUs
+                        for (const plat of (alertPlatforms.length > 0 ? alertPlatforms : [''])) {
+                            let brands = [];
+                            let skus = [];
+                            try {
+                                if (plat) {
+                                    brands = await getBrandOsaByPlatform(
+                                        dbName, plat, alert.brands,
+                                        dateRanges.currentStart, dateRanges.currentEnd,
+                                        dateRanges.prevStart, dateRanges.prevEnd,
+                                        alert.threshold_value
+                                    );
+                                    skus = await getImpactedSkus(
+                                        dbName, plat, alert.brands,
+                                        dateRanges.currentStart, dateRanges.currentEnd,
+                                        dateRanges.prevStart, dateRanges.prevEnd,
+                                        3,
+                                        alert.threshold_value
+                                    );
+                                    console.log(`[AlertCron] ${plat}: ${brands.length} brands, ${skus.length} impacted SKUs returned (threshold=${alert.threshold_value})`);
+                                }
+                            } catch (pdErr) {
+                                console.warn(`[AlertCron] Could not fetch platform data for ${plat} on ${dbName}:`, pdErr.message);
+                            }
+                            platformData.push({
+                                platform: plat || 'All Platforms',
+                                brands,
+                                skus,
+                            });
+                        }
                     }
 
                     // 1. Email Alert Dispatch
@@ -2017,7 +2298,12 @@ export const runEmailAlertsJob = async (targetAlertId = null) => {
                                 let finalL4wStart = dateRanges.prevStart;
                                 let finalL4wEnd = dateRanges.prevEnd;
 
-                                if (isDynamicAlert) {
+                                if (metricDetails.customDateRange && metricDetails.customDateRange.cwStart) {
+                                    finalCwStart = metricDetails.customDateRange.cwStart;
+                                    finalCwEnd = metricDetails.customDateRange.cwEnd;
+                                    finalL4wStart = metricDetails.customDateRange.pwStart;
+                                    finalL4wEnd = metricDetails.customDateRange.pwEnd;
+                                } else if (isDynamicAlert) {
                                     const platForDate = alertPlatforms.length > 0 ? alertPlatforms[0] : '';
                                     const tableName = alert.alert_type === 'keyword_delta_sos' ? 'rb_kw_olap' : 'rb_pdp_olap';
                                     const isRolling = alert.alert_type.endsWith('_weekly');
@@ -2039,13 +2325,14 @@ export const runEmailAlertsJob = async (targetAlertId = null) => {
                                     currentMetricValue: isDynamicAlert ? metricDetails.calculatedOSA : (aggregateOsa.currentOsa ? `${aggregateOsa.currentOsa}%` : 'N/A'),
                                     metricDelta: isDynamicAlert ? (metricDetails.aggDelta !== undefined ? metricDetails.aggDelta : aggregateOsa.delta) : aggregateOsa.delta,
                                     operator: isDynamicAlert ? (formatOperatorSymbol(alert.conditional_operator) || '<=') : alertOpSym,
-                                    threshold: (alert.alert_type && (alert.alert_type.includes('selling_price') || alert.alert_type.includes('price'))) ? ` ${currency}${threshold}` : threshold,
+                                    threshold: metricDetails.thresholdDisplay || ((alert.alert_type && (alert.alert_type.includes('selling_price') || alert.alert_type.includes('price'))) ? ` ${currency}${threshold}` : threshold),
                                     platformData: finalDynamicEmailData,
                                     cwStart: finalCwStart,
                                     cwEnd: finalCwEnd,
                                     l4wStart: finalL4wStart,
                                     l4wEnd: finalL4wEnd,
                                     isDynamicAlert: isDynamicAlert,
+                                    comparisonLabel: metricDetails.comparisonLabel || '',
                                 });
 
                                 const fromEmail = process.env.SMTP_USER || process.env.ALERT_EMAIL || process.env.Alert_email || 'business@trailytics.com';
@@ -2055,7 +2342,9 @@ export const runEmailAlertsJob = async (targetAlertId = null) => {
                                         fromName: 'Trailytics Alerts',
                                         recipientEmailsStr: sendEmail,
                                         subject: `🚨 ALERT TRIGGERED: ${alert.alert_name} [${new Date().toLocaleTimeString()}]`,
-                                        text: `Hi,\n\nAn intelligent alert rule has been triggered for your dashboard.\n\nAlert: ${alert.alert_name}\nDatabase: ${dbName}\nSeverity: ${alert.severity_level || 'Warning'}\nPlatforms: ${alert.platforms.join(', ') || 'All'}\nBrands: ${alert.brands.join(', ') || 'All'}\nCondition: ${metricDetails.conditionText}\nCurrent OSA: ${aggregateOsa.currentOsa}%\nPrevious OSA: ${aggregateOsa.previousOsa}%\n\nBest regards,\nTrailytics Team`,
+                                        text: alertType === 'npd_pareto_rating_alert'
+                                            ? `Hi,\n\nYour bi-monthly NPD Alert (Pareto Status) report for ${companyDisplayName} is ready.\n\nAlert: ${alert.alert_name}\nDatabase: ${dbName}\nSeverity: ${alert.severity_level || 'High / Warning'}\nPlatforms: ${alert.platforms.join(', ') || 'All'}\nCondition: ${metricDetails.conditionText}\nCurrent Avg Rating: ${metricDetails.calculatedOSA}\n\nBest regards,\nTrailytics Team`
+                                            : `Hi,\n\nAn intelligent alert rule has been triggered for your dashboard.\n\nAlert: ${alert.alert_name}\nDatabase: ${dbName}\nSeverity: ${alert.severity_level || 'Warning'}\nPlatforms: ${alert.platforms.join(', ') || 'All'}\nBrands: ${alert.brands.join(', ') || 'All'}\nCondition: ${metricDetails.conditionText}\nCurrent OSA: ${aggregateOsa.currentOsa}%\nPrevious OSA: ${aggregateOsa.previousOsa}%\n\nBest regards,\nTrailytics Team`,
                                         html: emailHtml,
                                     });
 
@@ -2080,8 +2369,8 @@ export const runEmailAlertsJob = async (targetAlertId = null) => {
                         }
                     }
 
-                    // 2. WhatsApp Alert Dispatch
-                    const targetWhatsappNo = (whatsappNo || process.env.Whatsapp_Number || process.env.WHATSAPP_NUMBER || '8766258384').trim();
+                    // 2. WhatsApp Alert Dispatch (skip for email-only NPD Pareto alert unless explicit whatsappNo provided)
+                    const targetWhatsappNo = (whatsappNo || (alertType === 'npd_pareto_rating_alert' ? '' : (process.env.Whatsapp_Number || process.env.WHATSAPP_NUMBER || '8766258384'))).trim();
                     if (targetWhatsappNo) {
                         const whatsappFreqCheck = shouldSendBasedOnFrequency(alert.last_whatsapp_msg_sent, alert.alert_frequency);
                         if (whatsappFreqCheck.allowed) {

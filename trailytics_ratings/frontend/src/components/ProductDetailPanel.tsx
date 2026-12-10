@@ -58,11 +58,20 @@ interface SubcategoryData {
 }
 
 import type { ProductHealthItem } from '../hooks/useRatingsAPI';
+import {
+    getHealthTrendBadgeClasses,
+    getPeriodBounds,
+    parseReviewDateUtcMs,
+    resolveTrendSummary,
+} from '../utils/trendUtils';
 const ProductDetailPanel: React.FC<ProductDetailPanelProps> = ({
     productName,
     reviews,
     onClose,
-    productHealthInfo
+    productHealthInfo,
+    trendPeriodMonths = 6,
+    dateFrom,
+    dateTo
 }) => {
     const [showReviewTimeline, setShowReviewTimeline] = useState(false);
     const [productSortBy, setProductSortBy] = useState<'mentions' | 'negRate' | 'rating'>('mentions');
@@ -138,43 +147,26 @@ const ProductDetailPanel: React.FC<ProductDetailPanelProps> = ({
         };
     }, [relevantReviews, productHealthInfo]);
 
+    const periodBounds = useMemo(
+        () => getPeriodBounds(trendPeriodMonths, dateFrom, dateTo),
+        [trendPeriodMonths, dateFrom, dateTo]
+    );
+
     // Trend direction
-    const trendDirection = useMemo(() => {
+    const trendSummary = useMemo(() => {
         if (productHealthInfo && productHealthInfo.trend) {
-            return productHealthInfo.trend;
+            return { direction: productHealthInfo.trend };
         }
+        return resolveTrendSummary(relevantReviews, periodBounds);
+    }, [relevantReviews, productHealthInfo, periodBounds]);
 
-        const now = new Date();
-        const sixMonthsAgo = new Date(now);
-        sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-        const twelveMonthsAgo = new Date(now);
-        twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
-
-        const recent = relevantReviews.filter(r => new Date(r.date) >= sixMonthsAgo);
-        const older = relevantReviews.filter(r => {
-            const d = new Date(r.date);
-            return d >= twelveMonthsAgo && d < sixMonthsAgo;
-        });
-
-        if (recent.length < 5 || older.length < 5) return 'stable';
-
-        const recentNeg = recent.filter(r => r.sentiment?.toUpperCase() === 'NEGATIVE').length / recent.length;
-        const olderNeg = older.filter(r => r.sentiment?.toUpperCase() === 'NEGATIVE').length / older.length;
-
-        if (recentNeg > olderNeg + 0.1) return 'declining';
-        if (recentNeg < olderNeg - 0.1) return 'improving';
-        return 'stable';
-    }, [relevantReviews, productHealthInfo]);
+    const trendDirection = trendSummary.direction;
 
     // =========================================================================
     // PRODUCT SKU BREAKDOWN — Primary analysis
     // =========================================================================
     const productSkuData = useMemo((): ProductSKU[] => {
         if (relevantReviews.length === 0) return [];
-
-        const now = new Date();
-        const sixMonthsAgo = new Date(now);
-        sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
 
         const productMap: Record<string, {
             total: number;
@@ -208,11 +200,11 @@ const ProductDetailPanel: React.FC<ProductDetailPanelProps> = ({
             entry.negative++;
             entry.ratingSum += r.rating || 3;
 
-            const reviewDate = new Date(r.date);
-            if (reviewDate >= sixMonthsAgo) {
+            const reviewDateMs = r.date ? parseReviewDateUtcMs(r.date) : NaN;
+            if (reviewDateMs >= periodBounds.recentStartMs && reviewDateMs <= periodBounds.recentEndMs) {
                 entry.recentTotal++;
                 entry.recentNeg++;
-            } else {
+            } else if (reviewDateMs >= periodBounds.priorStartMs && reviewDateMs < periodBounds.recentStartMs) {
                 entry.olderTotal++;
                 entry.olderNeg++;
             }
@@ -265,7 +257,7 @@ const ProductDetailPanel: React.FC<ProductDetailPanelProps> = ({
                 return productSortDir === 'desc' ? bVal - aVal : aVal - bVal;
             })
             .slice(0, 20);
-    }, [relevantReviews, productSortBy, productSortDir]);
+    }, [relevantReviews, periodBounds, productSortBy, productSortDir]);
 
     // =========================================================================
     // SUBCATEGORY BREAKDOWN
@@ -428,7 +420,7 @@ const ProductDetailPanel: React.FC<ProductDetailPanelProps> = ({
                                             <Target className="text-indigo-500" size={14} />
                                             <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">Health Score</span>
                                         </div>
-                                        <div className="text-[10px] font-semibold text-indigo-500/80 dark:text-indigo-400/80 bg-indigo-100/50 dark:bg-indigo-900/30 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                        <div className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 ${getHealthTrendBadgeClasses(trendDirection)}`}>
                                             {trendDirection === 'improving' && <><TrendingUp size={10} /> Improving</>}
                                             {trendDirection === 'declining' && <><TrendingDown size={10} /> Declining</>}
                                             {trendDirection === 'stable' && 'Stable'}

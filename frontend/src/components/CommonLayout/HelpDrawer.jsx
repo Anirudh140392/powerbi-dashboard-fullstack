@@ -1353,7 +1353,7 @@ const HelpDrawer = ({ userDbName }) => {
     switch (activeMenu) {
       case "India Overview":
         return activeDbName.includes("prestige")
-          ? indiaOverviewGlossary.filter((item) => !["Market Share", "Sales", "Orders"].includes(item.kpi))
+          ? indiaOverviewGlossary.filter((item) => item.kpi !== "Market Share")
           : indiaOverviewGlossary;
       case "Availability Analysis":
         return activeDbName.includes("prestige")

@@ -3331,12 +3331,14 @@ const InsightsSignalHub = () => {
     const [showAIPanel, setShowAIPanel] = useState(false);
     const [isCreateAlertOpen, setIsCreateAlertOpen] = useState(false);
     const [editingAlert, setEditingAlert] = useState(null);
+    const [infoAlertModal, setInfoAlertModal] = useState(null);
 
     // Helper to format backend alert row to UI structure
     const formatAlertRow = useCallback((a) => {
         const phone = a.whatsapp_no || a.phone || (a.channels?.whatsapp) || "";
         const email = a.send_email || a.email || (a.channels?.email) || "";
         const contactParts = [phone, email].filter(Boolean);
+        const isRatingAlert = String(a.alert_type || "").includes("npd_pareto_rating_alert");
         return {
             id: a.id || a.id_str || `alert_${Date.now()}`,
             name: a.alert_name || a.name || "Custom Alert",
@@ -3345,7 +3347,7 @@ const InsightsSignalHub = () => {
             email: email || "-",
             contactText: contactParts.length > 0 ? contactParts.join(" & ") : "No contact details",
             frequency: a.alert_frequency || a.frequency || "Real-time",
-            threshold: a.threshold_value != null ? `${a.threshold_value}%` : (a.threshold || "15%"),
+            threshold: a.threshold_value != null ? (isRatingAlert ? `< ${a.threshold_value} ★` : `${a.threshold_value}%`) : (a.threshold || "15%"),
             skuScope: a.sku_scope || a.skuScope || "",
             raw: a,
         };
@@ -3431,7 +3433,7 @@ const InsightsSignalHub = () => {
     const [corrEndDate, setCorrEndDate] = useState(dayjs().format("YYYY-MM-DD"));
     const [showCorrelationsInfo, setShowCorrelationsInfo] = useState(false);
     const [activeTrendKPIs, setActiveTrendKPIs] = useState(() => ({
-        sales: !isPrestigeAccount(user),
+        sales: true,
         drr: true,
         osa: true,
         promo: true,
@@ -4030,10 +4032,21 @@ const InsightsSignalHub = () => {
                                             </div>
                                         </div>
 
-                                        {/* Actions: Edit & Delete */}
+                                        {/* Actions: Info, Edit & Delete */}
                                         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                                             <button
                                                 type="button"
+                                                title="Alert Information"
+                                                onClick={() => setInfoAlertModal(alert)}
+                                                style={{ background: "none", border: "none", cursor: "pointer", padding: "6px", color: "#94a3b8", borderRadius: "6px", transition: "all 0.12s ease" }}
+                                                onMouseEnter={(e) => { e.currentTarget.style.color = "#0047FF"; e.currentTarget.style.background = "#eff6ff"; }}
+                                                onMouseLeave={(e) => { e.currentTarget.style.color = "#94a3b8"; e.currentTarget.style.background = "none"; }}
+                                            >
+                                                <Info size={18} />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                title="Edit Alert"
                                                 onClick={() => {
                                                     setEditingAlert(alert.raw || alert);
                                                     setIsCreateAlertOpen(true);
@@ -4153,6 +4166,122 @@ const InsightsSignalHub = () => {
                     initialBrands={fetchedFilterOptions.brands}
                     editingAlert={editingAlert}
                 />
+
+                {/* ── Alert Details Info Modal ─────────────────────────────── */}
+                <AnimatePresence>
+                    {infoAlertModal && (
+                        <motion.div
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            onClick={() => setInfoAlertModal(null)}
+                            style={{
+                                position: "fixed",
+                                inset: 0,
+                                background: "rgba(15, 23, 42, 0.45)",
+                                backdropFilter: "blur(4px)",
+                                zIndex: 10000,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                padding: "20px",
+                            }}
+                        >
+                            <motion.div
+                                initial={{ scale: 0.95, y: 12 }}
+                                animate={{ scale: 1, y: 0 }}
+                                exit={{ scale: 0.95, y: 12 }}
+                                onClick={(e) => e.stopPropagation()}
+                                style={{
+                                    background: "#ffffff",
+                                    borderRadius: "16px",
+                                    padding: "24px",
+                                    maxWidth: "520px",
+                                    width: "100%",
+                                    boxShadow: "0 20px 40px -10px rgba(15, 23, 42, 0.25)",
+                                    border: "1px solid #e2e8f0",
+                                    position: "relative",
+                                }}
+                            >
+                                <button
+                                    type="button"
+                                    onClick={() => setInfoAlertModal(null)}
+                                    style={{
+                                        position: "absolute",
+                                        top: "18px",
+                                        right: "18px",
+                                        background: "#f1f5f9",
+                                        border: "none",
+                                        borderRadius: "8px",
+                                        padding: "6px",
+                                        cursor: "pointer",
+                                        color: "#64748b",
+                                        display: "flex",
+                                    }}
+                                >
+                                    <X size={18} />
+                                </button>
+
+                                <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "16px" }}>
+                                    <div style={{
+                                        width: 38, height: 38, borderRadius: "10px",
+                                        background: "#eff6ff", border: "1px solid #bfdbfe",
+                                        display: "flex", alignItems: "center", justifyContent: "center",
+                                        color: "#0047FF",
+                                    }}>
+                                        <Info size={20} />
+                                    </div>
+                                    <div>
+                                        <h3 style={{ margin: 0, fontSize: "16px", fontWeight: 800, color: "#0f172a" }}>
+                                            {infoAlertModal.name}
+                                        </h3>
+                                        <span style={{ fontSize: "11.5px", color: "#64748b", fontWeight: 600 }}>
+                                            {infoAlertModal.frequency} • Threshold: {infoAlertModal.threshold}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                {String(infoAlertModal.raw?.alert_type || "").includes("npd_pareto_rating_alert") ? (
+                                    <div style={{ fontSize: "13px", color: "#334155", lineHeight: 1.6, display: "flex", flexDirection: "column", gap: "12px" }}>
+                                        <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "10px", padding: "12px" }}>
+                                            <div style={{ fontSize: "11px", fontWeight: 700, color: "#475569", textTransform: "uppercase", marginBottom: "4px" }}>
+                                                Data Source & Column
+                                            </div>
+                                            <div>
+                                                Reads the <code>rating</code> column from <code>rb_review_olap</code> across selected platforms and maps each SKU&apos;s Pareto Status (NPD / Pareto / Non-Pareto).
+                                            </div>
+                                        </div>
+                                        <div style={{ background: "#fff7ed", border: "1px solid #ffedd5", borderRadius: "10px", padding: "12px" }}>
+                                            <div style={{ fontSize: "11px", fontWeight: 700, color: "#9a3412", textTransform: "uppercase", marginBottom: "4px" }}>
+                                                Alert Conditions
+                                            </div>
+                                            <ul style={{ margin: 0, paddingLeft: "18px" }}>
+                                                <li><strong>Low Rating:</strong> Products with Current Week average rating below <strong>{infoAlertModal.raw?.threshold_value || 3.5}</strong>.</li>
+                                                <li><strong>Rating Drop Comparison:</strong> Products whose rating went down from Previous Week to Current Week (CW Rating &lt; PW Rating).</li>
+                                            </ul>
+                                        </div>
+                                        <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "10px", padding: "12px" }}>
+                                            <div style={{ fontSize: "11px", fontWeight: 700, color: "#1d4ed8", textTransform: "uppercase", marginBottom: "4px" }}>
+                                                Schedule & Availability
+                                            </div>
+                                            <div>
+                                                Configured exclusively for <strong>Prestige</strong>. Delivered via Email <strong>twice a month</strong> (every 15 days).
+                                            </div>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <div style={{ fontSize: "13px", color: "#475569", lineHeight: 1.6, display: "flex", flexDirection: "column", gap: "10px" }}>
+                                        <div><strong>Alert Type:</strong> {infoAlertModal.raw?.alert_type || "Custom Alert"}</div>
+                                        <div><strong>Platforms:</strong> {Array.isArray(infoAlertModal.raw?.platforms) && infoAlertModal.raw.platforms.length > 0 ? infoAlertModal.raw.platforms.join(", ") : "All Platforms"}</div>
+                                        <div><strong>Frequency:</strong> {infoAlertModal.frequency}</div>
+                                        <div><strong>Threshold:</strong> {infoAlertModal.threshold}</div>
+                                        <div><strong>Recipients:</strong> {infoAlertModal.contactText}</div>
+                                    </div>
+                                )}
+                            </motion.div>
+                        </motion.div>
+                    )}
+                </AnimatePresence>
 
                 {/* ── Co-Relations Full-Screen Modal ─────────────────────── */}
                 <AnimatePresence>
@@ -4323,7 +4452,7 @@ const InsightsSignalHub = () => {
                                                         {/* Interactive KPI Selectors */}
                                                         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", marginBottom: "20px" }}>
                                                             {[
-                                                                ...(!isPrestigeAccount(user) ? [{ key: "sales", label: "Sales (₹)", color: "#6366f1", bg: "rgba(99, 102, 241, 0.08)" }] : []),
+                                                                { key: "sales", label: "Sales (₹)", color: "#6366f1", bg: "rgba(99, 102, 241, 0.08)" },
                                                                 { key: "drr", label: "DRR (Units)", color: "#8b5cf6", bg: "rgba(139, 92, 246, 0.08)" },
                                                                 { key: "osa", label: "OSA (%)", color: "#10b981", bg: "rgba(16, 185, 129, 0.08)" },
                                                                 { key: "promo", label: "Promo (%)", color: "#f59e0b", bg: "rgba(245, 158, 11, 0.08)" },
@@ -4597,7 +4726,7 @@ const InsightsSignalHub = () => {
                                                                     <th style={{ padding: "8px 12px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Brand</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>SKU</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "left", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Location</th>
-                                                                    {!isPrestigeAccount(user) && <th style={{ padding: "8px 12px", textAlign: "right", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Sales</th>}
+                                                                    <th style={{ padding: "8px 12px", textAlign: "right", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Sales</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "right", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>DRR</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "right", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>OSA</th>
                                                                     <th style={{ padding: "8px 12px", textAlign: "center", fontSize: "10px", textTransform: "uppercase", color: "#64748b", whiteSpace: "nowrap" }}>Trend</th>
@@ -4642,23 +4771,21 @@ const InsightsSignalHub = () => {
                                                                             <td style={{ padding: "10px 12px", color: "#374151", fontWeight: 600 }}>{row.brand || "-"}</td>
                                                                             <td style={{ padding: "10px 12px", color: "#6b7280", maxWidth: "160px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{row.sku || "-"}</td>
                                                                             <td style={{ padding: "10px 12px", color: "#374151" }}>{row.location || "-"}</td>
-                                                                            {!isPrestigeAccount(user) && (
-                                                                                <td style={{ padding: "10px 12px", textAlign: "right" }}>
-                                                                                    <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
-                                                                                        <span style={{ fontWeight: 700, color: "#1e293b" }}>
-                                                                                            {row.sales != null ? formatINRCompact(row.sales) : "-"}
-                                                                                        </span>
-                                                                                        <span style={{
-                                                                                            fontSize: "9px", fontWeight: 700,
-                                                                                            color: salesUp ? "#16a34a" : "#dc2626",
-                                                                                            display: "flex", alignItems: "center", gap: "2px",
-                                                                                        }}>
-                                                                                            {salesUp ? <TrendingUp size={9} /> : <TrendingDown size={9} />}
-                                                                                            {salesUp ? "+" : ""}{row.salesChange != null ? `${row.salesChange}%` : "-"}
-                                                                                        </span>
-                                                                                    </div>
-                                                                                </td>
-                                                                            )}
+                                                                            <td style={{ padding: "10px 12px", textAlign: "right" }}>
+                                                                                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
+                                                                                    <span style={{ fontWeight: 700, color: "#1e293b" }}>
+                                                                                        {row.sales != null ? formatINRCompact(row.sales) : "-"}
+                                                                                    </span>
+                                                                                    <span style={{
+                                                                                        fontSize: "9px", fontWeight: 700,
+                                                                                        color: salesUp ? "#16a34a" : "#dc2626",
+                                                                                        display: "flex", alignItems: "center", gap: "2px",
+                                                                                    }}>
+                                                                                        {salesUp ? <TrendingUp size={9} /> : <TrendingDown size={9} />}
+                                                                                        {salesUp ? "+" : ""}{row.salesChange != null ? `${row.salesChange}%` : "-"}
+                                                                                    </span>
+                                                                                </div>
+                                                                            </td>
                                                                             <td style={{ padding: "10px 12px", textAlign: "right" }}>
                                                                                 <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end" }}>
                                                                                     <span style={{ fontWeight: 700, color: "#1e293b" }}>

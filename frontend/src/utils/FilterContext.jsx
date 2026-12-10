@@ -125,6 +125,10 @@ export const FilterProvider = ({ children }) => {
     const [subBrands, setSubBrands] = useState([]);
     const [selectedSubBrand, setSelectedSubBrand] = useState("All");
 
+    // Availability Analysis Sub-category filter state (from rb_pdp_olap)
+    const [availSubCategories, setAvailSubCategories] = useState([]);
+    const [selectedAvailSubCategory, setSelectedAvailSubCategory] = useState("All");
+
     // Product Type filter state (for Mars DB Pricing Analysis)
     const [productTypes, setProductTypes] = useState(["Silver", "Bronze", "Gold"]);
     const [selectedProductType, setSelectedProductType] = useState("All");
@@ -186,6 +190,8 @@ export const FilterProvider = ({ children }) => {
             setSelectedCategory("All");
             setSubCategories([]);
             setSelectedSubCategory("All");
+            setAvailSubCategories([]);
+            setSelectedAvailSubCategory("All");
             setProductCategories([]);
             setSelectedProductCategory("All");
             setProductTypes(["Silver", "Bronze", "Gold"]);
@@ -1094,12 +1100,36 @@ export const FilterProvider = ({ children }) => {
         fetchSubBrands();
     }, [isAuthenticated]);
 
+    // ====== FETCH AVAILABILITY SUB-CATEGORIES FROM rb_pdp_olap (only if column exists) ======
+    useEffect(() => {
+        if (!isAuthenticated) return;
+        const fetchAvailSubCategories = async () => {
+            try {
+                const res = await axiosInstance.get("/availability-analysis/sub-categories");
+                if (res.data && Array.isArray(res.data)) {
+                    console.log("[FilterContext] Fetched Availability Sub Categories:", res.data.length);
+                    setAvailSubCategories(res.data);
+                } else {
+                    setAvailSubCategories([]);
+                }
+            } catch (err) {
+                console.warn("[FilterContext] Failed to fetch Availability Sub Categories:", err.message);
+                setAvailSubCategories([]);
+            }
+        };
+        fetchAvailSubCategories();
+    }, [isAuthenticated]);
+
     return (
         <FilterContext.Provider value={{
             subBrands,
             setSubBrands,
             selectedSubBrand,
             setSelectedSubBrand,
+            availSubCategories,
+            setAvailSubCategories,
+            selectedAvailSubCategory,
+            setSelectedAvailSubCategory,
             channels,
             setChannels,
             selectedChannel,

@@ -199,7 +199,6 @@ const DELIVERY_TIME_SQL = (col, dateCol = 'DATE') => `
 `;
 
 // 🔹 Materialized View Fallback Logic
-let aggTableExists = null;
 const AGG_TABLE_NAME = 'watchtower_agg_daily';
 
 async function getRcaSkuDimBrandColumn() {
@@ -209,19 +208,20 @@ async function getRcaSkuDimBrandColumn() {
 }
 
 /**
- * Checks if the aggregated table exists in ClickHouse.
- * Results are cached in-memory for the lifetime of the process.
+ * Checks if the aggregated table exists in ClickHouse for the active tenant DB.
+ * Results are cached per database in getDbCache().
  */
 async function getAggTableStatus() {
-    if (aggTableExists !== null) return aggTableExists;
+    const cache = getDbCache();
+    if (cache.aggTableExists !== null) return cache.aggTableExists;
     try {
         const result = await queryClickHouse(`EXISTS TABLE ${AGG_TABLE_NAME}`);
-        aggTableExists = result && result[0] && result[0].result === 1;
-        if (aggTableExists) console.log(`🚀 [Watchtower] Using aggregated table: ${AGG_TABLE_NAME}`);
+        cache.aggTableExists = Boolean(result && result[0] && result[0].result === 1);
+        if (cache.aggTableExists) console.log(`🚀 [Watchtower] Using aggregated table: ${AGG_TABLE_NAME}`);
         else console.warn(`⚠️ [Watchtower] Aggregated table ${AGG_TABLE_NAME} not found. Falling back to rb_pdp_olap.`);
-        return aggTableExists;
+        return cache.aggTableExists;
     } catch (err) {
-        aggTableExists = false;
+        cache.aggTableExists = false;
         return false;
     }
 }
@@ -232,14 +232,30 @@ async function getAggTableStatus() {
 // =====================================================
 
 /**
+ * Resolves strict DB sub-category column (`sub_category` / `subcategory` only) in rb_pdp_olap.
+ */
+const resolveStrictSubCategoryColumn = (colsMap) => {
+    if (columnExists(colsMap, 'sub_category')) return resolveColumn(colsMap, 'sub_category');
+    if (columnExists(colsMap, 'subcategory')) return resolveColumn(colsMap, 'subcategory');
+    return null;
+};
+
+const trimSubCategorySql = (col, prefix = '') =>
+    `trim(BOTH '\\t\\n\\r ' FROM toString(${prefix}${col}))`;
+
+/**
  * Returns the appropriate SQL fields and table name based on data source availability.
  */
 async function getWatchtowerSource(filters = {}) {
     const mslArr = normalizeFilterArray(filters.msl);
     const subBrandArr = normalizeFilterArray(filters.subBrand || filters.sub_brand);
+    const subCatArr = normalizeFilterArray(
+        filters.subCategory || filters.sub_category || filters['subCategory[]'] || filters['sub_category[]']
+    );
     const hasMslFilter = mslArr && mslArr.length > 0;
     const hasSubBrandFilter = subBrandArr && subBrandArr.length > 0;
-    const useAgg = (hasMslFilter || hasSubBrandFilter) ? false : await getAggTableStatus();
+    const hasSubCategoryFilter = subCatArr && subCatArr.length > 0;
+    const useAgg = (hasMslFilter || hasSubBrandFilter || hasSubCategoryFilter) ? false : await getAggTableStatus();
     if (useAgg) {
         // Agg table has known, controlled column names — no dynamic resolution needed
         const aggCols = await getTableColumns(AGG_TABLE_NAME);
@@ -280,7 +296,8 @@ async function getWatchtowerSource(filters = {}) {
                 channel: r('channel'),
                 deliveryDays: columnExists(aggCols, 'delivery_days') ? r('delivery_days') : null,
                 msl: null,
-                subBrand: null
+                subBrand: null,
+                subCategory: null
             }
         };
     }
@@ -350,7 +367,8 @@ async function getWatchtowerSource(filters = {}) {
             channel: columnExists(cols, 'channel') ? r('channel') : null,
             deliveryDays: columnExists(cols, 'delivery_date') ? DELIVERY_TIME_SQL(r('delivery_date'), dateCol) : null,
             msl: cols.rawColumns?.has('msl') ? 'msl' : r('MSL'),
-            subBrand: columnExists(cols, 'sub_brand') ? r('sub_brand') : (columnExists(cols, 'subbrand') ? r('subbrand') : null)
+            subBrand: columnExists(cols, 'sub_brand') ? r('sub_brand') : (columnExists(cols, 'subbrand') ? r('subbrand') : null),
+            subCategory: resolveStrictSubCategoryColumn(cols)
         }
     };
 }
@@ -419,7 +437,8 @@ const getDbCache = () => {
                 ourBrands: { data: null, timestamp: 0 },
             },
             maxDate: { date: null, timestamp: 0, promise: null },
-            validBrandNames: { data: null, timestamp: 0, promise: null }
+            validBrandNames: { data: null, timestamp: 0, promise: null },
+            aggTableExists: null
         });
     }
     return dbScopedCaches.get(dbName);
@@ -956,8 +975,6 @@ const isPrestigeDb = () => {
 };
 
 const PRESTIGE_HIDDEN_KPI_TITLES = new Set([
-    'offtakes', 'offtake', 'sp offtake', 'mrp offtake',
-    'quantity sold', 'qty sold',
     'category size',
     'spend', 'ad spend', 'promo spends', 'promo spend',
     'tacos', 'roas', 'inorg sales', 'inorganic sales', 'conversion', 'cpm', 'cpc', 'aov',
@@ -9246,6 +9263,7 @@ const getKpiTrends = async (filters) => {
 
     // Normalize incoming effective filters array or strings
     const catArr = normalizeFilterArray(category);
+    const subCatArr = normalizeFilterArray(filters.subCategory || filters.sub_category || filters['subCategory[]'] || filters['sub_category[]']);
     const locArr = normalizeFilterArray(location);
     const brandArr = normalizeFilterArray(brand);
     const platArr = normalizeFilterArray(platform);
@@ -9349,6 +9367,9 @@ const getKpiTrends = async (filters) => {
                 const catCol = src.f.category;
                 conds.push(`lower(trim(BOTH '\t\n ' FROM ${catCol})) = '${escapeStr(val.toLowerCase())}'`);
             }
+            else if ((dimKey === 'sub-category' || dimKey === 'subcategory' || dimKey === 'sub_category' || dimKey === 'sub category') && src.f.subCategory) {
+                conds.push(`lower(${trimSubCategorySql(src.f.subCategory)}) = '${escapeStr(String(val).trim().toLowerCase())}'`);
+            }
             else if (dimKey === 'brand') conds.push(`lower(${src.f.brand}) = '${escapeStr(val.toLowerCase())}'`);
             else if (dimKey === 'sub_brand' || dimKey === 'subbrand' || dimKey === 'sub brand') conds.push(`lower(sub_brand) = '${escapeStr(val.toLowerCase())}'`);
             else if (dimKey === 'city' || dimKey === 'location') conds.push(`lower(${src.f.location}) = '${escapeStr(val.toLowerCase())}'`);
@@ -9357,6 +9378,10 @@ const getKpiTrends = async (filters) => {
         if (catArr && catArr.length > 0) {
             const catCol = src.f.category;
             conds.push(`lower(trim(BOTH '\t\n ' FROM ${catCol})) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
+        }
+
+        if (subCatArr && subCatArr.length > 0 && src.f.subCategory) {
+            conds.push(`lower(${trimSubCategorySql(src.f.subCategory)}) IN (${subCatArr.map(sc => `'${escapeStr(String(sc).trim().toLowerCase())}'`).join(', ')})`);
         }
 
         if (brandArr && brandArr.length > 0) {
@@ -10111,10 +10136,10 @@ const resolveFilterDateRange = async ({ period, startDate: customStart, endDate:
  * @param {string} platform - Selected platform filter
  * @param {string} brand - Selected brand filter (for cities)
  */
-const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, category, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate, dbName: propDbName }) => {
+const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, category, subCategory, resellerName, sku, skuName, msl, period, startDate, endDate, maxAllowedDate, dbName: propDbName }) => {
     try {
-        console.log(`[getTrendsFilterOptions] Fetching ${filterType} for platform=${platform}, brand=${brand}, subBrand=${subBrand}, category=${category}, resellerName=${resellerName}, sku=${sku || skuName}, msl=${msl}, period=${period}, startDate=${startDate}, endDate=${endDate}`);
-        const src = await getWatchtowerSource();
+        console.log(`[getTrendsFilterOptions] Fetching ${filterType} for platform=${platform}, brand=${brand}, subBrand=${subBrand}, category=${category}, subCategory=${subCategory}, resellerName=${resellerName}, sku=${sku || skuName}, msl=${msl}, period=${period}, startDate=${startDate}, endDate=${endDate}`);
+        const src = await getWatchtowerSource({ msl, subBrand, subCategory });
         const dateRange = await resolveFilterDateRange({ period, startDate, endDate, maxAllowedDate });
         const addDateCondition = (conds, dateColExpr) => {
             if (dateRange) {
@@ -10130,6 +10155,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
         const brandArr = normalizeFilterArray(brand);
         const subBrandArr = normalizeFilterArray(subBrand);
         const catArr = normalizeFilterArray(category);
+        const subCatArr = normalizeFilterArray(subCategory);
         const mslArr = (msl && msl !== 'All' && msl !== 'all') ? normalizeFilterArray(msl) : null;
 
         // Reseller_Name filter (DRL DB context only)
@@ -10144,6 +10170,11 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (resellerArr && resellerArr.length > 0) {
                 const resCol = isDrl ? 'seller_name' : 'Reseller_Name';
                 conditions.push(`${resCol} IN (${resellerArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+            }
+        };
+        const addSubCatCondition = (conditions, subCatCol = src.f.subCategory) => {
+            if (subCatArr && subCatArr.length > 0 && subCatCol) {
+                conditions.push(`lower(${trimSubCategorySql(subCatCol)}) IN (${subCatArr.map(sc => `'${escapeStr(String(sc).trim().toLowerCase())}'`).join(',')})`);
             }
         };
 
@@ -10168,6 +10199,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 const catCol = src.f.category;
                 conditions.push(`(${catArr.map(c => `lower(${catCol}) = '${escapeStr(c.toLowerCase())}'`).join(' OR ')})`);
             }
+            addSubCatCondition(conditions);
             const query = hasSkuFilter
                 ? `SELECT ${src.f.platform} as platform FROM ${src.table} WHERE ${conditions.join(' AND ')} GROUP BY ${src.f.platform} ORDER BY SUM(ifNull(toFloat64OrZero(toString(${src.f.sales})), 0)) DESC, ${src.f.platform} ASC`
                 : `SELECT DISTINCT ${src.f.platform} as platform FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY ${src.f.platform} ASC`;
@@ -10251,6 +10283,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (subBrandArr && subBrandArr.length > 0) {
                 conditions.push(`lower(sub_brand) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(conditions);
             addResellerCondition(conditions);
             addDateCondition(conditions, srcDateCol);
 
@@ -10272,6 +10305,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (subBrandArr && subBrandArr.length > 0) {
                 conditions.push(`lower(sub_brand) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(conditions);
             addResellerCondition(conditions);
             addDateCondition(conditions, srcDateCol);
 
@@ -10296,6 +10330,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (catArr && catArr.length > 0) {
                 conditions.push(`lower(${src.f.category}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(conditions);
             addResellerCondition(conditions);
             addDateCondition(conditions, srcDateCol);
 
@@ -10332,6 +10367,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
                 if (catArr && catArr.length > 0) {
                     pdpConditions.push(`lower(${catCol}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
                 }
+                addSubCatCondition(pdpConditions, resolveStrictSubCategoryColumn(pdpCols));
                 if (resellerArr && resellerArr.length > 0 && columnExists(pdpCols, 'Reseller_Name')) {
                     pdpConditions.push(`Reseller_Name IN (${resellerArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
                 }
@@ -10367,6 +10403,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (catArr && catArr.length > 0) {
                 conditions.push(`lower(${src.f.category}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(conditions);
             addResellerCondition(conditions);
             if (src.f.msl && mslArr && mslArr.length > 0) {
                 conditions.push(`(${mslArr.map(m => `toString(${src.f.msl}) = '${escapeStr(m)}'`).join(' OR ')})`);
@@ -10403,6 +10440,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             if (catArr && catArr.length > 0) {
                 pdpConditions.push(`lower(${catCol}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
             }
+            addSubCatCondition(pdpConditions, resolveStrictSubCategoryColumn(pdpCols));
             addResellerCondition(pdpConditions);
             addDateCondition(pdpConditions, 'toDate(DATE)');
 
@@ -10457,6 +10495,7 @@ const getCompetitionData = async (filters = {}) => {
 
         // Safely destructure keeping array or string format
         const catArr = normalizeFilterArray(category);
+        const subCatArr = normalizeFilterArray(filters['subCategory[]'] || filters.subCategory || filters['sub_category[]'] || filters.sub_category);
         const locArr = normalizeFilterArray(location);
         const brandArr = normalizeFilterArray(brand);
         const platArr = normalizeFilterArray(platform);
@@ -10489,6 +10528,10 @@ const getCompetitionData = async (filters = {}) => {
                 // which ClickHouse rejects when wrapped in lower() inside WHERE.
                 const catCol = src.categoryCol || src.f.category;
                 conds.push(`lower(${catCol}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
+            }
+
+            if (subCatArr && subCatArr.length > 0 && src.f.subCategory) {
+                conds.push(`lower(${trimSubCategorySql(src.f.subCategory)}) IN (${subCatArr.map(sc => `'${escapeStr(String(sc).trim().toLowerCase())}'`).join(', ')})`);
             }
 
             if (brandArr && brandArr.length > 0) {
@@ -11355,10 +11398,10 @@ const getCompetitionData = async (filters = {}) => {
                 const msA = Number(a.MarketShare?.value ?? a.MarketShare) || 0;
                 const msB = Number(b.MarketShare?.value ?? b.MarketShare) || 0;
                 if (Math.abs(msB - msA) > 0.0001) return msB - msA;
-                const salesA = Number(a.total_sales) || 0;
-                const salesB = Number(b.total_sales) || 0;
-                if (salesB !== salesA) return salesB - salesA;
             }
+            const salesA = Number(a.total_sales) || 0;
+            const salesB = Number(b.total_sales) || 0;
+            if (salesB !== salesA) return salesB - salesA;
             const osaA = Number(a.OSA?.value ?? a.OSA) || 0;
             const osaB = Number(b.OSA?.value ?? b.OSA) || 0;
             return osaB - osaA;
@@ -11396,8 +11439,8 @@ const getCompetitionData = async (filters = {}) => {
  */
 const getCompetitionFilterOptions = async (filters = {}) => {
     try {
-        const { platform = 'All', location = 'All', category = 'All', brand = 'All', context, resellerName } = filters;
-        console.log('[getCompetitionFilterOptions] Cascading filters:', { platform, location, category, brand, context, resellerName });
+        const { platform = 'All', location = 'All', category = 'All', subCategory = 'All', brand = 'All', context, resellerName, includeSubCategories } = filters;
+        console.log('[getCompetitionFilterOptions] Cascading filters:', { platform, location, category, subCategory, brand, context, resellerName, includeSubCategories });
 
         // Helper to escape strings for ClickHouse
         const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -11405,9 +11448,11 @@ const getCompetitionFilterOptions = async (filters = {}) => {
         const platArr = normalizeFilterArray(platform);
         const locArr = normalizeFilterArray(location).filter(l => l !== 'All India');
         const catArr = normalizeFilterArray(category);
+        const subCatArr = normalizeFilterArray(filters['subCategory[]'] || subCategory);
         const brandArr = normalizeFilterArray(brand);
 
         const dbName = String(getCurrentDbName() || '').toLowerCase();
+        const prestigeDb = isPrestigeDb();
         const resellerArr = (dbName === 'drl' && resellerName && resellerName !== 'All' && resellerName !== 'all')
             ? normalizeFilterArray(resellerName)
             : null;
@@ -11418,77 +11463,119 @@ const getCompetitionFilterOptions = async (filters = {}) => {
             }
         };
 
-        const src = await getWatchtowerSource();
+        // Expand Bengaluru/Gurugram aliases and trim values for Prestige DB only
+        const effectiveLocArr = prestigeDb
+            ? Array.from(new Set(locArr.flatMap(l => {
+                const low = String(l || '').trim().toLowerCase();
+                if (low === 'bengaluru') return ['bengaluru', 'bangalore'];
+                if (low === 'bangalore') return ['bangalore', 'bengaluru'];
+                if (low === 'gurugram') return ['gurugram', 'gurgaon'];
+                if (low === 'gurgaon') return ['gurgaon', 'gurugram'];
+                return low ? [low] : [];
+            })))
+            : locArr;
+
+        const addInCond = (conds, col, arr) => {
+            if (!arr || arr.length === 0) return;
+            const colExpr = prestigeDb ? `lower(trim(${col}))` : `lower(${col})`;
+            const vals = arr.map(v => `'${escapeStr(prestigeDb ? String(v || '').trim().toLowerCase() : String(v || '').toLowerCase())}'`).join(',');
+            conds.push(`${colExpr} IN (${vals})`);
+        };
+        const addSubCatInCond = (conds, col) => {
+            if (!col || !subCatArr || subCatArr.length === 0) return;
+            const vals = subCatArr.map(v => `'${escapeStr(String(v || '').trim().toLowerCase())}'`).join(',');
+            conds.push(`lower(${trimSubCategorySql(col)}) IN (${vals})`);
+        };
+
+        const shouldFetchSubCategories = (
+            includeSubCategories === true ||
+            includeSubCategories === 'true' ||
+            context === 'availability'
+        );
+        const pdpColsForSubCat = shouldFetchSubCategories ? await getTableColumns('rb_pdp_olap') : null;
+        const strictSubCatCol = pdpColsForSubCat ? resolveStrictSubCategoryColumn(pdpColsForSubCat) : null;
+
+        const src = await getWatchtowerSource({ subCategory: subCatArr });
         // Run all queries in parallel using ClickHouse
-        const [locationResults, categoryResults, brandResults, skuResults] = await Promise.all([
+        const [locationResults, categoryResults, brandResults, skuResults, subCategoryResults] = await Promise.all([
             // Fetch distinct locations from dynamic source
             (() => {
                 const conds = [`${src.f.location} IS NOT NULL`, `${src.f.location} != ''`];
-                if (platArr.length > 0) {
-                    conds.push(`lower(${src.f.platform}) IN (${platArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(',')})`);
+                addInCond(conds, src.f.platform, platArr);
+                // Restrict Prestige location options to selected brand(s) and category(s) present in DB
+                if (prestigeDb) {
+                    addInCond(conds, src.f.brand, brandArr);
+                    addInCond(conds, src.f.category, catArr);
                 }
+                addSubCatInCond(conds, src.f.subCategory);
                 addResellerCondition(conds);
                 return queryClickHouse(`SELECT DISTINCT ${src.f.location} as location FROM ${src.table} WHERE ${conds.join(' AND ')} ORDER BY location`);
             })(),
 
-            // Fetch distinct product categories filtered by platform/location
+            // Fetch distinct product categories filtered by platform/location (and brand for Prestige)
             (() => {
                 const conds = [];
-                if (platArr.length > 0) {
-                    conds.push(`lower(${src.f.platform}) IN (${platArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(',')})`);
+                addInCond(conds, src.f.platform, platArr);
+                addInCond(conds, src.f.location, effectiveLocArr);
+                if (prestigeDb) {
+                    addInCond(conds, src.f.brand, brandArr);
                 }
-                if (locArr.length > 0) {
-                    conds.push(`lower(${src.f.location}) IN (${locArr.map(l => `'${escapeStr(l.toLowerCase())}'`).join(',')})`);
-                }
+                addSubCatInCond(conds, src.f.subCategory);
                 const catCol = src.f.category;
                 conds.push(`${catCol} IS NOT NULL`, `${catCol} != ''`, `${catCol} != 'Others'`);
                 addResellerCondition(conds);
                 return queryClickHouse(`SELECT DISTINCT ${catCol} as category FROM ${src.table} WHERE ${conds.length > 0 ? conds.join(' AND ') : '1=1'} ORDER BY category`);
             })(),
 
-            // Fetch distinct brands filtered by platform/location + category
+            // Fetch distinct brands filtered by platform/location + category + subCategory
             (() => {
                 const conds = [];
-                if (platArr.length > 0) {
-                    conds.push(`lower(${src.f.platform}) IN (${platArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(',')})`);
-                }
-                if (locArr.length > 0) {
-                    conds.push(`lower(${src.f.location}) IN (${locArr.map(l => `'${escapeStr(l.toLowerCase())}'`).join(',')})`);
-                }
+                addInCond(conds, src.f.platform, platArr);
+                addInCond(conds, src.f.location, effectiveLocArr);
                 conds.push(`${src.f.brand} IS NOT NULL`, `${src.f.brand} != ''`);
                 if (context === 'performance') {
                     conds.push(`toString(${src.f.compFlag}) = '0'`);
                 } else {
                     conds.push(`toString(${src.f.compFlag}) IN ('0', '1')`);
                 }
-                if (catArr.length > 0) {
-                    const catCol = src.f.category;
-                    conds.push(`lower(${catCol}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
-                }
+                addInCond(conds, src.f.category, catArr);
+                addSubCatInCond(conds, src.f.subCategory);
                 addResellerCondition(conds);
                 return queryClickHouse(`SELECT DISTINCT ${src.f.brand} as brand FROM ${src.table} WHERE ${conds.length > 0 ? conds.join(' AND ') : '1=1'} ORDER BY brand`);
             })(),
 
-            // Fetch distinct SKUs from dynamic source filtered by platform/location + category + brand
+            // Fetch distinct SKUs from dynamic source filtered by platform/location + category + subCategory + brand
             (() => {
                 const conds = [];
-                if (platArr.length > 0) {
-                    conds.push(`lower(${src.f.platform}) IN (${platArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(',')})`);
-                }
-                if (locArr.length > 0) {
-                    conds.push(`lower(${src.f.location}) IN (${locArr.map(l => `'${escapeStr(l.toLowerCase())}'`).join(',')})`);
-                }
-                if (catArr.length > 0) {
-                    const catCol = src.f.category;
-                    conds.push(`lower(${catCol}) IN (${catArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
-                }
-                if (brandArr.length > 0) {
-                    conds.push(`lower(${src.f.brand}) IN (${brandArr.map(b => `'${escapeStr(b.toLowerCase())}'`).join(',')})`);
-                }
+                addInCond(conds, src.f.platform, platArr);
+                addInCond(conds, src.f.location, effectiveLocArr);
+                addInCond(conds, src.f.category, catArr);
+                addSubCatInCond(conds, src.f.subCategory);
+                addInCond(conds, src.f.brand, brandArr);
                 // No comp_flag filter for SKUs - show all products from rb_pdp_olap
                 conds.push(`${src.f.product} IS NOT NULL`, `${src.f.product} != ''`, `${src.f.skuCode} IS NOT NULL`, `${src.f.skuCode} != ''`);
                 addResellerCondition(conds);
                 return queryClickHouse(`SELECT DISTINCT ${src.f.product} as skuName, toString(${src.f.skuCode}) as skuCode FROM ${src.table} WHERE ${conds.length > 0 ? conds.join(' AND ') : '1=1'} ORDER BY skuName`);
+            })(),
+
+            // Fetch distinct strict DB sub_category values from rb_pdp_olap when requested & column exists
+            (() => {
+                if (!strictSubCatCol) return Promise.resolve([]);
+                const pdpPlatCol = resolveColumn(pdpColsForSubCat, 'Platform', 'Platform');
+                const pdpLocCol = resolveColumn(pdpColsForSubCat, 'Location', 'Location');
+                const pdpCatCol = resolveColumn(pdpColsForSubCat, 'Category', 'Category');
+                const pdpBrandCol = resolveColumn(pdpColsForSubCat, 'Brand', 'Brand');
+                const valExpr = trimSubCategorySql(strictSubCatCol);
+                const conds = [
+                    `isNotNull(${strictSubCatCol})`,
+                    `${valExpr} NOT IN ('', '0', 'null', 'NULL', 'na', 'NA', 'n/a', 'N/A', '\\n', '\\\\n', '\\\\\\\\n')`
+                ];
+                addInCond(conds, pdpPlatCol, platArr);
+                addInCond(conds, pdpLocCol, effectiveLocArr);
+                addInCond(conds, pdpCatCol, catArr);
+                addInCond(conds, pdpBrandCol, brandArr);
+                addResellerCondition(conds);
+                return queryClickHouse(`SELECT DISTINCT ${valExpr} as sub_category FROM rb_pdp_olap WHERE ${conds.join(' AND ')} ORDER BY sub_category ASC`);
             })()
         ]);
 
@@ -11497,16 +11584,28 @@ const getCompetitionFilterOptions = async (filters = {}) => {
         const brands = brandResults.map(b => b.brand).filter(Boolean);
         const skuNames = skuResults.map(s => s.skuName).filter(Boolean);
         const skuCodes = skuResults.map(s => s.skuCode).filter(Boolean);
+        const subCategorySeen = new Set();
+        const subCategories = [];
+        for (const row of subCategoryResults || []) {
+            const val = row?.sub_category ? String(row.sub_category).trim() : '';
+            if (!val) continue;
+            const low = val.toLowerCase();
+            if (!subCategorySeen.has(low)) {
+                subCategorySeen.add(low);
+                subCategories.push(val);
+            }
+        }
 
         // Ensure uniqueness
         const uniqueSkuNames = [...new Set(skuNames)];
         const uniqueSkuCodes = [...new Set(skuCodes)];
 
-        console.log(`[getCompetitionFilterOptions] Found ${locations.length} locations, ${categories.length} categories, ${brands.length} brands, ${uniqueSkuNames.length} SKUs`);
+        console.log(`[getCompetitionFilterOptions] Found ${locations.length} locations, ${categories.length} categories, ${subCategories.length} subCategories, ${brands.length} brands, ${uniqueSkuNames.length} SKUs`);
 
         return {
             locations: ['All India', ...locations],
             categories,
+            subCategories,
             brands,
             skuNames: uniqueSkuNames,
             skuCodes: uniqueSkuCodes,
@@ -11781,6 +11880,7 @@ const getCompetitionBrandTrends = async (filters = {}) => {
         const platArr = normalizeFilterArray(platform);
         const locArr = normalizeFilterArray(location);
         const catArrNorm = normalizeFilterArray(category);
+        const subCatArrNorm = normalizeFilterArray(filters['subCategory[]'] || filters.subCategory || filters['sub_category[]'] || filters.sub_category);
 
         if (platArr && platArr.length > 0) {
             const platformCond = buildPlatformChannelCond(platArr, channel, src.f.platform, false, src.f.channel);
@@ -11793,6 +11893,10 @@ const getCompetitionBrandTrends = async (filters = {}) => {
 
         if (catArrNorm && catArrNorm.length > 0) {
             baseConds.push(`lower(${src.f.category}) IN (${catArrNorm.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
+        }
+
+        if (subCatArrNorm && subCatArrNorm.length > 0 && src.f.subCategory) {
+            baseConds.push(`lower(${trimSubCategorySql(src.f.subCategory)}) IN (${subCatArrNorm.map(sc => `'${escapeStr(String(sc).trim().toLowerCase())}'`).join(', ')})`);
         }
 
         const mslArr = normalizeFilterArray(msl);
@@ -11985,6 +12089,10 @@ const getCompetitionBrandTrends = async (filters = {}) => {
                 conds.push(`lower(${src.f.category}) IN (${catArrNorm.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
             }
 
+            if (subCatArrNorm && subCatArrNorm.length > 0 && src.f.subCategory) {
+                conds.push(`lower(${trimSubCategorySql(src.f.subCategory)}) IN (${subCatArrNorm.map(sc => `'${escapeStr(String(sc).trim().toLowerCase())}'`).join(', ')})`);
+            }
+
             if (mslArr && mslArr.length > 0 && src.f.msl) {
                 const mslConds = mslArr.map(m => `toString(${src.f.msl}) = '${escapeStr(m)}'`).join(' OR ');
                 conds.push(`(${mslConds})`);
@@ -12145,8 +12253,8 @@ const getCompetitionBrandTrends = async (filters = {}) => {
                     categoryShare: (kpiAvailability.ms && hasMsBucketData && categoryShare !== null) ? parseFloat(categoryShare.toFixed(2)) : null,
                     MarketShare: (kpiAvailability.ms && hasMsBucketData && marketShare !== null) ? parseFloat(marketShare.toFixed(2)) : null,
                     marketShare: (kpiAvailability.ms && hasMsBucketData && marketShare !== null) ? parseFloat(marketShare.toFixed(2)) : null,
-                    Offtakes: (!prestigeDb && kpiAvailability.pdp && hasPdpBucketData && row.Offtakes !== undefined) ? parseFloat(row.Offtakes) : null,
-                    offtakes: (!prestigeDb && kpiAvailability.pdp && hasPdpBucketData && row.Offtakes !== undefined) ? parseFloat(row.Offtakes) : null,
+                    Offtakes: (kpiAvailability.pdp && hasPdpBucketData && row.Offtakes !== undefined) ? parseFloat(row.Offtakes) : null,
+                    offtakes: (kpiAvailability.pdp && hasPdpBucketData && row.Offtakes !== undefined) ? parseFloat(row.Offtakes) : null,
                     InorganicSales: (kpiAvailability.pm && hasPmBucketData && inorganicSales !== null) ? parseFloat(inorganicSales.toFixed(2)) : null,
                     inorganicSales: (kpiAvailability.pm && hasPmBucketData && inorganicSales !== null) ? parseFloat(inorganicSales.toFixed(2)) : null
                 };
@@ -16016,11 +16124,13 @@ const getCrossPlatformBrandMatrix = async (filters) => {
         const rawPlatform = filters['platform[]'] || filters.platform;
         const rawBrand = filters['brand[]'] || filters.brand;
         const rawCategory = filters['category[]'] || filters.category;
+        const rawSubCategory = filters['subCategory[]'] || filters.subCategory || filters['sub_category[]'] || filters.sub_category;
         const rawLocation = filters['location[]'] || filters.location;
 
         const platformArr = normalizeFilterArray(rawPlatform);
         const brandArr = normalizeFilterArray(rawBrand);
         const categoryArr = normalizeFilterArray(rawCategory);
+        const subCategoryArr = normalizeFilterArray(rawSubCategory);
         const locationArr = normalizeFilterArray(rawLocation);
 
         const monthsBack = parseInt(months, 10) || 1;
@@ -16042,28 +16152,66 @@ const getCrossPlatformBrandMatrix = async (filters) => {
         const src = await getWatchtowerSource(filters);
         const pmSrc = await getPmSource();
 
-        const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
+        const escapeStr = (str) => str ? String(str).replace(/'/g, "''") : '';
+        const normalizeFilterValues = (arr) => Array.from(new Set(
+            (arr || [])
+                .map(v => String(v || '').trim().toLowerCase())
+                .filter(v => v && v !== 'all' && v !== 'all india' && v !== 'select all')
+        ));
+
+        const normPlatforms = normalizeFilterValues(platformArr);
+        const normBrands = normalizeFilterValues(brandArr);
+        const normCategories = normalizeFilterValues(categoryArr);
+        const normSubCategories = normalizeFilterValues(subCategoryArr);
+        const expandedLocations = [];
+        for (const loc of normalizeFilterValues(locationArr)) {
+            expandedLocations.push(loc);
+            if (loc === 'bengaluru') expandedLocations.push('bangalore');
+            else if (loc === 'bangalore') expandedLocations.push('bengaluru');
+            else if (loc === 'gurugram') expandedLocations.push('gurgaon');
+            else if (loc === 'gurgaon') expandedLocations.push('gurugram');
+        }
+        const normLocations = Array.from(new Set(expandedLocations));
+
+        const msCols = await getTableColumns('rb_ms_olap').catch(() => []);
+        const pickMsCol = (candidates, fallback) => {
+            for (const c of candidates) {
+                if (columnExists(msCols, c)) return resolveColumn(msCols, c);
+            }
+            return fallback;
+        };
+        const msDateCol = pickMsCol(['created_on', 'date', 'DATE'], 'created_on');
+        const msPlatCol = pickMsCol(['platform', 'Platform'], 'platform');
+        const msBrandCol = pickMsCol(['brand', 'Brand'], 'brand');
+        const msCatCol = pickMsCol(['category', 'Category'], 'category');
+        const msLocCol = pickMsCol(['location', 'Location', 'city', 'City'], 'location');
+        const msItemColResolved = isSkuLevel
+            ? pickMsCol(['item_name', 'product', 'Product', 'sku'], 'item_name')
+            : msBrandCol;
 
         // Build conditions for PDP table
         const buildPdpConds = () => {
             const dateCol = src.isAgg ? 'date' : 'toDate(DATE)';
             const conds = [`${dateCol} BETWEEN '${sDateStr}' AND '${eDateStr}'`];
 
-            if (platformArr.length > 0 && !platformArr.includes('All')) {
+            if (normPlatforms.length > 0) {
                 const platformCol = src.isAgg ? 'platform' : 'Platform';
-                conds.push(`lower(${platformCol}) IN (${platformArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(', ')})`);
+                conds.push(`lower(trim(${platformCol})) IN (${normPlatforms.map(p => `'${escapeStr(p)}'`).join(', ')})`);
             }
-            if (brandArr.length > 0 && !brandArr.includes('All')) {
+            if (normBrands.length > 0) {
                 const brandCol = src.isAgg ? 'brand' : 'Brand';
-                conds.push(`lower(${brandCol}) IN (${brandArr.map(b => `'${escapeStr(b.toLowerCase())}'`).join(', ')})`);
+                conds.push(`lower(trim(${brandCol})) IN (${normBrands.map(b => `'${escapeStr(b)}'`).join(', ')})`);
             }
-            if (categoryArr.length > 0 && !categoryArr.includes('All')) {
+            if (normCategories.length > 0) {
                 const catCol = src.isAgg ? 'category' : PRODUCT_CATEGORY_SQL;
-                conds.push(`${catCol} IN (${categoryArr.map(c => `'${escapeStr(c)}'`).join(', ')})`);
+                conds.push(`lower(trim(${catCol})) IN (${normCategories.map(c => `'${escapeStr(c)}'`).join(', ')})`);
             }
-            if (locationArr.length > 0 && !locationArr.includes('All')) {
+            if (normSubCategories.length > 0 && src.f.subCategory) {
+                conds.push(`lower(${trimSubCategorySql(src.f.subCategory)}) IN (${normSubCategories.map(sc => `'${escapeStr(sc)}'`).join(', ')})`);
+            }
+            if (normLocations.length > 0) {
                 const locCol = src.isAgg ? 'location' : 'Location';
-                conds.push(`lower(${locCol}) IN (${locationArr.map(l => `'${escapeStr(l.toLowerCase())}'`).join(', ')})`);
+                conds.push(`lower(trim(${locCol})) IN (${normLocations.map(l => `'${escapeStr(l)}'`).join(', ')})`);
             }
 
             return conds.join(' AND ');
@@ -16072,63 +16220,67 @@ const getCrossPlatformBrandMatrix = async (filters) => {
         // Build conditions for PM table
         const buildPmConds = () => {
             const conds = [`${pmSrc.f.date} BETWEEN '${sDateStr}' AND '${eDateStr}'`];
-            if (platformArr.length > 0 && !platformArr.includes('All')) {
-                conds.push(`lower(${pmSrc.f.platform}) IN (${platformArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(', ')})`);
+            if (normPlatforms.length > 0) {
+                conds.push(`lower(trim(${pmSrc.f.platform})) IN (${normPlatforms.map(p => `'${escapeStr(p)}'`).join(', ')})`);
             }
-            if (brandArr.length > 0 && !brandArr.includes('All')) {
-                conds.push(`lower(${pmSrc.f.brand}) IN (${brandArr.map(b => `'${escapeStr(b.toLowerCase())}'`).join(', ')})`);
+            if (normBrands.length > 0) {
+                conds.push(`lower(trim(${pmSrc.f.brand})) IN (${normBrands.map(b => `'${escapeStr(b)}'`).join(', ')})`);
             }
-            if (categoryArr.length > 0 && !categoryArr.includes('All')) {
-                conds.push(`lower(${pmSrc.f.category}) IN (${categoryArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
+            if (normCategories.length > 0) {
+                conds.push(`lower(trim(${pmSrc.f.category})) IN (${normCategories.map(c => `'${escapeStr(c)}'`).join(', ')})`);
             }
-            if (locationArr.length > 0 && !locationArr.includes('All') && pmSrc.f.location && pmSrc.f.location !== "'Unknown'") {
-                conds.push(`lower(${pmSrc.f.location}) IN (${locationArr.map(l => `'${escapeStr(l.toLowerCase())}'`).join(', ')})`);
+            if (normLocations.length > 0 && pmSrc.f.location && pmSrc.f.location !== "'Unknown'") {
+                conds.push(`lower(trim(${pmSrc.f.location})) IN (${normLocations.map(l => `'${escapeStr(l)}'`).join(', ')})`);
             }
             return conds.join(' AND ');
         };
 
         // Build conditions for MS table
-        const buildMsConds = () => {
-            const conds = [`toDate(created_on) BETWEEN '${sDateStr}' AND '${eDateStr}'`, `sales IS NOT NULL`];
-            if (platformArr.length > 0 && !platformArr.includes('All')) {
-                conds.push(`lower(platform) IN (${platformArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(', ')})`);
+        const buildMsConds = (includeBrand = true) => {
+            const conds = [`toDate(${msDateCol}) BETWEEN '${sDateStr}' AND '${eDateStr}'`, `sales IS NOT NULL`, `${msPlatCol} IS NOT NULL`, `${msPlatCol} != ''`];
+            if (normPlatforms.length > 0) {
+                conds.push(`lower(trim(${msPlatCol})) IN (${normPlatforms.map(p => `'${escapeStr(p)}'`).join(', ')})`);
             }
-            if (brandArr.length > 0 && !brandArr.includes('All')) {
-                conds.push(`lower(brand) IN (${brandArr.map(b => `'${escapeStr(b.toLowerCase())}'`).join(', ')})`);
+            if (includeBrand && normBrands.length > 0) {
+                conds.push(`lower(trim(${msBrandCol})) IN (${normBrands.map(b => `'${escapeStr(b)}'`).join(', ')})`);
             }
-            if (categoryArr.length > 0 && !categoryArr.includes('All')) {
-                conds.push(`category IN (${categoryArr.map(c => `'${escapeStr(c)}'`).join(', ')})`);
+            if (normCategories.length > 0) {
+                conds.push(`lower(trim(${msCatCol})) IN (${normCategories.map(c => `'${escapeStr(c)}'`).join(', ')})`);
             }
-            if (locationArr.length > 0 && !locationArr.includes('All')) {
-                conds.push(`lower(Location) IN (${locationArr.map(l => `'${escapeStr(l.toLowerCase())}'`).join(', ')})`);
+            if (normLocations.length > 0) {
+                conds.push(`lower(trim(${msLocCol})) IN (${normLocations.map(l => `'${escapeStr(l)}'`).join(', ')})`);
             }
             return conds.join(' AND ');
         };
 
-        // Build conditions for KW table
-        const buildKwConds = () => {
+        // Build conditions for KW table (brand filter applies to numerator only, keeping platform SOS denominator intact)
+        const buildKwConds = (includeBrand = true) => {
             const conds = [`toDate(DATE) BETWEEN '${sDateStr}' AND '${eDateStr}'`, `platform_name IS NOT NULL`, `platform_name != ''`];
-            if (platformArr.length > 0 && !platformArr.includes('All')) {
-                conds.push(`lower(platform_name) IN (${platformArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(', ')})`);
+            if (normPlatforms.length > 0) {
+                conds.push(`lower(trim(platform_name)) IN (${normPlatforms.map(p => `'${escapeStr(p)}'`).join(', ')})`);
             }
-            if (locationArr.length > 0 && !locationArr.includes('All')) {
-                conds.push(`lower(location_name) IN (${locationArr.map(l => `'${escapeStr(l.toLowerCase())}'`).join(', ')})`);
+            if (includeBrand && normBrands.length > 0) {
+                conds.push(`lower(trim(brand)) IN (${normBrands.map(b => `'${escapeStr(b)}'`).join(', ')})`);
             }
-            if (categoryArr.length > 0 && !categoryArr.includes('All')) {
-                conds.push(`lower(keyword_category) IN (${categoryArr.map(c => `'${escapeStr(c.toLowerCase())}'`).join(', ')})`);
+            if (normLocations.length > 0) {
+                conds.push(`lower(trim(location_name)) IN (${normLocations.map(l => `'${escapeStr(l)}'`).join(', ')})`);
+            }
+            if (normCategories.length > 0) {
+                conds.push(`lower(trim(keyword_category)) IN (${normCategories.map(c => `'${escapeStr(c)}'`).join(', ')})`);
             }
             return conds.join(' AND ');
         };
 
         const pdpConds = buildPdpConds();
         const pmConds = buildPmConds();
-        const msConds = buildMsConds();
-        const kwConds = buildKwConds();
+        const msConds = buildMsConds(true);
+        const msDenConds = buildMsConds(false);
+        const kwNumConds = buildKwConds(true);
+        const kwDenConds = buildKwConds(false);
 
         const pdpItemCol = isSkuLevel ? (src.isAgg ? 'product' : 'Product') : (src.isAgg ? 'brand' : 'Brand');
         const pdpPlatCol = src.isAgg ? 'platform' : 'Platform';
         const pmItemCol = isSkuLevel ? pmSrc.f.product : pmSrc.f.brand;
-        const msItemCol = isSkuLevel ? 'item_name' : 'brand';
 
         const [pdpRes, pmRes, msRes, msTotalRes, kwNumRes, kwDenRes, platformsRes] = await Promise.all([
             queryClickHouse(`
@@ -16146,7 +16298,7 @@ const getCrossPlatformBrandMatrix = async (filters) => {
                 WHERE ${pdpConds} AND ${pdpItemCol} IS NOT NULL AND ${pdpItemCol} != '' AND ${pdpPlatCol} IS NOT NULL AND ${pdpPlatCol} != ''
                 GROUP BY item, brand, platform
                 ${isSkuLevel ? 'LIMIT 1000' : ''}
-            `),
+            `).catch((err) => { console.warn('[CrossPlatformMatrix] PDP query error:', err.message); return []; }),
             queryClickHouse(`
                 SELECT 
                     ${pmItemCol} as item,
@@ -16161,24 +16313,24 @@ const getCrossPlatformBrandMatrix = async (filters) => {
                 WHERE ${pmConds} AND ${pmItemCol} IS NOT NULL AND ${pmItemCol} != '' AND ${pmSrc.f.platform} IS NOT NULL AND ${pmSrc.f.platform} != ''
                 GROUP BY item, brand, platform
                 ${isSkuLevel ? 'LIMIT 1000' : ''}
-            `),
+            `).catch((err) => { console.warn('[CrossPlatformMatrix] PM query error:', err.message); return []; }),
             queryClickHouse(`
                 SELECT 
-                    ${msItemCol} as item,
-                    brand,
-                    platform,
+                    ${msItemColResolved} as item,
+                    ${msBrandCol} as brand,
+                    ${msPlatCol} as platform,
                     SUM(ifNull(toFloat64OrZero(toString(sales)), 0)) as brand_ms_sales
                 FROM rb_ms_olap
-                WHERE ${msConds} AND ${msItemCol} IS NOT NULL AND ${msItemCol} != '' AND platform IS NOT NULL AND platform != ''
+                WHERE ${msConds} AND ${msItemColResolved} IS NOT NULL AND ${msItemColResolved} != ''
                 GROUP BY item, brand, platform
                 ${isSkuLevel ? 'LIMIT 1000' : ''}
-            `),
+            `).catch((err) => { console.warn('[CrossPlatformMatrix] MS query error:', err.message); return []; }),
             queryClickHouse(`
                 SELECT 
-                    lower(platform) as platform,
+                    lower(${msPlatCol}) as platform,
                     SUM(ifNull(toFloat64OrZero(toString(sales)), 0)) as total_ms_sales
                 FROM rb_ms_olap
-                WHERE toDate(created_on) BETWEEN '${sDateStr}' AND '${eDateStr}' AND sales IS NOT NULL AND platform IS NOT NULL AND platform != ''
+                WHERE ${msDenConds}
                 GROUP BY platform
             `).catch(() => []),
             queryClickHouse(`
@@ -16190,7 +16342,7 @@ const getCrossPlatformBrandMatrix = async (filters) => {
                     ifNull(sumIf(toInt32(overall), toInt32(spons) = 1), 0) as num_spons,
                     ifNull(sumIf(toInt32(overall), toInt32(spons) = 0), 0) as num_organic
                 FROM rb_kw_olap
-                WHERE ${kwConds} AND ${isSkuLevel ? 'keyword_search_product' : 'brand'} IS NOT NULL AND ${isSkuLevel ? 'keyword_search_product' : 'brand'} != ''
+                WHERE ${kwNumConds} AND ${isSkuLevel ? 'keyword_search_product' : 'brand'} IS NOT NULL AND ${isSkuLevel ? 'keyword_search_product' : 'brand'} != ''
                 GROUP BY item, brand, platform
             `).catch(() => []),
             queryClickHouse(`
@@ -16200,7 +16352,7 @@ const getCrossPlatformBrandMatrix = async (filters) => {
                     ifNull(sumIf(toInt32(overall), toInt32(spons) = 1), 0) as den_spons,
                     ifNull(sumIf(toInt32(overall), toInt32(spons) = 0), 0) as den_organic
                 FROM rb_kw_olap
-                WHERE ${kwConds}
+                WHERE ${kwDenConds}
                 GROUP BY platform
             `).catch(() => []),
             queryClickHouse(`
@@ -16235,6 +16387,13 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             return itemMap.get(key);
         };
 
+        const findExistingItemEntry = (itemName) => {
+            const lowerKey = String(itemName || '').trim().toLowerCase();
+            if (!lowerKey) return null;
+            const key = itemKeyMap.get(lowerKey);
+            return key ? itemMap.get(key) || null : null;
+        };
+
         const msTotalMap = new Map();
         (msTotalRes || []).forEach(r => {
             if (r.platform) msTotalMap.set(String(r.platform).toLowerCase(), parseFloat(r.total_ms_sales || 0));
@@ -16251,31 +16410,7 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             }
         });
 
-        // Populate SOS metrics (Overall SOS, Sponsored SOS, Organic SOS)
-        (kwNumRes || []).forEach(r => {
-            if (!r.item || !r.platform) return;
-            const entry = getItemEntry(r.item, r.brand || r.item);
-            const pKey = String(r.platform).toLowerCase();
-            if (!entry.platforms[pKey]) entry.platforms[pKey] = {};
-
-            const denData = kwDenMap.get(pKey) || {};
-            const numOverall = parseFloat(r.num_overall || 0);
-            const numSpons = parseFloat(r.num_spons || 0);
-            const numOrganic = parseFloat(r.num_organic || 0);
-
-            const overallSos = (denData.denOverall > 0) ? (numOverall / denData.denOverall) * 100 : null;
-            const sponsoredSos = (denData.denSpons > 0) ? (numSpons / denData.denSpons) * 100 : null;
-            const organicSos = (denData.denOrganic > 0) ? (numOrganic / denData.denOrganic) * 100 : null;
-
-            entry.platforms[pKey].sos = overallSos;
-            entry.platforms[pKey].overall_sos = overallSos;
-            entry.platforms[pKey].sponsored_sos = sponsoredSos;
-            entry.platforms[pKey].adSos = sponsoredSos;
-            entry.platforms[pKey].organic_sos = organicSos;
-            entry.platforms[pKey].organicSos = organicSos;
-        });
-
-        // Populate PDP metrics (OSA, Price, Promo)
+        // Populate PDP metrics first — only brands/items present in rb_pdp_olap appear as rows
         pdpRes.forEach(r => {
             if (!r.item || !r.platform) return;
             const entry = getItemEntry(r.item, r.brand);
@@ -16302,10 +16437,42 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             entry.platforms[pKey].promoMyBrand = discount;
         });
 
-        // Populate PM metrics
+        const resolveOtherSourceEntry = (itemName, brandName) => (
+            normSubCategories.length > 0
+                ? findExistingItemEntry(itemName)
+                : getItemEntry(itemName, brandName)
+        );
+
+        // Enrich SOS metrics (Overall SOS, Sponsored SOS, Organic SOS); when subCategory is active, restrict to rb_pdp_olap items
+        (kwNumRes || []).forEach(r => {
+            if (!r.item || !r.platform) return;
+            const entry = resolveOtherSourceEntry(r.item, r.brand || r.item);
+            if (!entry) return;
+            const pKey = String(r.platform).toLowerCase();
+            if (!entry.platforms[pKey]) entry.platforms[pKey] = {};
+
+            const denData = kwDenMap.get(pKey) || {};
+            const numOverall = parseFloat(r.num_overall || 0);
+            const numSpons = parseFloat(r.num_spons || 0);
+            const numOrganic = parseFloat(r.num_organic || 0);
+
+            const overallSos = (denData.denOverall > 0) ? (numOverall / denData.denOverall) * 100 : null;
+            const sponsoredSos = (denData.denSpons > 0) ? (numSpons / denData.denSpons) * 100 : null;
+            const organicSos = (denData.denOrganic > 0) ? (numOrganic / denData.denOrganic) * 100 : null;
+
+            entry.platforms[pKey].sos = overallSos;
+            entry.platforms[pKey].overall_sos = overallSos;
+            entry.platforms[pKey].sponsored_sos = sponsoredSos;
+            entry.platforms[pKey].adSos = sponsoredSos;
+            entry.platforms[pKey].organic_sos = organicSos;
+            entry.platforms[pKey].organicSos = organicSos;
+        });
+
+        // Enrich PM metrics; when subCategory is active, restrict to rb_pdp_olap items
         pmRes.forEach(r => {
             if (!r.item || !r.platform) return;
-            const entry = getItemEntry(r.item, r.brand);
+            const entry = resolveOtherSourceEntry(r.item, r.brand);
+            if (!entry) return;
             const pKey = String(r.platform).toLowerCase();
             if (!entry.platforms[pKey]) entry.platforms[pKey] = {};
 
@@ -16321,10 +16488,11 @@ const getCrossPlatformBrandMatrix = async (filters) => {
             entry.platforms[pKey].aov = orders > 0 ? offtake / orders : null;
         });
 
-        // Populate MS metrics (Market Share %)
+        // Enrich MS metrics (Market Share %); when subCategory is active, restrict to rb_pdp_olap items
         msRes.forEach(r => {
             if (!r.item || !r.platform) return;
-            const entry = getItemEntry(r.item, r.brand);
+            const entry = resolveOtherSourceEntry(r.item, r.brand);
+            if (!entry) return;
             const pKey = String(r.platform).toLowerCase();
             if (!entry.platforms[pKey]) entry.platforms[pKey] = {};
             const bSales = parseFloat(r.brand_ms_sales || 0);

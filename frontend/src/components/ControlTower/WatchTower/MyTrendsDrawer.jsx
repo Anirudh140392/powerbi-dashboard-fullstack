@@ -35,8 +35,8 @@ const MyTrendsDrawer = ({ open, onClose, trendData = {}, trendParams = {} }) => 
   const [selectedPeriod, setSelectedPeriod] = useState('3M');
   const [timeStep, setTimeStep] = useState('Weekly');
   const [selectedMetrics, setSelectedMetrics] = useState({
-    offtake: !isPrestige,
-    quantitySold: !isPrestige,
+    offtake: true,
+    quantitySold: true,
     estCategoryShare: !isPrestige,
     osa: true,
     discount: !isPrestige,

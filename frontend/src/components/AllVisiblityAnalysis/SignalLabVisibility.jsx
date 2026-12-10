@@ -1261,7 +1261,7 @@ function SignalCard({ sku, metricType, onShowDetails }) {
                                 {metricType === "inventory" ? "DOI" : (isPrestige ? primary.label : "Offtakes")}
                             </div>
                             <div className="text-base font-semibold">
-                                {metricType === "inventory" ? (sku.kpis?.doi || '-') : (isPrestige ? (sku.kpis[primary.key] || '-') : sku.offtakeValue)}
+                                {metricType === "inventory" ? (sku.kpis?.doi || '-') : (isPrestige ? (primary.key === "offtakeValue" ? (sku.offtakeValue || '-') : (sku.kpis[primary.key] || '-')) : sku.offtakeValue)}
                             </div>
                         </div>
                     ) : <div />}
@@ -1336,6 +1336,7 @@ function SignalLabBase({ metricType, usePagination = true, loading = false }) {
     const {
         platform: globalPlatform,
         selectedCategory,
+        selectedAvailSubCategory,
         selectedLocation,
         selectedBrand,
         selectedChannel,
@@ -1400,6 +1401,13 @@ function SignalLabBase({ metricType, usePagination = true, loading = false }) {
                         params.append('category', selectedCategory);
                     }
                 }
+                if (metricType === 'availability' && selectedAvailSubCategory && selectedAvailSubCategory !== 'All') {
+                    if (Array.isArray(selectedAvailSubCategory)) {
+                        params.append('subCategory', selectedAvailSubCategory.join(','));
+                    } else {
+                        params.append('subCategory', selectedAvailSubCategory);
+                    }
+                }
                 if (timeStart) params.append('startDate', typeof timeStart === 'string' ? timeStart : timeStart.format('YYYY-MM-DD'));
                 if (timeEnd) params.append('endDate', typeof timeEnd === 'string' ? timeEnd : timeEnd.format('YYYY-MM-DD'));
                 if (selectedKeyword && selectedKeyword !== 'All') params.append('keyword', selectedKeyword);
@@ -1435,7 +1443,7 @@ function SignalLabBase({ metricType, usePagination = true, loading = false }) {
 
         fetchSignalLab();
         return () => { cancelled = true; };
-    }, [metricType, signalType, globalPlatform, selectedCategory, selectedLocation, selectedBrand, selectedChannel, timeStart, timeEnd, selectedKeyword, retryCount]);
+    }, [metricType, signalType, globalPlatform, selectedCategory, selectedAvailSubCategory, selectedLocation, selectedBrand, selectedChannel, timeStart, timeEnd, selectedKeyword, retryCount]);
 
     // Fetch when page or rowsPerPage changes (server-side pagination)
     useEffect(() => {
@@ -1483,6 +1491,13 @@ function SignalLabBase({ metricType, usePagination = true, loading = false }) {
                         params.append('category', selectedCategory.join(','));
                     } else {
                         params.append('category', selectedCategory);
+                    }
+                }
+                if (metricType === 'availability' && selectedAvailSubCategory && selectedAvailSubCategory !== 'All') {
+                    if (Array.isArray(selectedAvailSubCategory)) {
+                        params.append('subCategory', selectedAvailSubCategory.join(','));
+                    } else {
+                        params.append('subCategory', selectedAvailSubCategory);
                     }
                 }
                 if (timeStart) params.append('startDate', typeof timeStart === 'string' ? timeStart : timeStart.format('YYYY-MM-DD'));

@@ -1888,6 +1888,7 @@ function AvailabilityFilterModal({
   channels = [], selectedChannel, setSelectedChannel,
   platforms = [], platform, setPlatform,
   categories = [], selectedCategory, setSelectedCategory,
+  subCategories = [], selectedSubCategory = "All", setSelectedSubCategory,
   brands = [], selectedBrand, setSelectedBrand,
   subBrands = [], selectedSubBrand = "All", setSelectedSubBrand,
   locations = [], selectedLocation, setSelectedLocation,
@@ -1924,10 +1925,27 @@ function AvailabilityFilterModal({
 
   const hasSubBrands = (localSubBrands && localSubBrands.length > 0) || (subBrands && subBrands.length > 0);
 
+  const [localSubCategories, setLocalSubCategories] = React.useState(subCategories);
+  React.useEffect(() => {
+    setLocalSubCategories(Array.isArray(subCategories) ? subCategories : []);
+  }, [subCategories]);
+
+  // Only show Sub-category tab for clients whose rb_pdp_olap table contains sub_category data
+  const hasSubCategories = Array.isArray(subCategories) && subCategories.length > 0;
+
   const baseTabs = hideChannel ? AVAIL_FILTER_TABS.filter(t => t.key !== "channel") : AVAIL_FILTER_TABS;
   let availableTabs = [...baseTabs];
   if (!isDrlUser) {
     availableTabs = availableTabs.filter(t => t.key !== "sapCode");
+  }
+  if (hasSubCategories) {
+    const catIdx = availableTabs.findIndex(t => t.key === "category");
+    const subCatTab = { key: "subCategory", label: "Sub-category", icon: ListFilter };
+    if (catIdx !== -1) {
+      availableTabs.splice(catIdx + 1, 0, subCatTab);
+    } else {
+      availableTabs.unshift(subCatTab);
+    }
   }
   if (isMarsUser) {
     const catIdx = availableTabs.findIndex(t => t.key === "category");
@@ -1950,9 +1968,16 @@ function AvailabilityFilterModal({
   const [activeTab, setActiveTab] = React.useState(hideChannel ? "category" : "channel");
   const [searchTerm, setSearchTerm] = React.useState("");
 
+  React.useEffect(() => {
+    if (activeTab === "subCategory" && !hasSubCategories) {
+      setActiveTab(hideChannel ? "category" : "channel");
+    }
+  }, [activeTab, hasSubCategories, hideChannel]);
+
   const [draftChannel, setDraftChannel] = React.useState(selectedChannel);
   const [draftPlatform, setDraftPlatform] = React.useState(platform);
   const [draftCategory, setDraftCategory] = React.useState(selectedCategory);
+  const [draftSubCategory, setDraftSubCategory] = React.useState(selectedSubCategory);
   const [draftBrand, setDraftBrand] = React.useState(selectedBrand);
   const [draftSubBrand, setDraftSubBrand] = React.useState(selectedSubBrand);
   const [draftLocation, setDraftLocation] = React.useState(selectedLocation);
@@ -1978,6 +2003,7 @@ function AvailabilityFilterModal({
       setDraftChannel(selectedChannel);
       setDraftPlatform(platform);
       setDraftCategory(selectedCategory);
+      setDraftSubCategory(selectedSubCategory);
       setDraftBrand(selectedBrand);
       setDraftSubBrand(selectedSubBrand);
       setDraftLocation(selectedLocation);
@@ -1986,6 +2012,7 @@ function AvailabilityFilterModal({
       setDraftProductType(selectedProductType);
       setLocalPlatforms(platforms);
       setLocalCategories(categories);
+      setLocalSubCategories(Array.isArray(subCategories) ? subCategories : []);
       setLocalBrands(brands);
       setLocalSubBrands(subBrands);
       setLocalLocations(locations);
@@ -2166,6 +2193,40 @@ function AvailabilityFilterModal({
       .catch(() => { });
   }, [draftPlatform, draftCategory, draftBrand, open]);
 
+  // CASCADE: draftPlatform, draftCategory, draftBrand, draftSubBrand → subCategories
+  React.useEffect(() => {
+    if (!open || !hasSubCategories) return;
+
+    const params = {};
+    if (draftPlatform && draftPlatform !== "All") {
+      params.platform = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
+    }
+    if (draftCategory && draftCategory !== "All") {
+      params.category = Array.isArray(draftCategory) ? draftCategory.join(",") : draftCategory;
+    }
+    if (draftBrand && draftBrand !== "All") {
+      params.brand = Array.isArray(draftBrand) ? draftBrand.join(",") : draftBrand;
+    }
+    if (draftSubBrand && draftSubBrand !== "All") {
+      params.subBrand = Array.isArray(draftSubBrand) ? draftSubBrand.join(",") : draftSubBrand;
+    }
+
+    axiosInstance.get("/availability-analysis/sub-categories", { params })
+      .then(res => {
+        if (res.data && Array.isArray(res.data)) {
+          setLocalSubCategories(res.data);
+          setDraftSubCategory(prev => {
+            if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
+            const currList = Array.isArray(prev) ? prev : [prev];
+            const valid = currList.filter(s => res.data.some(opt => opt.toLowerCase() === String(s).toLowerCase()));
+            if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
+            return (valid.length === res.data.length && res.data.length > 0) ? "All" : (valid.length === 1 ? valid[0] : valid);
+          });
+        }
+      })
+      .catch(() => { });
+  }, [draftPlatform, draftCategory, draftBrand, draftSubBrand, open, hasSubCategories]);
+
   // CASCADE: draftPlatform, draftCategory, draftBrand → sapCodes
   React.useEffect(() => {
     if (!open || !isDrlUser) return;
@@ -2209,6 +2270,7 @@ function AvailabilityFilterModal({
     channel: { options: channels, value: draftChannel, onChange: setDraftChannel },
     platform: { options: localPlatforms, value: draftPlatform, onChange: setDraftPlatform },
     category: { options: localCategories, value: draftCategory, onChange: setDraftCategory },
+    subCategory: { options: localSubCategories, value: draftSubCategory, onChange: setDraftSubCategory },
     productType: { options: localProductTypes && localProductTypes.length > 0 ? localProductTypes : ["Silver", "Bronze", "Gold"], value: draftProductType, onChange: setDraftProductType },
     brand: { options: localBrands, value: draftBrand, onChange: setDraftBrand },
     subBrand: { options: localSubBrands, value: draftSubBrand, onChange: setDraftSubBrand },
@@ -2262,6 +2324,7 @@ function AvailabilityFilterModal({
     setSelectedChannel(draftChannel);
     setPlatform(draftPlatform);
     setSelectedCategory(draftCategory);
+    if (setSelectedSubCategory) setSelectedSubCategory(draftSubCategory);
     setSelectedBrand(draftBrand);
     if (setSelectedSubBrand) setSelectedSubBrand(draftSubBrand);
     setSelectedLocation(draftLocation);
@@ -2279,6 +2342,7 @@ function AvailabilityFilterModal({
       setDraftPlatform("All");
     }
     setDraftCategory("All");
+    setDraftSubCategory("All");
     setDraftBrand("All");
     setDraftSubBrand("All");
     setDraftLocation("All");
@@ -4514,6 +4578,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
     subCategories,
     selectedSubCategory,
     setSelectedSubCategory,
+    availSubCategories,
+    selectedAvailSubCategory,
+    setSelectedAvailSubCategory,
     maxDate,
     minDate,
     datesFetched,
@@ -4576,6 +4643,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
     setSelectedRank("Top 10");
     setVisibilityMode("sos");
     if (setSelectedSubCategory) setSelectedSubCategory("All");
+    if (setSelectedAvailSubCategory) setSelectedAvailSubCategory("All");
     if (setSelectedSubBrand) setSelectedSubBrand("All");
     if (setSelectedSapCode) setSelectedSapCode("All");
 
@@ -4596,6 +4664,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
         ...prev,
         brand: undefined,
         category: undefined,
+        subCategory: undefined,
         subBrand: undefined,
         platform: hasRestrictedPlatforms ? platforms.filter(p => p !== 'All') : "All",
         channel: "All",
@@ -4611,7 +4680,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
   }, [
     setSelectedCategory, setSelectedBrand,
     setSelectedLocation, setSelectedMsl, setSelectedKeyword, setSelectedKeywordType,
-    setSelectedRank, setVisibilityMode, setSelectedSubCategory, setSelectedSubBrand, setSelectedSapCode,
+    setSelectedRank, setVisibilityMode, setSelectedSubCategory, setSelectedAvailSubCategory, setSelectedSubBrand, setSelectedSapCode,
     setSelectedChannel, setPlatform, hasRestrictedPlatforms, platforms,
     setPaPriority, setPaStatus, setPaPlatform, setPaBrand, setPaCity,
     onFiltersChange, setUserSetDate, setComparisonLabel,
@@ -5001,6 +5070,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                         }
                         if (selectedCategory !== "All" && !(Array.isArray(selectedCategory) && selectedCategory.length === categories.length)) count++;
                         if (title === "Availability Analysis") {
+                          if (availSubCategories.length > 0 && selectedAvailSubCategory !== "All" && !(Array.isArray(selectedAvailSubCategory) && (selectedAvailSubCategory.includes("All") || selectedAvailSubCategory.length === availSubCategories.length))) count++;
                           if (selectedBrand !== "All" && !(Array.isArray(selectedBrand) && selectedBrand.includes("All"))) count++;
                           if (selectedLocation !== "All" && !(Array.isArray(selectedLocation) && selectedLocation.length === locations.length)) count++;
                           if (selectedMsl !== "All" && !(Array.isArray(selectedMsl) && selectedMsl.includes("All"))) count++;
@@ -5166,6 +5236,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       categories={categories}
                       selectedCategory={selectedCategory}
                       setSelectedCategory={setSelectedCategory}
+                      subCategories={availSubCategories}
+                      selectedSubCategory={selectedAvailSubCategory}
+                      setSelectedSubCategory={setSelectedAvailSubCategory}
                       locations={locations}
                       selectedLocation={selectedLocation}
                       setSelectedLocation={setSelectedLocation}

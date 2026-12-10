@@ -10,7 +10,10 @@ import SegmentMatrixView from './SegmentMatrixView';
 import { PriceVarianceStrip } from './PriceVarianceStrip';
 import { StarDistributionChart } from './StarDistributionChart';
 import type { Review } from '../types';
-import type { ProductCategory } from '../hooks/useRatingsAPI';
+import { normalizeCategory, type ProductCategory } from '../hooks/useRatingsAPI';
+
+const normalizeFeedbackCategory = (raw?: string | null): string =>
+    normalizeCategory(String(raw || 'General').replace(/_/g, ' '));
 
 // V7 Taxonomy Categories
 const CATEGORY_CONFIG: Record<string, { icon: React.ElementType; color: string; bgColor: string }> = {
@@ -19,7 +22,7 @@ const CATEGORY_CONFIG: Record<string, { icon: React.ElementType; color: string; 
     Usability: { icon: Users, color: 'text-green-600', bgColor: 'bg-green-50 dark:bg-green-900/20' },
     Value: { icon: TrendingUp, color: 'text-yellow-600', bgColor: 'bg-yellow-50 dark:bg-yellow-900/20' },
     Safety: { icon: AlertTriangle, color: 'text-red-600', bgColor: 'bg-red-50 dark:bg-red-900/20' },
-    Customer_Service: { icon: MessageSquare, color: 'text-orange-600', bgColor: 'bg-orange-50 dark:bg-orange-900/20' },
+    'Customer Service': { icon: MessageSquare, color: 'text-orange-600', bgColor: 'bg-orange-50 dark:bg-orange-900/20' },
     Delivery: { icon: Package, color: 'text-teal-600', bgColor: 'bg-teal-50 dark:bg-teal-900/20' },
     General: { icon: BarChart3, color: 'text-gray-600', bgColor: 'bg-gray-50 dark:bg-gray-900/20' },
     Brand: { icon: Award, color: 'text-indigo-600', bgColor: 'bg-indigo-50 dark:bg-indigo-900/20' }
@@ -123,11 +126,19 @@ export default function CompetitorIntelligence({
         return mapping;
     }, [competitorReviews]);
 
-    // Get all reviews combined with normalized brand label
+    // Get all reviews combined with normalized brand label and feedback category
     const allReviews = useMemo(() => {
         const nbf = (brand: string) => { const base = normalizeBrand(brand); return brandCaseMap[base] || base; };
-        const prestige = prestigeReviews.map(r => ({ ...r, brand: 'Prestige' }));
-        const competitors = filteredCompetitorReviews.map(r => ({ ...r, brand: nbf(r.brand || 'Other') }));
+        const prestige = prestigeReviews.map(r => ({
+            ...r,
+            brand: 'Prestige',
+            normalizedSentimentCategory: normalizeFeedbackCategory(r.sentimentCategory),
+        }));
+        const competitors = filteredCompetitorReviews.map(r => ({
+            ...r,
+            brand: nbf(r.brand || 'Other'),
+            normalizedSentimentCategory: normalizeFeedbackCategory(r.sentimentCategory),
+        }));
         return [...prestige, ...competitors];
     }, [prestigeReviews, filteredCompetitorReviews, brandCaseMap]);
 
@@ -186,7 +197,7 @@ export default function CompetitorIntelligence({
             if (isNegative) metrics[brand].negative++;
             if (isPositive) metrics[brand].positive++;
 
-            const category = r.sentimentCategory || 'General';
+            const category = r.normalizedSentimentCategory;
             if (!metrics[brand].categories[category]) {
                 metrics[brand].categories[category] = { total: 0, negative: 0 };
             }
@@ -206,7 +217,11 @@ export default function CompetitorIntelligence({
 
     // Category comparison data
     const categoryComparison = useMemo(() => {
-        const categories = Object.keys(CATEGORY_CONFIG);
+        const catSet = new Set(Object.keys(CATEGORY_CONFIG));
+        Object.values(brandMetrics).forEach(m => {
+            Object.keys(m.categories).forEach(c => catSet.add(c));
+        });
+        const categories = Array.from(catSet);
 
         return categories.map(category => {
             const prestigeData = brandMetrics['Prestige']?.categories[category] || { total: 0, negative: 0 };
@@ -248,11 +263,13 @@ export default function CompetitorIntelligence({
                         return sortDirection === 'asc'
                             ? a.category.localeCompare(b.category)
                             : b.category.localeCompare(a.category);
-                    case 'prestige':
-                        // Calculate prestige avg rating for sorting
-                        aVal = prestigeReviews.filter(r => r.sentimentCategory === a.category).reduce((s, r) => s + (r.rating || 3), 0) / Math.max(a.prestigeTotal, 1);
-                        bVal = prestigeReviews.filter(r => r.sentimentCategory === b.category).reduce((s, r) => s + (r.rating || 3), 0) / Math.max(b.prestigeTotal, 1);
+                    case 'prestige': {
+                        const aRevs = allReviews.filter(r => r.brand === 'Prestige' && r.normalizedSentimentCategory === a.category);
+                        const bRevs = allReviews.filter(r => r.brand === 'Prestige' && r.normalizedSentimentCategory === b.category);
+                        aVal = aRevs.reduce((s, r) => s + (r.rating || 3), 0) / Math.max(a.prestigeTotal, 1);
+                        bVal = bRevs.reduce((s, r) => s + (r.rating || 3), 0) / Math.max(b.prestigeTotal, 1);
                         break;
+                    }
                     case 'reviews':
                         aVal = a.prestigeTotal;
                         bVal = b.prestigeTotal;
@@ -264,7 +281,7 @@ export default function CompetitorIntelligence({
                 }
                 return sortDirection === 'asc' ? aVal - bVal : bVal - aVal;
             });
-    }, [brandMetrics, competitorBrands, sortColumn, sortDirection, prestigeReviews]);
+    }, [brandMetrics, competitorBrands, sortColumn, sortDirection, allReviews]);
 
     // Subcategory comparison for selected category
     const subcategoryComparison = useMemo(() => {
@@ -273,7 +290,7 @@ export default function CompetitorIntelligence({
         const subcatMap: Record<string, Record<string, { total: number; negative: number }>> = {};
 
         allReviews.forEach(r => {
-            if (r.sentimentCategory !== selectedCategory) return;
+            if (r.normalizedSentimentCategory !== selectedCategory) return;
             const brand = r.brand || 'Unknown';
             const subcategory = r.subcategory || 'General_Feedback';
 
@@ -877,7 +894,7 @@ export default function CompetitorIntelligence({
                                             const isExpanded = selectedCategory === cat.category && viewLevel === 'overview';
 
                                             // Calculate Prestige avg rating for this category
-                                            const prestigeCatReviews = prestigeReviews.filter(r => r.sentimentCategory === cat.category);
+                                            const prestigeCatReviews = allReviews.filter(r => r.brand === 'Prestige' && r.normalizedSentimentCategory === cat.category);
                                             const prestigeAvgRating = prestigeCatReviews.length > 0
                                                 ? prestigeCatReviews.reduce((s, r) => s + (r.rating || 3), 0) / prestigeCatReviews.length
                                                 : 0;
@@ -885,7 +902,7 @@ export default function CompetitorIntelligence({
                                             // Calculate each competitor avg rating for this category
                                             const compRatings: Record<string, { avg: number; count: number }> = {};
                                             competitorBrands.forEach(brand => {
-                                                const reviews = competitorReviews.filter(r => r.brand === brand && r.sentimentCategory === cat.category);
+                                                const reviews = allReviews.filter(r => r.brand === brand && r.normalizedSentimentCategory === cat.category);
                                                 compRatings[brand] = {
                                                     avg: reviews.length > 0 ? reviews.reduce((s, r) => s + (r.rating || 3), 0) / reviews.length : 0,
                                                     count: reviews.length
@@ -902,8 +919,8 @@ export default function CompetitorIntelligence({
                                             // Get subcategories for this category with competitor data
                                             const subcats = isExpanded ?
                                                 Object.entries(
-                                                    [...prestigeReviews, ...competitorReviews]
-                                                        .filter(r => r.sentimentCategory === cat.category)
+                                                    allReviews
+                                                        .filter(r => r.normalizedSentimentCategory === cat.category)
                                                         .reduce((acc, r) => {
                                                             const sub = r.subcategory || 'General';
                                                             const brand = r.brand || 'Prestige';

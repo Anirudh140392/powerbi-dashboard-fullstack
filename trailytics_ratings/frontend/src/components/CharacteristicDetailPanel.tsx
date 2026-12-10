@@ -22,11 +22,19 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import type { Review } from '../types';
+import type { TrendItem } from '../hooks/useRatingsAPI';
+import {
+    getHealthTrendBadgeClasses,
+    getPeriodBounds,
+    parseReviewDateUtcMs,
+    resolveTrendSummary,
+} from '../utils/trendUtils';
 
 interface CharacteristicDetailPanelProps {
     characteristic: string | null;
     reviews: Review[];
     onClose: () => void;
+    trendInfo?: TrendItem;
     trendPeriodMonths?: number;
     dateFrom?: string;
     dateTo?: string;
@@ -60,6 +68,7 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
     characteristic,
     reviews,
     onClose,
+    trendInfo,
     trendPeriodMonths = 6,
     dateFrom,
     dateTo
@@ -77,44 +86,33 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
         setReviewPage(1);
     }, [characteristic]);
 
-    // Filter reviews containing this sentiment category OR subcategory
-    const relevantReviews = useMemo(() => {
-        if (!characteristic) return [];
+    // Period boundaries matching backend getTrends
+    const periodBounds = useMemo(
+        () => getPeriodBounds(trendPeriodMonths, dateFrom, dateTo),
+        [trendPeriodMonths, dateFrom, dateTo]
+    );
 
-        // 1) Filter by characteristic (Exact match to backend logic)
-        let filtered = reviews.filter(r => {
+    // Filter reviews matching this characteristic across all available dates
+    const characteristicReviews = useMemo(() => {
+        if (!characteristic) return [];
+        const target = characteristic.trim().toLowerCase();
+
+        return reviews.filter(r => {
             const sub = (r.subcategory || '').trim();
             const cat = (r.sentimentCategory || '').trim();
             const derivedChar = (sub !== '' ? sub : (cat !== '' ? cat : 'General')).replace(/_/g, ' ').toLowerCase();
-            return derivedChar === characteristic.toLowerCase();
+            return derivedChar === target;
         });
+    }, [characteristic, reviews]);
 
-        // 2) Force filter to ONLY the "Recent Period" (Now %)
-        // If there's a custom date range (dateFrom & dateTo), recent period is the second half.
-        // Otherwise, recent period is the last `trendPeriodMonths`.
-        let recentStart: Date;
-        let recentEnd: Date;
-
-        if (dateFrom && dateTo) {
-            const dFrom = new Date(dateFrom);
-            const dTo = new Date(dateTo);
-            const msDiff = dTo.getTime() - dFrom.getTime();
-            recentStart = new Date(dFrom.getTime() + (msDiff / 2));
-            recentEnd = dTo;
-        } else {
-            recentEnd = new Date(); // now
-            recentStart = new Date(recentEnd);
-            recentStart.setMonth(recentStart.getMonth() - trendPeriodMonths);
-        }
-
-        filtered = filtered.filter(r => {
+    // Filter to ONLY the "Recent Period" (Now %) for current sentiment metrics & verbatims
+    const relevantReviews = useMemo(() => {
+        return characteristicReviews.filter(r => {
             if (!r.date) return false;
-            const rd = new Date(r.date);
-            return rd >= recentStart && rd <= recentEnd;
+            const rdMs = parseReviewDateUtcMs(r.date);
+            return rdMs >= periodBounds.recentStartMs && rdMs <= periodBounds.recentEndMs;
         });
-
-        return filtered;
-    }, [characteristic, reviews, trendPeriodMonths, dateFrom, dateTo]);
+    }, [characteristicReviews, periodBounds]);
 
     // Sentiment breakdown
     const sentimentBreakdown = useMemo(() => {
@@ -135,29 +133,13 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
         };
     }, [relevantReviews]);
 
-    // Trend direction
-    const trendDirection = useMemo(() => {
-        const now = new Date();
-        const sixMonthsAgo = new Date(now);
-        sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
-        const twelveMonthsAgo = new Date(now);
-        twelveMonthsAgo.setMonth(twelveMonthsAgo.getMonth() - 12);
+    // Trend direction — prefer server-computed period comparison, fallback to full characteristic history
+    const trendSummary = useMemo(
+        () => resolveTrendSummary(characteristicReviews, periodBounds, trendInfo),
+        [characteristicReviews, periodBounds, trendInfo]
+    );
 
-        const recent = relevantReviews.filter(r => new Date(r.date) >= sixMonthsAgo);
-        const older = relevantReviews.filter(r => {
-            const d = new Date(r.date);
-            return d >= twelveMonthsAgo && d < sixMonthsAgo;
-        });
-
-        if (recent.length < 5 || older.length < 5) return 'stable';
-
-        const recentNeg = recent.filter(r => r.sentiment?.toUpperCase() === 'NEGATIVE').length / recent.length;
-        const olderNeg = older.filter(r => r.sentiment?.toUpperCase() === 'NEGATIVE').length / older.length;
-
-        if (recentNeg > olderNeg + 0.1) return 'declining';
-        if (recentNeg < olderNeg - 0.1) return 'improving';
-        return 'stable';
-    }, [relevantReviews]);
+    const trendDirection = trendSummary.direction;
 
     // =========================================================================
     // PRODUCT SKU BREAKDOWN — Primary analysis
@@ -165,9 +147,29 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
     const productSkuData = useMemo((): ProductSKU[] => {
         if (relevantReviews.length === 0) return [];
 
-        const now = new Date();
-        const sixMonthsAgo = new Date(now);
-        sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+        const skuPeriodHistory: Record<string, {
+            recentNeg: number;
+            recentTotal: number;
+            olderNeg: number;
+            olderTotal: number;
+        }> = {};
+
+        characteristicReviews.forEach(r => {
+            if (!r.date) return;
+            const reviewDateMs = parseReviewDateUtcMs(r.date);
+            const product = r.product || 'Unknown Product';
+            const isNegative = r.sentiment?.toUpperCase() === 'NEGATIVE';
+            if (!skuPeriodHistory[product]) {
+                skuPeriodHistory[product] = { recentNeg: 0, recentTotal: 0, olderNeg: 0, olderTotal: 0 };
+            }
+            if (reviewDateMs >= periodBounds.recentStartMs && reviewDateMs <= periodBounds.recentEndMs) {
+                skuPeriodHistory[product].recentTotal++;
+                if (isNegative) skuPeriodHistory[product].recentNeg++;
+            } else if (reviewDateMs >= periodBounds.priorStartMs && reviewDateMs < periodBounds.recentStartMs) {
+                skuPeriodHistory[product].olderTotal++;
+                if (isNegative) skuPeriodHistory[product].olderNeg++;
+            }
+        });
 
         const productMap: Record<string, {
             total: number;
@@ -175,10 +177,6 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
             positive: number;
             neutral: number;
             ratingSum: number;
-            recentNeg: number;
-            recentTotal: number;
-            olderNeg: number;
-            olderTotal: number;
             sampleReview: string;
         }> = {};
 
@@ -190,8 +188,7 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
             if (!productMap[product]) {
                 productMap[product] = {
                     total: 0, negative: 0, positive: 0, neutral: 0,
-                    ratingSum: 0, recentNeg: 0, recentTotal: 0,
-                    olderNeg: 0, olderTotal: 0, sampleReview: ''
+                    ratingSum: 0, sampleReview: ''
                 };
             }
 
@@ -200,15 +197,6 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
             entry.total++;
             entry.negative++;
             entry.ratingSum += r.rating || 3;
-
-            const reviewDate = new Date(r.date);
-            if (reviewDate >= sixMonthsAgo) {
-                entry.recentTotal++;
-                entry.recentNeg++;
-            } else {
-                entry.olderTotal++;
-                entry.olderNeg++;
-            }
 
             if (!entry.sampleReview && r.text && r.text.length > 10) {
                 entry.sampleReview = r.text.length > 150 ? r.text.substring(0, 150) + '...' : r.text;
@@ -221,12 +209,13 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
                 const negativeRate = 100; // Since all are negative now
                 const positiveRate = 0;
                 const avgRating = data.negative > 0 ? data.ratingSum / data.negative : 0;
+                const periodCounts = skuPeriodHistory[product] || { recentNeg: 0, recentTotal: 0, olderNeg: 0, olderTotal: 0 };
 
-                const recentNegRate = data.recentTotal > 0 ? (data.recentNeg / data.recentTotal) * 100 : 0;
-                const olderNegRate = data.olderTotal > 0 ? (data.olderNeg / data.olderTotal) * 100 : 0;
+                const recentNegRate = periodCounts.recentTotal > 0 ? (periodCounts.recentNeg / periodCounts.recentTotal) * 100 : 0;
+                const olderNegRate = periodCounts.olderTotal > 0 ? (periodCounts.olderNeg / periodCounts.olderTotal) * 100 : 0;
 
                 let trend: 'improving' | 'stable' | 'declining' | 'insufficient_data' = 'insufficient_data';
-                if (data.recentTotal > 0 && data.olderTotal > 0) {
+                if (periodCounts.recentTotal > 0 && periodCounts.olderTotal > 0) {
                     if (recentNegRate > olderNegRate + 5) trend = 'declining';
                     else if (recentNegRate < olderNegRate - 5) trend = 'improving';
                     else trend = 'stable';
@@ -258,7 +247,7 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
                 return productSortDir === 'desc' ? bVal - aVal : aVal - bVal;
             })
             .slice(0, 20);
-    }, [relevantReviews, productSortBy, productSortDir]);
+    }, [relevantReviews, characteristicReviews, periodBounds, productSortBy, productSortDir]);
 
     // =========================================================================
     // SUBCATEGORY BREAKDOWN
@@ -421,7 +410,14 @@ const CharacteristicDetailPanel: React.FC<CharacteristicDetailPanelProps> = ({
                                             <Target className="text-indigo-500" size={14} />
                                             <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">Health Score</span>
                                         </div>
-                                        <div className="text-[10px] font-semibold text-indigo-500/80 dark:text-indigo-400/80 bg-indigo-100/50 dark:bg-indigo-900/30 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                        <div
+                                            title={
+                                                trendSummary.recentNegRate !== undefined && trendSummary.olderNegRate !== undefined
+                                                    ? `Negative rate: ${(trendSummary.olderNegRate * 100).toFixed(0)}% → ${(trendSummary.recentNegRate * 100).toFixed(0)}%`
+                                                    : 'Not enough historical data for period comparison'
+                                            }
+                                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-full flex items-center gap-1 ${getHealthTrendBadgeClasses(trendDirection)}`}
+                                        >
                                             {trendDirection === 'improving' && <><TrendingUp size={10} /> Improving</>}
                                             {trendDirection === 'declining' && <><TrendingDown size={10} /> Declining</>}
                                             {trendDirection === 'stable' && 'Stable'}
