@@ -50,6 +50,22 @@ const isDoiMetricRequested = (metricsParam) => {
     return tags.includes('doi') || tags.includes('days on hand');
 };
 
+const SALES_AND_QTY_KPI_TAGS = new Set([
+    'offtake',
+    'sales',
+    'sales value',
+    'quantity sold',
+    'units sold',
+    'qty sold',
+]);
+
+// Only split and expose Reseller_Name when Sales or Quantity Sold KPIs are selected
+const shouldIncludeResellerColumn = (requestedMetricsList, isOnlyPm) => {
+    if (isOnlyPm) return false;
+    if (!requestedMetricsList || requestedMetricsList.length === 0) return true;
+    return requestedMetricsList.some((tag) => SALES_AND_QTY_KPI_TAGS.has(tag.toLowerCase()));
+};
+
 /**
  * Build ClickHouse CTE + LEFT JOIN fragments matching the Availability dashboard DOI logic:
  * - For each (DATE, grouping dimensions) starting 29 days before startDate, aggregate Inventory & Qty_Sold.
@@ -472,13 +488,15 @@ export const downloadReport = async (req, res) => {
             ? req.query.metrics.split(',').map(t => t.trim()).filter(Boolean) 
             : [];
         const isOnlyPm = (requestedMetricsList.length > 0 && requestedMetricsList.every(t => PM_TAGS.has(t.toLowerCase()))) || reportType === "Performance Marketing";
+        const includeResellerColumn = shouldIncludeResellerColumn(requestedMetricsList, isOnlyPm);
 
         const pdpCols = await getTableColumns('rb_pdp_olap');
         const col = (name) => resolveColumn(pdpCols, name, '0');
 
-        const resellerCol = pdpCols.has('reseller_name') ? pdpCols.get('reseller_name')
+        const rawResellerCol = pdpCols.has('reseller_name') ? pdpCols.get('reseller_name')
             : pdpCols.has('reseller') ? pdpCols.get('reseller')
             : null;
+        const resellerCol = includeResellerColumn ? rawResellerCol : null;
         const resellerParam = req.query.resellerName || req.query.reseller;
 
         let catCol = 'Product_type';
@@ -805,8 +823,8 @@ export const downloadReport = async (req, res) => {
         pushFilterCond(col('Brand'), brand);
         pushFilterCond(col('Location'), city);
         pushFilterCond(catCol, format);
-        if (resellerCol && resellerParam) {
-            pushFilterCond(resellerCol, resellerParam);
+        if (rawResellerCol && resellerParam) {
+            pushFilterCond(rawResellerCol, resellerParam);
         }
 
         conditions.push(`toDate(${col('DATE')}) BETWEEN '${startDate}' AND '${endDate}'`);
@@ -1467,9 +1485,11 @@ export const downloadReport = async (req, res) => {
 
             if (usePdp) {
                 // User filtered or selected Product or Location -> fetch from rb_pdp_olap
-                const pmResellerCol = pmCols.has('reseller_name') ? pmCols.get('reseller_name')
-                    : pmCols.has('reseller') ? pmCols.get('reseller')
-                        : null;
+                const pmResellerCol = includeResellerColumn
+                    ? (pmCols.has('reseller_name') ? pmCols.get('reseller_name')
+                        : pmCols.has('reseller') ? pmCols.get('reseller')
+                            : null)
+                    : null;
                 const pmResellerSelect = pmResellerCol ? `, ${pmResellerCol} as Reseller_Name` : '';
                 const pmResellerGroup = pmResellerCol ? `, ${pmResellerCol}` : '';
                 const pmResellerSelectBase = pmResellerCol ? `, Reseller_Name` : '';
@@ -1749,8 +1769,8 @@ export const downloadReport = async (req, res) => {
                 if (row.Channel !== undefined) newRow.Channel = row.Channel;
                 if (row.Keyword !== undefined) newRow.Keyword = row.Keyword;
                 if (row.Keyword_Type !== undefined) newRow["Keyword Type"] = row.Keyword_Type;
-                if (row.Reseller_Name !== undefined && !isOnlyPm) newRow["Reseller Name"] = row.Reseller_Name;
-                else if (row.reseller_name !== undefined && !isOnlyPm) newRow["Reseller Name"] = row.reseller_name;
+                if (row.Reseller_Name !== undefined && includeResellerColumn) newRow["Reseller Name"] = row.Reseller_Name;
+                else if (row.reseller_name !== undefined && includeResellerColumn) newRow["Reseller Name"] = row.reseller_name;
 
                 requestedTags.forEach(tag => {
                     const alias = TAG_MAP[tag];
