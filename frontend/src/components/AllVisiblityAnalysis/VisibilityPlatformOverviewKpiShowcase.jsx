@@ -10,7 +10,6 @@ import {
     SlidersHorizontal,
     Info,
     Download,
-    ArrowRight,
     Layers,
     ChevronDown,
     ChevronUp,
@@ -1291,8 +1290,7 @@ const BrandTable = ({
     ourBrands = [],
     filters,
     loading,
-    onDownload,
-    onBrandSelect
+    onDownload
 }) => {
     const { user } = useAuth();
     const { brands: contextOwnBrands, selectedBrand } = useContext(FilterContext);
@@ -1526,20 +1524,6 @@ const BrandTable = ({
                                                             Our Brand {ourBrandOutsideTop10.rank ? `(#${ourBrandOutsideTop10.rank})` : ''}
                                                         </span>
                                                     </div>
-                                                    {onBrandSelect && (ourBrandOutsideTop10.name || ourBrandOutsideTop10.brand) && !ourBrandOutsideTop10.isFallback && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                onBrandSelect(ourBrandOutsideTop10.name || ourBrandOutsideTop10.brand);
-                                                            }}
-                                                            className="px-2 py-0.5 text-[10px] font-semibold text-amber-900 bg-amber-100/90 hover:bg-amber-600 hover:text-white border border-amber-300 hover:border-amber-600 rounded transition-all duration-150 flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs"
-                                                            title={`View SKUs for ${ourBrandOutsideTop10.name || ourBrandOutsideTop10.brand}`}
-                                                        >
-                                                            <span>SKUs</span>
-                                                            <ArrowRight className="h-3 w-3" />
-                                                        </button>
-                                                    )}
                                                 </div>
                                             </td>
                                             <td className="px-3 py-2.5 text-right text-slate-900 font-semibold border-r border-amber-200">
@@ -1586,20 +1570,6 @@ const BrandTable = ({
                                                                 </span>
                                                             )}
                                                         </div>
-                                                        {onBrandSelect && brandName && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    onBrandSelect(brandName);
-                                                                }}
-                                                                className="px-2 py-0.5 text-[10px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-600 hover:text-white border border-blue-200 hover:border-blue-600 rounded transition-all duration-150 flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
-                                                                title={`View SKUs for ${brandName}`}
-                                                            >
-                                                                <span>SKUs</span>
-                                                                <ArrowRight className="h-3 w-3" />
-                                                            </button>
-                                                        )}
                                                     </div>
                                                 </td>
                                                 <td className="px-3 py-2 text-right text-slate-900 font-medium">
@@ -2233,17 +2203,6 @@ const VisibilityPlatformOverviewKpiShowcase = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [viewMode, city, visibleIds, filters.categories, filters.keywords, filters.keywordType, filters.rank, activePeriodParam, startDate, endDate, timeStep, selectedChannel, tab, compareStart, compareEnd]);
 
-    const handleBrandSelect = useCallback((brandName) => {
-        if (!brandName) return;
-        const nextFilters = {
-            ...filters,
-            brands: [brandName],
-        };
-        setFilters(nextFilters);
-        onFiltersChange?.(nextFilters);
-        setTab("sku");
-    }, [filters, onFiltersChange]);
-
     return (
         <div className="flex-col bg-slate-50 text-slate-900">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -2326,7 +2285,6 @@ const VisibilityPlatformOverviewKpiShowcase = ({
                             filters={filters}
                             loading={apiLoading}
                             onDownload={handleDownloadCompetitionExcel}
-                            onBrandSelect={handleBrandSelect}
                         />
                     )}
                     {viewMode === "trend" && <TrendView mode="brand" visibleIds={visibleIds} setVisibleIds={setVisibleIds} allPossibleIds={allPossibleIds} city={city} onBackToTable={() => setViewMode("table")} onSwitchToKpi={() => setViewMode("kpi")} apiTrendData={apiTrendData} trendLoading={trendLoading} />}

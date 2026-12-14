@@ -1,9 +1,10 @@
-import React, { useState, useEffect, useCallback, useContext, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useContext, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { FilterContext } from "../../utils/FilterContext";
 import { fetchSearchTermsPerformance, fetchSearchTermsLocations, fetchSearchTermsBrandBreakdown, fetchVisibilityFilterOptions } from "../../api/visibilityService";
 import { useAuth } from "../../utils/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
-import { Download, Search, X, Filter, ChevronRight, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar } from "lucide-react";
+import { Download, Search, X, Filter, ChevronRight, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar, Info } from "lucide-react";
 import VisibilityTrendsCompetitionDrawer from "./VisibilityTrendsCompetitionDrawer";
 
 const ALL_KPIS = [
@@ -37,6 +38,176 @@ const DEFAULT_VISIBLE_KPIS = {
 // KPIs removed from both the table AND the Custom KPI Columns modal per business request
 const HIDDEN_KPIS = { searchVolume: true, overallSOV: true, organicSOV: true, adSOV: true };
 
+
+const SHELF_PRESENCE_TOOLTIPS = {
+  summary: {
+    title: "# Shelf Presence",
+    badge: "Days Count",
+    description: "Number of distinct days the SKU appeared within top search result positions over the selected period.",
+    items: [
+      { label: "Top 5", badge: "Ranks 1–5", detail: "High-visibility prime slots" },
+      { label: "Top 10", badge: "Ranks 1–10", detail: "First-fold shelf visibility" },
+      { label: "Top 20", badge: "Ranks 1–20", detail: "Extended top search coverage" },
+    ],
+  },
+  top5: {
+    title: "Top 5 Shelf Presence",
+    badge: "Ranks 1–5",
+    description: "Number of distinct days the SKU ranked within positions 1–5 in search results over the selected period.",
+  },
+  top10: {
+    title: "Top 10 Shelf Presence",
+    badge: "Ranks 1–10",
+    description: "Number of distinct days the SKU ranked within positions 1–10 in search results over the selected period.",
+  },
+  top20: {
+    title: "Top 20 Shelf Presence",
+    badge: "Ranks 1–20",
+    description: "Number of distinct days the SKU ranked within positions 1–20 in search results over the selected period.",
+  },
+  adPos: {
+    title: "Ad. Position",
+    badge: "Sponsored",
+    description: "Average search ranking position across sponsored (paid) search placements for relevant keywords.",
+  },
+  organicPos: {
+    title: "Organic Position",
+    badge: "Non-Paid",
+    description: "Average search ranking position across organic (non-paid) search placements for relevant keywords.",
+  },
+};
+
+/**
+ * Floating viewport-clamped hover tooltip rendered via portal so table overflow containers never clip it.
+ */
+const InfoTooltip = ({ title, badge, description, items, size = 12 }) => {
+  const triggerRef = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  const openTooltip = () => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const tooltipW = items ? 292 : 264;
+    const margin = 12;
+    const centerX = rect.left + rect.width / 2;
+    const clampedLeft = Math.max(margin, Math.min(window.innerWidth - tooltipW - margin, centerX - tooltipW / 2));
+    const showBelow = rect.top < (items ? 210 : 140);
+    setPos({
+      width: tooltipW,
+      left: clampedLeft,
+      top: showBelow ? rect.bottom + 8 : rect.top - 8,
+      showBelow,
+      arrowOffset: Math.max(14, Math.min(tooltipW - 14, centerX - clampedLeft)),
+    });
+  };
+
+  const closeTooltip = () => setPos(null);
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        tabIndex={0}
+        aria-label={title}
+        onMouseEnter={openTooltip}
+        onMouseLeave={closeTooltip}
+        onFocus={openTooltip}
+        onBlur={closeTooltip}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          verticalAlign: "middle",
+          marginLeft: 3,
+          padding: 2,
+          borderRadius: "999px",
+          cursor: "help",
+          color: pos ? "#2563eb" : "#94a3b8",
+          background: pos ? "#eff6ff" : "transparent",
+          transition: "all 0.15s ease",
+          outline: "none",
+        }}
+      >
+        <Info size={size} strokeWidth={2.1} />
+      </span>
+      {pos && typeof document !== "undefined" && createPortal(
+        <div
+          role="tooltip"
+          style={{
+            position: "fixed",
+            left: pos.left,
+            top: pos.top,
+            width: pos.width,
+            transform: pos.showBelow ? "translateY(0)" : "translateY(-100%)",
+            zIndex: 10050,
+            pointerEvents: "none",
+            background: "linear-gradient(145deg, #0f172a 0%, #1e293b 100%)",
+            color: "#f8fafc",
+            borderRadius: 12,
+            border: "1px solid rgba(148, 163, 184, 0.24)",
+            boxShadow: "0 20px 35px -8px rgba(15, 23, 42, 0.38), 0 6px 14px -3px rgba(15, 23, 42, 0.22)",
+            padding: "11px 13px",
+            fontFamily: "'Inter', sans-serif",
+            textAlign: "left",
+            textTransform: "none",
+            letterSpacing: "normal",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#f8fafc", lineHeight: 1.25 }}>{title}</span>
+            {badge && (
+              <span style={{
+                fontSize: 10,
+                fontWeight: 600,
+                color: "#93c5fd",
+                background: "rgba(59, 130, 246, 0.18)",
+                border: "1px solid rgba(96, 165, 250, 0.3)",
+                borderRadius: 999,
+                padding: "2px 7px",
+                whiteSpace: "nowrap",
+              }}>
+                {badge}
+              </span>
+            )}
+          </div>
+          {description && (
+            <p style={{ margin: 0, fontSize: 11.5, fontWeight: 400, color: "#cbd5e1", lineHeight: 1.48 }}>
+              {description}
+            </p>
+          )}
+          {items && items.length > 0 && (
+            <div style={{ marginTop: 9, paddingTop: 8, borderTop: "1px solid rgba(148, 163, 184, 0.18)", display: "flex", flexDirection: "column", gap: 6 }}>
+              {items.map((tier) => (
+                <div key={tier.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 11 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={{ fontWeight: 700, color: "#f1f5f9", minWidth: 44 }}>{tier.label}</span>
+                    <span style={{ color: "#94a3b8" }}>{tier.detail}</span>
+                  </div>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#7dd3fc", background: "rgba(56, 189, 248, 0.12)", borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap" }}>
+                    {tier.badge}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div
+            style={{
+              position: "absolute",
+              left: pos.arrowOffset - 5,
+              ...(pos.showBelow
+                ? { top: -5, borderTop: "1px solid rgba(148, 163, 184, 0.24)", borderLeft: "1px solid rgba(148, 163, 184, 0.24)", background: "#0f172a" }
+                : { bottom: -5, borderRight: "1px solid rgba(148, 163, 184, 0.24)", borderBottom: "1px solid rgba(148, 163, 184, 0.24)", background: "#1e293b" }),
+              width: 9,
+              height: 9,
+              transform: "rotate(45deg)",
+            }}
+          />
+        </div>,
+        document.body
+      )}
+    </>
+  );
+};
 
 const sosColor = (val) => {
   if (val === 0) return "#94a3b8";
@@ -267,7 +438,10 @@ const DrilldownModal = ({
                 </th>
                 {type === "keyword" ? (
                   <th colSpan={3} style={{ textAlign: "center", padding: "8px 12px 4px", color: "#0f172a", fontWeight: 700, fontSize: 12, fontFamily: "'Inter', sans-serif", borderBottom: "1px solid #e2e8f0", letterSpacing: "-0.01em", background: "#f8fafc" }}>
-                    # Shelf Presence
+                    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                      # Shelf Presence
+                      <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.summary} size={12} />
+                    </span>
                   </th>
                 ) : type !== "sku" ? (
                   <th colSpan={3} style={{ textAlign: "center", padding: "8px 12px 4px", color: "#0f172a", fontWeight: 700, fontSize: 12, fontFamily: "'Inter', sans-serif", borderBottom: "1px solid #e2e8f0", letterSpacing: "-0.01em", background: "#f8fafc" }}>
@@ -283,21 +457,36 @@ const DrilldownModal = ({
               </tr>
               <tr style={{ borderBottom: "2px solid #e2e8f0" }}>
                 <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                  Ad. <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="The average search ranking position of a brand’s products across sponsored or paid search results for relevant keywords.">ⓘ</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Ad.
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.adPos} size={11} />
+                  </span>
                 </th>
                 <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                  Organic <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="The average search ranking position of a brand’s products across organic (non-paid) search results for relevant keywords.">ⓘ</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Organic
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.organicPos} size={11} />
+                  </span>
                 </th>
                 {type === "keyword" ? (
                   <>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                      Top 5 <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="Number of days the SKU held a top 5 search slot over the selected period">ⓘ</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                        Top 5
+                        <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top5} size={11} />
+                      </span>
                     </th>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                      Top 10 <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="Number of days the SKU held a top 10 search slot over the selected period">ⓘ</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                        Top 10
+                        <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top10} size={11} />
+                      </span>
                     </th>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                      Top 20 <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="Number of days the SKU held a top 20 search slot over the selected period">ⓘ</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                        Top 20
+                        <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top20} size={11} />
+                      </span>
                     </th>
                   </>
                 ) : type !== "sku" ? (
@@ -671,6 +860,23 @@ export default function SearchTermsPerformance() {
     if (!val || val === "All" || (Array.isArray(val) && val.length === 0)) return "All";
     return Array.isArray(val) ? val.join(',') : String(val);
   };
+
+  const isEcommerce = useMemo(() => {
+    const chanStr = normalize(selectedChannel).toLowerCase();
+    if (['ecommerce', 'e-commerce', 'ecom'].some(c => chanStr.includes(c))) {
+      return true;
+    }
+    const activePlat = normalize(
+      localFilters.platform.length > 0
+        ? localFilters.platform
+        : (activeView === "sku" ? currentSkuPlatform : globalPlatform)
+    ).toLowerCase();
+    if (!activePlat || activePlat === "all") return false;
+    const plats = activePlat.split(",").map(s => s.trim()).filter(Boolean);
+    return plats.length > 0 && plats.every(p =>
+      p.includes("ecom") || p.includes("e-com") || p.includes("amazon") || p.includes("flipkart") || p.includes("myntra") || p.includes("nykaa")
+    );
+  }, [selectedChannel, localFilters.platform, activeView, currentSkuPlatform, globalPlatform]);
 
   const filterParams = useMemo(() => {
     if (activeView === "banner") return null;
@@ -1241,13 +1447,27 @@ export default function SearchTermsPerformance() {
             }))
           ].map((h, i) => (
             <div key={h.id || i} style={{ textAlign: i === 0 ? "left" : "center" }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.07em" }}>{h.label}</div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.07em", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                {h.label}
+                {h.id === "shelfPresence" && (
+                  <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.summary} size={12} />
+                )}
+              </div>
               {h.sub && <div style={{ fontSize: 10, fontWeight: 500, color: "#94a3b8", marginTop: 1 }}>{h.sub}</div>}
               {h.id === "shelfPresence" && (
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", marginTop: 6, paddingTop: 4, borderTop: "1px solid #e2e8f0" }}>
-                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Top 5</span>
-                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Top 10</span>
-                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Top 20</span>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Top 5
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top5} size={11} />
+                  </span>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Top 10
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top10} size={11} />
+                  </span>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Top 20
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top20} size={11} />
+                  </span>
                 </div>
               )}
             </div>
@@ -1834,7 +2054,7 @@ export default function SearchTermsPerformance() {
             setExpandedKeywordLocations({});
             setKeywordLocationLoading({});
           }} 
-          onToggleLocations={toggleKeywordLocations}
+          onToggleLocations={isEcommerce ? undefined : toggleKeywordLocations}
           expandedLocs={expandedKeywordLocations}
           locsLoading={keywordLocationLoading}
         />
