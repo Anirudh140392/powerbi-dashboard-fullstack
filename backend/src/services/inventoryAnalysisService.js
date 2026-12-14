@@ -260,11 +260,16 @@ const inventoryAnalysisService = {
     /**
      * Get available channels for filter dropdown
      */
-    async getChannels() {
-        const cacheKey = generateCacheKey('inventory_channels_v1', {});
+    async getChannels(dateFilters = {}) {
+        const { startDate = null, endDate = null } = dateFilters || {};
+        const cacheKey = generateCacheKey('inventory_channels_v2', { startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
-                const query = `SELECT DISTINCT channel as channel FROM rb_pdp_olap WHERE channel IS NOT NULL AND channel != '' AND Comp_flag = 0 ORDER BY channel ASC`;
+                let query = `SELECT DISTINCT channel as channel FROM rb_pdp_olap WHERE channel IS NOT NULL AND channel != '' AND Comp_flag = 0`;
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    query += ` AND toDate(DATE) BETWEEN '${startDate}' AND '${endDate}'`;
+                }
+                query += ` ORDER BY channel ASC`;
                 const results = await queryClickHouse(query);
                 return results.map(c => c.channel);
             } catch (error) {
@@ -277,11 +282,15 @@ const inventoryAnalysisService = {
     /**
      * Get available platforms for filter dropdown
      */
-    async getPlatforms(channel, productType) {
-        const cacheKey = generateCacheKey('inventory_platforms_v3', { channel, productType });
+    async getPlatforms(channel, productType, dateFilters = {}) {
+        const { startDate = null, endDate = null } = dateFilters || {};
+        const cacheKey = generateCacheKey('inventory_platforms_v4', { channel, productType, startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 let query = `SELECT DISTINCT Platform as platform FROM rb_pdp_olap WHERE Platform IS NOT NULL AND Platform != '' AND Comp_flag = 0`;
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    query += ` AND toDate(DATE) BETWEEN '${startDate}' AND '${endDate}'`;
+                }
                 if (channel && channel !== 'All') {
                     const channels = channel.split(',').map(c => c.trim());
                     query += ` AND channel IN (${channels.map(c => `'${c}'`).join(',')})`;
@@ -303,11 +312,15 @@ const inventoryAnalysisService = {
     /**
      * Get available categories for filter dropdown
      */
-    async getCategories(channel, platform, productType) {
-        const cacheKey = generateCacheKey('inventory_categories_v3', { channel, platform, productType });
+    async getCategories(channel, platform, productType, dateFilters = {}) {
+        const { startDate = null, endDate = null } = dateFilters || {};
+        const cacheKey = generateCacheKey('inventory_categories_v4', { channel, platform, productType, startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 let query = `SELECT DISTINCT Category as category FROM rb_pdp_olap WHERE Category IS NOT NULL AND Category != '' AND Comp_flag = 0`;
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    query += ` AND toDate(DATE) BETWEEN '${startDate}' AND '${endDate}'`;
+                }
                 if (channel && channel !== 'All') {
                     const channels = channel.split(',').map(c => c.trim());
                     query += ` AND channel IN (${channels.map(c => `'${c}'`).join(',')})`;
@@ -333,11 +346,15 @@ const inventoryAnalysisService = {
     /**
      * Get available brands for filter dropdown
      */
-    async getBrands(channel, platform, category, productType) {
-        const cacheKey = generateCacheKey('inventory_brands_v4', { channel, platform, category, productType });
+    async getBrands(channel, platform, category, productType, dateFilters = {}) {
+        const { startDate = null, endDate = null } = dateFilters || {};
+        const cacheKey = generateCacheKey('inventory_brands_v5', { channel, platform, category, productType, startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 let query = `SELECT DISTINCT Brand as brand FROM rb_pdp_olap WHERE Brand IS NOT NULL AND Brand != '' AND Comp_flag = 0`;
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    query += ` AND toDate(DATE) BETWEEN '${startDate}' AND '${endDate}'`;
+                }
                 if (channel && channel !== 'All') {
                     const channels = channel.split(',').map(c => c.trim());
                     query += ` AND channel IN (${channels.map(c => `'${c}'`).join(',')})`;
@@ -367,11 +384,15 @@ const inventoryAnalysisService = {
     /**
      * Get available locations for filter dropdown
      */
-    async getLocations(channel, platform, brand, category, productType) {
-        const cacheKey = generateCacheKey('inventory_locations_v3', { channel, platform, brand, category, productType });
+    async getLocations(channel, platform, brand, category, productType, dateFilters = {}) {
+        const { startDate = null, endDate = null } = dateFilters || {};
+        const cacheKey = generateCacheKey('inventory_locations_v4', { channel, platform, brand, category, productType, startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 let query = `SELECT DISTINCT Location as location FROM rb_pdp_olap WHERE Location IS NOT NULL AND Location != '' AND Comp_flag = 0`;
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    query += ` AND toDate(DATE) BETWEEN '${startDate}' AND '${endDate}'`;
+                }
                 if (channel && channel !== 'All') {
                     const channels = channel.split(',').map(c => c.trim());
                     query += ` AND channel IN (${channels.map(c => `'${c}'`).join(',')})`;
@@ -405,11 +426,15 @@ const inventoryAnalysisService = {
     /**
      * Get available MSL values for filter dropdown
      */
-    async getMsls(channel, platform, category, brand, location, productType) {
-        const cacheKey = generateCacheKey('inventory_msls_v1', { channel, platform, category, brand, location, productType });
+    async getMsls(channel, platform, category, brand, location, productType, dateFilters = {}) {
+        const { startDate = null, endDate = null } = dateFilters || {};
+        const cacheKey = generateCacheKey('inventory_msls_v2', { channel, platform, category, brand, location, productType, startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 let query = `SELECT DISTINCT toString(msl) as msl FROM rb_pdp_olap WHERE msl IS NOT NULL AND toString(msl) != '' AND Comp_flag = 0`;
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    query += ` AND toDate(DATE) BETWEEN '${startDate}' AND '${endDate}'`;
+                }
                 if (channel && channel !== 'All') {
                     const channels = channel.split(',').map(c => c.trim());
                     query += ` AND channel IN (${channels.map(c => `'${c}'`).join(',')})`;

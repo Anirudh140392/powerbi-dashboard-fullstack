@@ -41,10 +41,19 @@ async function getPmSource() {
  */
 const performanceMarketingService = {
 
-    async getCategories() {
+    async getCategories(filters = {}) {
         try {
             const pmSource = await getPmSource();
-            const query = `SELECT DISTINCT ${pmSource.f.category} as category FROM ${pmSource.table} WHERE category IS NOT NULL AND category != '' ORDER BY category ASC`;
+            const f = pmSource.f;
+            const conds = [`${f.category} IS NOT NULL`, `${f.category} != ''`];
+            if (filters.platform && filters.platform !== 'All') {
+                const platforms = String(filters.platform).split(',').map(p => `'${p.trim().toLowerCase().replace(/'/g, "''")}'`).filter(Boolean);
+                if (platforms.length > 0) conds.push(`lower(${f.platform}) IN (${platforms.join(',')})`);
+            }
+            if (filters.startDate && filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate) && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
+                conds.push(`toDate(${f.date}) BETWEEN '${filters.startDate}' AND '${filters.endDate}'`);
+            }
+            const query = `SELECT DISTINCT ${f.category} as category FROM ${pmSource.table} WHERE ${conds.join(' AND ')} ORDER BY category ASC`;
             const rows = await queryClickHouse(query);
             return rows.map(r => r.category);
         } catch (error) {
@@ -654,16 +663,22 @@ const performanceMarketingService = {
     /**
      * Get distinct platforms from rb_pm_olap for PM page
      */
-    async getPlatforms() {
-        const cacheKey = 'pm_platforms';
+    async getPlatforms(filters = {}) {
+        const { startDate = null, endDate = null } = filters || {};
+        const cacheKey = generateCacheKey('pm_platforms', { startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 const pmSource = await getPmSource();
+                const f = pmSource.f;
+                const conds = [`${f.platform} IS NOT NULL`];
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    conds.push(`toDate(${f.date}) BETWEEN '${startDate}' AND '${endDate}'`);
+                }
                 console.error("🔍 [Service] Fetching PM platforms...");
                 const query = `
-                    SELECT DISTINCT ${pmSource.f.platform} as Platform 
+                    SELECT DISTINCT ${f.platform} as Platform 
                     FROM ${pmSource.table}
-                    WHERE Platform IS NOT NULL
+                    WHERE ${conds.join(' AND ')}
                     ORDER BY Platform ASC
                 `;
                 const platforms = await queryClickHouse(query);
@@ -681,8 +696,9 @@ const performanceMarketingService = {
      * Get distinct brands from rb_pm_olap, optionally filtered by platform
      * @param {string} platform - Platform to filter by (optional)
      */
-    async getBrands(platform) {
-        const cacheKey = generateCacheKey('pm_brands', { platform });
+    async getBrands(platform, filters = {}) {
+        const { startDate = null, endDate = null } = filters || {};
+        const cacheKey = generateCacheKey('pm_brands', { platform, startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 const pmSource = await getPmSource();
@@ -691,8 +707,11 @@ const performanceMarketingService = {
                 let whereConditions = [`${f.brand} IS NOT NULL AND ${f.brand} != ''`];
 
                 if (platform && platform !== 'All') {
-                    const platforms = platform.split(',').map(p => `'${p.trim()}'`).join(',');
+                    const platforms = platform.split(',').map(p => `'${p.trim().replace(/'/g, "''")}'`).join(',');
                     whereConditions.push(`${f.platform} IN (${platforms})`);
+                }
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    whereConditions.push(`toDate(${f.date}) BETWEEN '${startDate}' AND '${endDate}'`);
                 }
 
                 const query = `

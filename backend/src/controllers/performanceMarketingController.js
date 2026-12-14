@@ -34,9 +34,20 @@ export const GetZones = async (req, res) => {
     }
 };
 
+const buildPmFilterParams = (req) => {
+    const hasStart = Boolean(req.query.startDate);
+    const hasEnd = Boolean(req.query.endDate);
+    const filters = applyQcDateFilter({ ...req.query }, req);
+    if (!hasStart && !hasEnd) {
+        filters.startDate = null;
+        filters.endDate = null;
+    }
+    return filters;
+};
+
 export const GetPlatforms = async (req, res) => {
     try {
-        const filters = applyQcDateFilter({ ...req.query }, req);
+        const filters = buildPmFilterParams(req);
         const platforms = await performanceMarketingService.getPlatforms(filters);
         res.json(platforms);
     } catch (error) {
@@ -47,7 +58,7 @@ export const GetPlatforms = async (req, res) => {
 
 export const GetBrands = async (req, res) => {
     try {
-        const filters = applyQcDateFilter({ ...req.query }, req);
+        const filters = buildPmFilterParams(req);
         const brands = await performanceMarketingService.getBrands(filters.platform, filters);
         res.json(brands);
     } catch (error) {
@@ -91,7 +102,7 @@ export const GetKeywordTypePerformance = async (req, res) => {
 
 export const GetCategories = async (req, res) => {
     try {
-        const filters = applyQcDateFilter({ ...req.query }, req);
+        const filters = buildPmFilterParams(req);
         const categories = await performanceMarketingService.getCategories(filters);
         res.json(categories);
     } catch (error) {

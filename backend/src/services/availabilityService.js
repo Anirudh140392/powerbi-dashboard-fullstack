@@ -4230,6 +4230,14 @@ const getSubCategories = async (filters = {}) => {
                 }
             }
 
+            if (filters.startDate && filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate) && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
+                conditions.push(`toDate(DATE) BETWEEN '${filters.startDate}' AND '${filters.endDate}'`);
+            } else if (filters.startDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate)) {
+                conditions.push(`toDate(DATE) >= '${filters.startDate}'`);
+            } else if (filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
+                conditions.push(`toDate(DATE) <= '${filters.endDate}'`);
+            }
+
             const query = `
                 SELECT DISTINCT ${valExpr} as sub_category
                 FROM rb_pdp_olap
@@ -4279,6 +4287,14 @@ const getDistinctBrands = async (filters = {}) => {
                     const catCol = resolveColumn(pdpCols, 'Category', 'Category');
                     conditions.push(`lower(trim(${catCol})) IN (${filtered.map(c => `'${escapeStr(c.toLowerCase())}'`).join(',')})`);
                 }
+            }
+
+            if (filters.startDate && filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate) && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
+                conditions.push(`toDate(DATE) BETWEEN '${filters.startDate}' AND '${filters.endDate}'`);
+            } else if (filters.startDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate)) {
+                conditions.push(`toDate(DATE) >= '${filters.startDate}'`);
+            } else if (filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
+                conditions.push(`toDate(DATE) <= '${filters.endDate}'`);
             }
 
             const query = `SELECT DISTINCT Brand as brand FROM rb_pdp_olap WHERE ${conditions.join(' AND ')} ORDER BY brand`;

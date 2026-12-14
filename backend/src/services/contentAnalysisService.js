@@ -666,7 +666,16 @@ export const getContentAnalysisPlatformBreakdown = async (filters, isCompare = f
     }
 };
 
-export const getContentAnalysisPlatforms = async (channel) => {
+const buildContentDateClause = (dateFilters = {}, colExpr = 'toDate(created_on)') => {
+    const start = (typeof dateFilters?.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateFilters.startDate.trim())) ? dateFilters.startDate.trim() : null;
+    const end = (typeof dateFilters?.endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateFilters.endDate.trim())) ? dateFilters.endDate.trim() : null;
+    if (start && end) return ` AND ${colExpr} BETWEEN '${start}' AND '${end}'`;
+    if (start) return ` AND ${colExpr} >= '${start}'`;
+    if (end) return ` AND ${colExpr} <= '${end}'`;
+    return '';
+};
+
+export const getContentAnalysisPlatforms = async (channel, dateFilters = {}) => {
     try {
         let contentTable = null;
         const olapExists = await queryClickHouse("EXISTS TABLE rb_content_olap");
@@ -686,9 +695,11 @@ export const getContentAnalysisPlatforms = async (channel) => {
 
         const contentCols = await getTableColumns(contentTable);
         const contentPlatformCol = resolveColumn(contentCols, 'platform', 'Platform');
+        const dateClause = columnExists(contentCols, 'created_on') ? buildContentDateClause(dateFilters, 'toDate(created_on)') : '';
+        const pdpDateClause = buildContentDateClause(dateFilters, 'toDate(DATE)');
 
         // Step 1: Get all distinct platforms from content table
-        let query = `SELECT DISTINCT ${contentPlatformCol} AS Platform FROM ${contentTable} WHERE isNotNull(${contentPlatformCol}) AND ${contentPlatformCol} != '\\N' AND ${contentPlatformCol} != ''`;
+        let query = `SELECT DISTINCT ${contentPlatformCol} AS Platform FROM ${contentTable} WHERE isNotNull(${contentPlatformCol}) AND ${contentPlatformCol} != '\\N' AND ${contentPlatformCol} != ''${dateClause}`;
 
         // Step 2: If a channel is selected, keep only platforms whose Channel matches
         if (channel && channel !== 'All') {
@@ -715,7 +726,7 @@ export const getContentAnalysisPlatforms = async (channel) => {
                         SELECT DISTINCT lower(${pdpPlatformCol})
                         FROM rb_pdp_olap
                         WHERE isNotNull(${pdpPlatformCol})
-                          AND ${channelCond}
+                          AND ${channelCond}${pdpDateClause}
                     )`;
                 }
             }
@@ -739,11 +750,13 @@ export const getContentAnalysisPlatforms = async (channel) => {
     }
 };
 
-export const getContentAnalysisCategories = async (platform) => {
+export const getContentAnalysisCategories = async (platform, dateFilters = {}) => {
     try {
         const contentTable = await detectContentTable();
+        const contentDateClause = buildContentDateClause(dateFilters, 'toDate(created_on)');
+        const pdpDateClause = buildContentDateClause(dateFilters, 'toDate(DATE)');
         if (contentTable === 'rb_product_verify') {
-            let query = `SELECT DISTINCT Category FROM rb_product_verify WHERE isNotNull(Category) AND Category != '\\\\N' AND Category != ''`;
+            let query = `SELECT DISTINCT Category FROM rb_product_verify WHERE isNotNull(Category) AND Category != '\\\\N' AND Category != ''${contentDateClause}`;
             if (platform && platform !== 'All') {
                 const rawPlatform = platform;
                 let platforms = [];
@@ -771,7 +784,7 @@ export const getContentAnalysisCategories = async (platform) => {
         // Fallback to rb_pdp_olap
         const pdpExists = await queryClickHouse("EXISTS TABLE rb_pdp_olap");
         if (pdpExists && pdpExists[0]?.result === 1) {
-            let fallbackQuery = `SELECT DISTINCT Category FROM rb_pdp_olap WHERE isNotNull(Category) AND Category != '\\\\N' AND Category != ''`;
+            let fallbackQuery = `SELECT DISTINCT Category FROM rb_pdp_olap WHERE isNotNull(Category) AND Category != '\\\\N' AND Category != ''${pdpDateClause}`;
             if (platform && platform !== 'All') {
                 const rawPlatform = platform;
                 let platforms = [];
@@ -801,9 +814,10 @@ export const getContentAnalysisCategories = async (platform) => {
     }
 };
 
-export const getContentAnalysisBrands = async (platform) => {
+export const getContentAnalysisBrands = async (platform, dateFilters = {}) => {
     try {
-        let query = `SELECT DISTINCT Brand FROM rb_pdp_olap WHERE Brand != '\\\\N' AND Brand != ''`;
+        const pdpDateClause = buildContentDateClause(dateFilters, 'toDate(DATE)');
+        let query = `SELECT DISTINCT Brand FROM rb_pdp_olap WHERE Brand != '\\\\N' AND Brand != ''${pdpDateClause}`;
         if (platform && platform !== 'All') {
             const rawPlatform = platform;
             let platforms = [];

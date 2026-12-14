@@ -4949,12 +4949,50 @@ const computeSummaryMetrics = async (filters, options = {}) => {
     }
 };
 
-const getPlatforms = async (channel) => {
+const normalizeDateParam = (val) => {
+    if (!val || typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+};
+
+const buildDateRangePredicate = (startDate, endDate, maxAllowedDate, colExpr = 'toDate(DATE)') => {
+    let start = normalizeDateParam(startDate);
+    let end = normalizeDateParam(endDate);
+    const maxStr = normalizeDateParam(maxAllowedDate);
+    if (!start && !end) return null;
+    if (maxStr) {
+        if (end && end > maxStr) end = maxStr;
+        if (start && start > maxStr) start = maxStr;
+    }
+    if (start && end) return `${colExpr} BETWEEN '${start}' AND '${end}'`;
+    if (start) return `${colExpr} >= '${start}'`;
+    if (end) return `${colExpr} <= '${end}'`;
+    return null;
+};
+
+const getPlatforms = async (channel, dateFilters = {}) => {
     try {
         const cols = await getTableColumns('rca_sku_dim');
         const platformCol = resolveColumn(cols, 'platform');
         const channelCol = resolveColumn(cols, 'channel');
         const hasChannel = columnExists(cols, 'channel');
+
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        const hasDateScope = Boolean(startDate || endDate);
+        let activePlatformCond = '';
+        let bmDateCond = '';
+        if (hasDateScope) {
+            const src = await getWatchtowerSource();
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            const srcDatePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+            if (srcDatePred) {
+                activePlatformCond = ` AND lower(${platformCol}) IN (SELECT DISTINCT lower(${src.f.platform}) FROM ${src.table} WHERE ${srcDatePred} AND ${src.f.platform} IS NOT NULL AND ${src.f.platform} != '')`;
+            }
+            const rawDatePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+            if (rawDatePred) {
+                bmDateCond = ` AND ${rawDatePred}`;
+            }
+        }
 
         let query;
         if (hasChannel && channel && channel !== 'All') {
@@ -4964,23 +5002,23 @@ const getPlatforms = async (channel) => {
             const isEpharm = channelStr.includes('epharm') || channelStr.includes('e-pharm') || channelStr.includes('pharm');
 
             if (isEpharm) {
-                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND (lower(${channelCol}) LIKE '%pharm%' OR lower(${channelCol}) LIKE '%epharm%' OR lower(${platformCol}) IN ('pharmeasy', 'apollo 247', 'apollo', '1_mg', '1mg', 'tata 1mg', 'netmeds', 'truemeds') OR lower(${platformCol}) LIKE '%pharm%' OR lower(${platformCol}) LIKE '%meds%') ORDER BY platform`;
+                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} AND (lower(${channelCol}) LIKE '%pharm%' OR lower(${channelCol}) LIKE '%epharm%' OR lower(${platformCol}) IN ('pharmeasy', 'apollo 247', 'apollo', '1_mg', '1mg', 'tata 1mg', 'netmeds', 'truemeds') OR lower(${platformCol}) LIKE '%pharm%' OR lower(${platformCol}) LIKE '%meds%') ORDER BY platform`;
             } else if (isEcom) {
-                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND lower(${channelCol}) LIKE '%ecom%' ORDER BY platform`;
+                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} AND lower(${channelCol}) LIKE '%ecom%' ORDER BY platform`;
             } else if (isQcomm) {
-                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND (lower(${channelCol}) LIKE '%quick%' OR lower(${channelCol}) LIKE '%qcomm%') ORDER BY platform`;
+                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} AND (lower(${channelCol}) LIKE '%quick%' OR lower(${channelCol}) LIKE '%qcomm%') ORDER BY platform`;
             } else {
-                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND lower(${channelCol}) LIKE '%${channelStr.replace(/'/g, "''")}%' ORDER BY platform`;
+                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} AND lower(${channelCol}) LIKE '%${channelStr.replace(/'/g, "''")}%' ORDER BY platform`;
             }
         } else {
-            query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' ORDER BY platform`;
+            query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} ORDER BY platform`;
         }
         const results = await queryClickHouse(query);
         const list = results.map(p => p.platform).filter(Boolean);
 
         if (getCurrentDbName() === 'drl') {
             try {
-                const bmPlats = await queryClickHouse(`SELECT DISTINCT Platform as platform FROM drl.buymore_rb_pdp_olap WHERE Platform IS NOT NULL AND Platform != ''`);
+                const bmPlats = await queryClickHouse(`SELECT DISTINCT Platform as platform FROM drl.buymore_rb_pdp_olap WHERE Platform IS NOT NULL AND Platform != ''${bmDateCond}`);
                 const existingSet = new Set(list.map(p => p.toLowerCase().trim()));
 
                 const channelStr = channel ? (Array.isArray(channel) ? channel.join(',') : String(channel)).toLowerCase() : '';
@@ -5129,7 +5167,7 @@ const getPlatformMetadata = async () => {
 };
 
 
-const getChannels = async () => {
+const getChannels = async (dateFilters = {}) => {
     try {
         const cols = await getTableColumns('rb_pdp_olap');
         const hasChannel = columnExists(cols, 'channel');
@@ -5138,7 +5176,11 @@ const getChannels = async () => {
             return [];
         }
         const channelCol = resolveColumn(cols, 'channel');
-        const query = `SELECT DISTINCT ${channelCol} AS channel FROM rb_pdp_olap WHERE ${channelCol} IS NOT NULL AND ${channelCol} != '' ORDER BY channel`;
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+        const conds = [`${channelCol} IS NOT NULL`, `${channelCol} != ''`];
+        if (datePred) conds.push(datePred);
+        const query = `SELECT DISTINCT ${channelCol} AS channel FROM rb_pdp_olap WHERE ${conds.join(' AND ')} ORDER BY channel`;
         const results = await queryClickHouse(query);
         const seen = new Set();
         const deduped = [];
@@ -5156,7 +5198,7 @@ const getChannels = async () => {
     }
 };
 
-const getPdpPlatforms = async (channel) => {
+const getPdpPlatforms = async (channel, dateFilters = {}) => {
     try {
         const cols = await getTableColumns('rb_pdp_olap');
         const hasPlatform = columnExists(cols, 'platform');
@@ -5167,8 +5209,11 @@ const getPdpPlatforms = async (channel) => {
         const platformCol = resolveColumn(cols, 'platform');
         const channelCol = resolveColumn(cols, 'channel');
         const hasChannel = columnExists(cols, 'channel');
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+        const conds = [`${platformCol} IS NOT NULL`, `${platformCol} != ''`];
+        if (datePred) conds.push(datePred);
 
-        let query;
         if (hasChannel && channel && channel !== 'All') {
             const channelStr = (Array.isArray(channel) ? channel.join(',') : String(channel)).toLowerCase().trim();
             const isEcom = channelStr.includes('ecom') || channelStr.includes('e-com');
@@ -5185,10 +5230,9 @@ const getPdpPlatforms = async (channel) => {
             } else {
                 channelCondition = `(lower(${channelCol}) = '${channelStr.replace(/'/g, "''")}' OR lower(${channelCol}) LIKE '%${channelStr.replace(/'/g, "''")}%')`;
             }
-            query = `SELECT DISTINCT ${platformCol} AS platform FROM rb_pdp_olap WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND ${channelCondition} ORDER BY platform`;
-        } else {
-            query = `SELECT DISTINCT ${platformCol} AS platform FROM rb_pdp_olap WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' ORDER BY platform`;
+            conds.push(channelCondition);
         }
+        const query = `SELECT DISTINCT ${platformCol} AS platform FROM rb_pdp_olap WHERE ${conds.join(' AND ')} ORDER BY platform`;
         const results = await queryClickHouse(query);
         return results.map(r => r.platform).filter(Boolean).sort();
     } catch (error) {
@@ -5483,8 +5527,26 @@ const getSummaryMetrics = async (filters) => {
     return await computeSummaryMetrics(filters);
 };
 
-const getBrands = async (platform, includeCompetitors = false) => {
+const getBrands = async (platform, includeCompetitors = false, dateFilters = {}) => {
     try {
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        if (startDate || endDate) {
+            const src = await getWatchtowerSource();
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+            if (datePred) {
+                const conditions = [`${src.f.brand} IS NOT NULL`, `${src.f.brand} != ''`, datePred];
+                const platCond = buildPlatformChannelCond(platform, null, src.f.platform);
+                if (platCond) conditions.push(platCond);
+                if (!includeCompetitors) {
+                    conditions.push(`toString(${src.f.compFlag}) = '0'`);
+                }
+                const query = `SELECT DISTINCT ${src.f.brand} as brand FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY brand`;
+                const results = await queryClickHouse(query);
+                return results.map(r => r.brand).filter(Boolean);
+            }
+        }
+
         const brandCol = await getRcaSkuDimBrandColumn();
         const conditions = [`${brandCol} IS NOT NULL`, `${brandCol} != ''`];
         if (platform && platform !== 'All') {
@@ -5525,8 +5587,32 @@ const getKeywords = async (brand) => {
     }
 };
 
-const getLocations = async (platform, brand, includeCompetitors = false) => {
+const getLocations = async (platform, brand, includeCompetitors = false, dateFilters = {}) => {
     try {
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        if (startDate || endDate) {
+            const src = await getWatchtowerSource();
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+            if (datePred) {
+                const conditions = [`${src.f.location} IS NOT NULL`, `${src.f.location} != ''`, datePred];
+                const platCond = buildPlatformChannelCond(platform, null, src.f.platform);
+                if (platCond) conditions.push(platCond);
+                if (brand && brand !== 'All') {
+                    const brandArr = normalizeFilterArray(brand);
+                    if (brandArr.length > 0) {
+                        conditions.push(`lower(${src.f.brand}) IN (${brandArr.map(b => `'${escapeStr(b.toLowerCase())}'`).join(', ')})`);
+                    }
+                }
+                if (!includeCompetitors) {
+                    conditions.push(`toString(${src.f.compFlag}) = '0'`);
+                }
+                const query = `SELECT DISTINCT ${src.f.location} as location FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY location`;
+                const results = await queryClickHouse(query);
+                return results.map(l => l.location).filter(Boolean);
+            }
+        }
+
         const conditions = [`location IS NOT NULL`, `location != ''`];
         if (platform && platform !== 'All') {
             const platArr = normalizeFilterArray(platform);
@@ -5969,8 +6055,24 @@ const getTrendData = async (filters) => {
     return await computeTrendData(filters);
 };
 
-const getBrandCategories = async (platform) => {
+const getBrandCategories = async (platform, dateFilters = {}) => {
     try {
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        if (startDate || endDate) {
+            const src = await getWatchtowerSource();
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+            const catCol = src.f.categoryCol || 'Category';
+            if (datePred) {
+                const conditions = [`${catCol} IS NOT NULL`, `${catCol} != ''`, `${catCol} != 'Others'`, datePred];
+                const platCond = buildPlatformChannelCond(platform, null, src.f.platform);
+                if (platCond) conditions.push(platCond);
+                const query = `SELECT DISTINCT ${catCol} as category FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY category ASC`;
+                const rows = await queryClickHouse(query);
+                return rows.map(r => r.category).filter(Boolean);
+            }
+        }
+
         const conditions = [`category IS NOT NULL`, `category != ''`, `category != 'Others'`];
         const platArr = normalizeFilterArray(platform);
         if (platArr && platArr.length > 0) {
@@ -15846,15 +15948,22 @@ const getProductsWithSap = async (filters = {}) => {
 
 const getProductCategories = async (filters = {}) => {
     try {
-        const { platform } = filters;
-        const channel = extractChannel(filters);
+        const { platform, startDate, endDate, maxAllowedDate } = filters;
+        const conditions = [`Product_type IS NOT NULL`, `Product_type != ''`];
+        if (platform && platform !== 'All') {
+            const platArr = normalizeFilterArray(platform);
+            if (platArr && platArr.length > 0) {
+                conditions.push(`lower(Platform) IN (${platArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(',')})`);
+            }
+        }
+        const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+        if (datePred) conditions.push(datePred);
         const query = `
             SELECT DISTINCT Product_type as category
             FROM rb_pdp_olap
-            WHERE Product_type IS NOT NULL AND Product_type != ''
-            ${platform ? `AND Platform = '${escapeStr(platform)}'` : ''}
+            WHERE ${conditions.join(' AND ')}
             ORDER BY category
-                `;
+        `;
         const results = await queryClickHouse(query);
         return results.map(r => r.category).filter(Boolean);
     } catch (error) {
@@ -15865,23 +15974,38 @@ const getProductCategories = async (filters = {}) => {
 
 const getWatchTowerCascadedFilters = async (filters) => {
     try {
-        const { platform, category, brand, location, state, startDate, endDate, sapCode } = filters;
+        const { platform, category, brand, location, state, startDate, endDate, maxAllowedDate, sapCode, subBrand } = filters;
         const channel = extractChannel(filters);
 
-        const cols = await getTableColumns('rca_sku_dim');
-        const hasChannel = columnExists(cols, 'channel');
-
-        const channelCol = hasChannel ? resolveColumn(cols, 'channel') : null;
-        const platformCol = resolveColumn(cols, 'platform');
-        const categoryCol = resolveColumn(cols, 'category');
-        const brandCol = cols.has('brand_name') ? resolveColumn(cols, 'brand_name') : resolveColumn(cols, 'brand');
-        const locationCol = cols.has('location_name') ? resolveColumn(cols, 'location_name') : resolveColumn(cols, 'location');
-
         const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
+        const hasDateScope = Boolean(startDate || endDate);
+
+        let src = null;
+        let datePred = null;
+        if (hasDateScope) {
+            src = await getWatchtowerSource({ msl: filters.msl, subBrand, ...(sapCode && sapCode !== 'All' ? { msl: '__raw__' } : {}) });
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+        }
+
+        const useFactSource = Boolean(hasDateScope && datePred && src);
+        const targetTable = useFactSource ? src.table : 'rca_sku_dim';
+        const cols = await getTableColumns(targetTable);
+
+        const hasChannel = useFactSource ? Boolean(src.f.channel) : columnExists(cols, 'channel');
+        const channelCol = useFactSource ? src.f.channel : (hasChannel ? resolveColumn(cols, 'channel') : null);
+        const platformCol = useFactSource ? src.f.platform : resolveColumn(cols, 'platform');
+        const categoryCol = useFactSource ? (src.f.categoryCol || resolveColumn(cols, 'Category')) : resolveColumn(cols, 'category');
+        const brandCol = useFactSource ? src.f.brand : (cols.has('brand_name') ? resolveColumn(cols, 'brand_name') : resolveColumn(cols, 'brand'));
+        const locationCol = useFactSource ? src.f.location : (cols.has('location_name') ? resolveColumn(cols, 'location_name') : resolveColumn(cols, 'location'));
+        const compFlagCol = useFactSource ? src.f.compFlag : (columnExists(cols, 'comp_flag') ? resolveColumn(cols, 'comp_flag') : null);
 
         // Helper to get conditions excluding a specific field
         const getConditions = (excludeField) => {
             const conds = [];
+            if (useFactSource && datePred) {
+                conds.push(datePred);
+            }
 
             // 1. Channel & Platform filters
             const targetPlatform = excludeField === 'platform' ? null : platform;
@@ -15935,8 +16059,7 @@ const getWatchTowerCascadedFilters = async (filters) => {
             }
 
             // Always exclude competitors for these lists
-            if (columnExists(cols, 'comp_flag')) {
-                const compFlagCol = resolveColumn(cols, 'comp_flag');
+            if (compFlagCol) {
                 conds.push(`toString(${compFlagCol}) = '0'`);
             }
 
@@ -15952,11 +16075,31 @@ const getWatchTowerCascadedFilters = async (filters) => {
                     conds.push(`${colName} != 'Others'`);
                 }
                 const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
-                const query = `SELECT DISTINCT ${colName} AS val FROM rca_sku_dim ${whereClause} ORDER BY val`;
+                const query = `SELECT DISTINCT ${colName} AS val FROM ${targetTable} ${whereClause} ORDER BY val`;
                 const results = await queryClickHouse(query);
                 return results.map(r => r.val).filter(Boolean);
             } catch (err) {
                 console.error(`[getWatchTowerCascadedFilters] Error for field ${field}:`, err);
+                return [];
+            }
+        };
+
+        const runChannelsQuery = async () => {
+            if (channelCol) return runQuery('channel', channelCol);
+            try {
+                const conds = getConditions('channel');
+                const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+                const query = `
+                    SELECT DISTINCT channel AS val
+                    FROM rca_sku_dim
+                    WHERE channel IS NOT NULL AND channel != ''
+                      AND lower(platform) IN (SELECT DISTINCT lower(${platformCol}) FROM ${targetTable} ${whereClause})
+                    ORDER BY val
+                `;
+                const results = await queryClickHouse(query);
+                return results.map(r => r.val).filter(Boolean);
+            } catch (err) {
+                console.error(`[getWatchTowerCascadedFilters] Error for channels fallback:`, err);
                 return [];
             }
         };
@@ -15969,7 +16112,7 @@ const getWatchTowerCascadedFilters = async (filters) => {
                     SELECT DISTINCT lower(d.location_state) AS val 
                     FROM rb_location_darkstore d
                     WHERE lower(d.location) IN (
-                        SELECT DISTINCT ${locationCol} FROM rca_sku_dim ${whereClause}
+                        SELECT DISTINCT lower(${locationCol}) FROM ${targetTable} ${whereClause}
                     )
                     AND d.location_state IS NOT NULL AND d.location_state != ''
                     ORDER BY val
@@ -16025,7 +16168,7 @@ const getWatchTowerCascadedFilters = async (filters) => {
         };
 
         const [channelsList, platformsList, categoriesList, brandsList, statesList, locationsList, grammagesList, subBrandsList] = await Promise.all([
-            runQuery('channel', channelCol),
+            runChannelsQuery(),
             runQuery('platform', platformCol),
             runQuery('category', categoryCol),
             runQuery('brand', brandCol),
@@ -16062,7 +16205,7 @@ const getWatchTowerCascadedFilters = async (filters) => {
 
 const getMsls = async (filters = {}) => {
     try {
-        const { platform, brand, category, subBrand } = filters;
+        const { platform, brand, category, subBrand, startDate, endDate, maxAllowedDate } = filters;
         const platArr = normalizeFilterArray(platform);
         const brandArr = normalizeFilterArray(brand);
         const catArr = normalizeFilterArray(category);
@@ -16093,6 +16236,8 @@ const getMsls = async (filters = {}) => {
         if (subBrandArr && subBrandArr.length > 0 && columnExists(cols, 'sub_brand')) {
             conditions.push(`lower(sub_brand) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
         }
+        const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+        if (datePred) conditions.push(datePred);
 
         const query = `
             SELECT DISTINCT ${mslCol} AS msl_val

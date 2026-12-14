@@ -1,4 +1,16 @@
 import { getContentAnalysisStats, getContentAnalysisOverviewStats, getContentAnalysisPlatformBreakdown, getContentAnalysisPlatforms, getContentAnalysisTrends, getContentAnalysisCategories, getContentAnalysisBrands, getContentAnalysisZones } from '../services/contentAnalysisService.js';
+import { applyQcDateFilter } from '../helper/qcDateHelper.js';
+
+const extractContentDateFilters = (req) => {
+    const hasStart = Boolean(req.query.startDate);
+    const hasEnd = Boolean(req.query.endDate);
+    if (!hasStart && !hasEnd) return { startDate: null, endDate: null };
+    const dated = applyQcDateFilter({ startDate: req.query.startDate || null, endDate: req.query.endDate || null }, req);
+    return {
+        startDate: hasStart ? (dated.startDate || null) : null,
+        endDate: dated.endDate || null,
+    };
+};
 
 export const ContentAnalysis = async (req, res) => {
     try {
@@ -111,8 +123,9 @@ export const ContentAnalysisPlatformBreakdownController = async (req, res) => {
 export const ContentAnalysisPlatformsController = async (req, res) => {
     try {
         const { channel } = req.query;
-        console.log(`[ContentAnalysisPlatformsController] Received channel: ${channel}`);
-        const platforms = await getContentAnalysisPlatforms(channel);
+        const dateFilters = extractContentDateFilters(req);
+        console.log(`[ContentAnalysisPlatformsController] Received channel: ${channel}`, dateFilters);
+        const platforms = await getContentAnalysisPlatforms(channel, dateFilters);
         console.log(`[ContentAnalysisPlatformsController] Returning platforms:`, platforms);
         res.json(platforms);
     } catch (error) {
@@ -124,7 +137,8 @@ export const ContentAnalysisPlatformsController = async (req, res) => {
 export const ContentAnalysisCategoriesController = async (req, res) => {
     try {
         const { platform } = req.query;
-        const categories = await getContentAnalysisCategories(platform);
+        const dateFilters = extractContentDateFilters(req);
+        const categories = await getContentAnalysisCategories(platform, dateFilters);
         res.json(categories);
     } catch (error) {
         console.error('Error in Content Analysis Categories:', error);
@@ -135,7 +149,8 @@ export const ContentAnalysisCategoriesController = async (req, res) => {
 export const ContentAnalysisBrandsController = async (req, res) => {
     try {
         const { platform } = req.query;
-        const brands = await getContentAnalysisBrands(platform);
+        const dateFilters = extractContentDateFilters(req);
+        const brands = await getContentAnalysisBrands(platform, dateFilters);
         res.json(brands);
     } catch (error) {
         console.error('Error in Content Analysis Brands:', error);

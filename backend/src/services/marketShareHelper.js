@@ -2987,11 +2987,23 @@ export const getMarketShareCompetitionFilterOptions = async (platformFilter, loc
  * Get Top-level Market Share Filter Options (Platform, Category, Channel)
  * Sourced directly from rb_ms_olap as per user request.
  */
-export const getMarketShareTopFilterOptions = async (channelFilter = null) => {
+const buildMsDateCond = (startDate, endDate, alias = '') => {
+    const start = (typeof startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(startDate.trim())) ? startDate.trim() : null;
+    const end = (typeof endDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(endDate.trim())) ? endDate.trim() : null;
+    const col = alias ? `toDate(${alias}.created_on)` : 'toDate(created_on)';
+    if (start && end) return `AND ${col} BETWEEN '${start}' AND '${end}'`;
+    if (start) return `AND ${col} >= '${start}'`;
+    if (end) return `AND ${col} <= '${end}'`;
+    return '';
+};
+
+export const getMarketShareTopFilterOptions = async (channelFilter = null, startDate = null, endDate = null) => {
     try {
+        const dateCond = buildMsDateCond(startDate, endDate);
+
         // 1. Get ALL distinct platforms from rb_ms_olap (the source of truth for Market Share)
         const allPlatformResults = await queryClickHouse(
-            `SELECT DISTINCT platform FROM rb_ms_olap WHERE platform IS NOT NULL AND platform != '' ORDER BY platform`
+            `SELECT DISTINCT platform FROM rb_ms_olap WHERE platform IS NOT NULL AND platform != '' ${dateCond} ORDER BY platform`
         );
         const allMsPlatforms = allPlatformResults.map(r => r.platform);
 
@@ -3046,20 +3058,22 @@ export const getMarketShareTopFilterOptions = async (channelFilter = null) => {
             platformCond = `AND platform IN (${filteredPlatforms.map(p => `'${p.replace(/'/g, "''")}'`).join(', ')})`;
         }
 
-        // 5. Categories from rb_ms_olap (filtered by channel's platforms)
+        // 5. Categories from rb_ms_olap (filtered by channel's platforms + date range)
         const categoryQuery = `
             SELECT DISTINCT category 
             FROM rb_ms_olap 
             WHERE category IS NOT NULL AND category != '' 
+            ${dateCond}
             ${platformCond}
             ORDER BY category
         `;
         
-        // 6. Locations from rb_ms_olap (filtered by channel's platforms)
+        // 6. Locations from rb_ms_olap (filtered by channel's platforms + date range)
         const locationQuery = `
             SELECT DISTINCT location 
             FROM rb_ms_olap 
             WHERE location IS NOT NULL AND location != '' 
+            ${dateCond}
             ${platformCond}
             ORDER BY location
         `;
@@ -3069,6 +3083,7 @@ export const getMarketShareTopFilterOptions = async (channelFilter = null) => {
             SELECT DISTINCT group_brand as brand
             FROM rb_ms_olap 
             WHERE group_brand IS NOT NULL AND group_brand != '' 
+            ${dateCond}
             ${platformCond}
             ORDER BY group_brand
         `;
@@ -3082,6 +3097,7 @@ export const getMarketShareTopFilterOptions = async (channelFilter = null) => {
                 SELECT DISTINCT sub_category
                 FROM rb_ms_olap
                 WHERE sub_category IS NOT NULL AND sub_category != ''
+                ${dateCond}
                 ${platformCond}
                 ORDER BY sub_category
             `;
@@ -3094,6 +3110,7 @@ export const getMarketShareTopFilterOptions = async (channelFilter = null) => {
             SELECT DISTINCT sub_brand
             FROM rb_ms_olap
             WHERE sub_brand IS NOT NULL AND sub_brand != ''
+            ${dateCond}
             ${platformCond}
             ORDER BY sub_brand
         `;
@@ -3170,13 +3187,15 @@ export const getMarketShareTopFilterOptions = async (channelFilter = null) => {
  * Get Cascaded Market Share Filter Options (Category, Brand, Sub-Category)
  * Dynamically synchronized based on selections.
  */
-export const getMarketShareCascadedFilters = async (platformFilter, channelFilter, categoryFilter, brandFilter, subCategoryFilter, subBrandFilter) => {
+export const getMarketShareCascadedFilters = async (platformFilter, channelFilter, categoryFilter, brandFilter, subCategoryFilter, subBrandFilter, startDate = null, endDate = null) => {
     try {
         const platformArr = normalizeFilterArray(platformFilter);
         const categoryArr = normalizeFilterArray(categoryFilter);
         const brandArr = normalizeFilterArray(brandFilter);
         const subCategoryArr = normalizeFilterArray(subCategoryFilter);
         const subBrandArr = normalizeFilterArray(subBrandFilter);
+        const rawDateCond = buildMsDateCond(startDate, endDate);
+        const msDateCond = buildMsDateCond(startDate, endDate, 'ms');
 
         const dbName = getCurrentDbName();
         const isMamaearth = dbName === 'mamaearth' || dbName === 'kelloggs';
@@ -3187,7 +3206,7 @@ export const getMarketShareCascadedFilters = async (platformFilter, channelFilte
             try {
                 // Fetch mapping of platforms to channel
                 const allPlatformResults = await queryClickHouse(
-                    `SELECT DISTINCT platform FROM rb_ms_olap WHERE platform IS NOT NULL AND platform != ''`
+                    `SELECT DISTINCT platform FROM rb_ms_olap WHERE platform IS NOT NULL AND platform != '' ${rawDateCond}`
                 );
                 const allMsPlatforms = allPlatformResults.map(r => r.platform);
                 if (allMsPlatforms.length > 0) {
@@ -3247,6 +3266,7 @@ export const getMarketShareCascadedFilters = async (platformFilter, channelFilte
             SELECT DISTINCT ms.category as category
             FROM rb_ms_olap as ms
             WHERE ms.category IS NOT NULL AND ms.category != ''
+            ${msDateCond}
             ${platformCond}
             ${brandCondForCat}
             ${subCategoryCondForCat}
@@ -3273,6 +3293,7 @@ export const getMarketShareCascadedFilters = async (platformFilter, channelFilte
             SELECT DISTINCT ms.group_brand as brand
             FROM rb_ms_olap as ms
             WHERE ms.group_brand IS NOT NULL AND ms.group_brand != ''
+            ${msDateCond}
             ${platformCond}
             ${categoryCondForBrand}
             ${subCategoryCondForBrand}
@@ -3295,6 +3316,7 @@ export const getMarketShareCascadedFilters = async (platformFilter, channelFilte
                 SELECT DISTINCT ms.sub_category as sub_category
                 FROM rb_ms_olap as ms
                 WHERE ms.sub_category IS NOT NULL AND ms.sub_category != ''
+                ${msDateCond}
                 ${platformCond}
                 ${categoryCondForSub}
                 ${brandCondForSub}
@@ -3320,6 +3342,7 @@ export const getMarketShareCascadedFilters = async (platformFilter, channelFilte
             SELECT DISTINCT ms.sub_brand as sub_brand
             FROM rb_ms_olap as ms
             WHERE ms.sub_brand IS NOT NULL AND ms.sub_brand != ''
+            ${msDateCond}
             ${platformCond}
             ${categoryCondForSubBrand}
             ${brandCondForSubBrand}

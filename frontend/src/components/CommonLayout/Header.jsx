@@ -79,6 +79,16 @@ const FILTER_TABS = [
   { key: "msl", label: "Top SKU", icon: Hash },
 ];
 
+const getModalDateParams = (timeStart, timeEnd, datesFetched = true) => {
+  const startDate = datesFetched && timeStart ? dayjs(timeStart).format("YYYY-MM-DD") : undefined;
+  const endDate = datesFetched && timeEnd ? dayjs(timeEnd).format("YYYY-MM-DD") : undefined;
+  return {
+    startDate,
+    endDate,
+    dateParams: startDate && endDate ? { startDate, endDate } : {},
+  };
+};
+
 function WatchTowerFilterModal({
   open, onClose, hideChannelPlatform = false,
   channels, selectedChannel, setSelectedChannel,
@@ -91,6 +101,7 @@ function WatchTowerFilterModal({
   msls = [], selectedMsl, setSelectedMsl,
   sapCodes = [], selectedSapCode = "All", setSelectedSapCode,
   subBrands = [], selectedSubBrand = "All", setSelectedSubBrand,
+  timeStart, timeEnd, datesFetched = true,
 }) {
   const isDrlUser = React.useMemo(() => {
     try {
@@ -195,9 +206,11 @@ function WatchTowerFilterModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, hideChannelPlatform]);
 
-  // ─── CASCADE: Fetch cascaded filter options when any draft filter changes ───
+  const { startDate: wtStartStr, endDate: wtEndStr } = getModalDateParams(timeStart, timeEnd, datesFetched);
+
+  // ─── CASCADE: Fetch cascaded filter options when any draft filter or time period changes ───
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
 
     // Convert draft values to comma-separated lowercase params
     const getParam = (val) => {
@@ -212,7 +225,8 @@ function WatchTowerFilterModal({
       brand: getParam(draftBrand),
       state: getParam(draftState),
       location: getParam(draftLocation),
-      subBrand: getParam(draftSubBrand)
+      subBrand: getParam(draftSubBrand),
+      ...(wtStartStr && wtEndStr ? { startDate: wtStartStr, endDate: wtEndStr } : {}),
     };
 
     axiosInstance.get("/watchtower/cascaded-filters", { params })
@@ -289,13 +303,13 @@ function WatchTowerFilterModal({
       .catch((err) => {
         console.error("Failed to fetch cascaded filters:", err);
       });
-  }, [draftChannel, draftPlatform, draftCategory, draftBrand, draftState, draftLocation, draftSubBrand, open]);
+  }, [draftChannel, draftPlatform, draftCategory, draftBrand, draftState, draftLocation, draftSubBrand, open, datesFetched, wtStartStr, wtEndStr]);
 
   // CASCADE: draftPlatform, draftCategory, draftBrand → sapCodes
   React.useEffect(() => {
-    if (!open || !isDrlUser) return;
+    if (!open || !isDrlUser || !datesFetched) return;
 
-    const params = {};
+    const params = wtStartStr && wtEndStr ? { startDate: wtStartStr, endDate: wtEndStr } : {};
     if (draftPlatform && draftPlatform !== "All") {
       params.platform = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
     }
@@ -323,7 +337,7 @@ function WatchTowerFilterModal({
         }
       })
       .catch(() => { });
-  }, [draftPlatform, draftCategory, draftBrand, open, isDrlUser]);
+  }, [draftPlatform, draftCategory, draftBrand, open, isDrlUser, datesFetched, wtStartStr, wtEndStr]);
 
   // Reset search when tab changes
   React.useEffect(() => { setSearchTerm(""); }, [activeTab]);
@@ -838,6 +852,8 @@ function MarketShareFilterModal({
   subCategories = DEFAULT_EMPTY_ARRAY, selectedSubCategory = "All", setSelectedSubCategory,
   subBrands = DEFAULT_EMPTY_ARRAY, selectedSubBrand = "All", setSelectedSubBrand,
   hideChannel = false,
+  isMarketShare = false,
+  timeStart, timeEnd, datesFetched = true,
 }) {
   const isMamaearth = React.useMemo(() => {
     try {
@@ -899,9 +915,11 @@ function MarketShareFilterModal({
 
   React.useEffect(() => { setSearchTerm(""); }, [activeTab]);
 
-  // Fetch cascaded filters dynamically inside the modal when draft filters change
+  const { startDate: msStartStr, endDate: msEndStr } = getModalDateParams(timeStart, timeEnd, datesFetched);
+
+  // Fetch cascaded filters dynamically inside the modal when draft filters or time period change
   React.useEffect(() => {
-    if (!open || !isMamaearth) return;
+    if (!open || !datesFetched || (!isMarketShare && !isMamaearth)) return;
 
     const fetchCascaded = async () => {
       try {
@@ -913,6 +931,7 @@ function MarketShareFilterModal({
             brand: draftBrand === "All" ? undefined : (Array.isArray(draftBrand) ? draftBrand.join(",") : draftBrand),
             subCategory: draftSubCategory === "All" ? undefined : (Array.isArray(draftSubCategory) ? draftSubCategory.join(",") : draftSubCategory),
             subBrand: draftSubBrand === "All" ? undefined : (Array.isArray(draftSubBrand) ? draftSubBrand.join(",") : draftSubBrand),
+            ...(msStartStr && msEndStr ? { startDate: msStartStr, endDate: msEndStr } : {}),
           }
         });
         if (res.data) {
@@ -927,7 +946,7 @@ function MarketShareFilterModal({
     };
 
     fetchCascaded();
-  }, [open, isMamaearth, platform, draftChannel, draftCategory, draftBrand, draftSubCategory, draftSubBrand]);
+  }, [open, datesFetched, isMarketShare, isMamaearth, platform, draftChannel, draftCategory, draftBrand, draftSubCategory, draftSubBrand, msStartStr, msEndStr]);
 
   const tabConfig = {
     channel: { options: channels, value: draftChannel, onChange: setDraftChannel },
@@ -1896,6 +1915,7 @@ function AvailabilityFilterModal({
   sapCodes = [], selectedSapCode = "All", setSelectedSapCode,
   productTypes = [], selectedProductType = "All", setSelectedProductType,
   hideChannel = false,
+  timeStart, timeEnd, datesFetched = true,
 }) {
   const isDrlUser = React.useMemo(() => {
     try {
@@ -1998,6 +2018,8 @@ function AvailabilityFilterModal({
     }
   }, [sapCodes]);
 
+  const { startDate: availStartStr, endDate: availEndStr, dateParams: availDateParams } = getModalDateParams(timeStart, timeEnd, datesFetched);
+
   React.useEffect(() => {
     if (open) {
       setDraftChannel(selectedChannel);
@@ -2018,8 +2040,8 @@ function AvailabilityFilterModal({
       setLocalLocations(locations);
       setLocalSapCodes(sapCodes);
 
-      if (isMarsUser) {
-        axiosInstance.get("/watchtower/product-categories")
+      if (isMarsUser && datesFetched) {
+        axiosInstance.get("/watchtower/product-categories", { params: { ...availDateParams } })
           .then(res => {
             if (res.data && Array.isArray(res.data)) {
               const validSet = new Set(['silver', 'bronze', 'gold']);
@@ -2046,16 +2068,16 @@ function AvailabilityFilterModal({
       setSearchTerm("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, hideChannel]);
+  }, [open, hideChannel, datesFetched, availStartStr, availEndStr]);
 
-  // CASCADE: draftChannel → platforms, categories, locations
+  // CASCADE: draftChannel + time period → platforms, categories, locations
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const channelParam = draftChannel === "All" ? undefined : (Array.isArray(draftChannel) ? draftChannel.join(",") : draftChannel);
 
-    axiosInstance.get("/watchtower/platforms", { params: { channel: channelParam } })
+    axiosInstance.get("/watchtower/platforms", { params: { channel: channelParam, ...availDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalPlatforms(res.data);
           setDraftPlatform(prev => {
             if (prev === "All") return "All";
@@ -2065,10 +2087,15 @@ function AvailabilityFilterModal({
             return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
 
-          const platParam = res.data.join(",");
-          axiosInstance.get("/watchtower/categories", { params: { platform: platParam } })
+          const platParam = res.data.length > 0 ? res.data.join(",") : undefined;
+          if (!platParam) {
+            setLocalCategories([]);
+            setLocalLocations([]);
+            return;
+          }
+          axiosInstance.get("/watchtower/categories", { params: { platform: platParam, ...availDateParams } })
             .then(catRes => {
-              if (catRes.data && Array.isArray(catRes.data) && catRes.data.length > 0) {
+              if (catRes.data && Array.isArray(catRes.data)) {
                 const cats = catRes.data.filter(c => c !== "All");
                 setLocalCategories(cats);
                 setDraftCategory(prev => {
@@ -2076,22 +2103,22 @@ function AvailabilityFilterModal({
                   const currList = Array.isArray(prev) ? prev : [prev];
                   const valid = currList.filter(c => cats.includes(c));
                   if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-                  return valid.length === cats.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+                  return valid.length === cats.length && cats.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
                 });
               }
             })
             .catch(() => { });
 
-          axiosInstance.get("/watchtower/locations", { params: { platform: platParam } })
+          axiosInstance.get("/watchtower/locations", { params: { platform: platParam, ...availDateParams } })
             .then(locRes => {
-              if (locRes.data && Array.isArray(locRes.data) && locRes.data.length > 0) {
+              if (locRes.data && Array.isArray(locRes.data)) {
                 setLocalLocations(locRes.data);
                 setDraftLocation(prev => {
                   if (prev === "All") return "All";
                   const currList = Array.isArray(prev) ? prev : [prev];
                   const valid = currList.filter(l => locRes.data.includes(l));
                   if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-                  return valid.length === locRes.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+                  return valid.length === locRes.data.length && locRes.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
                 });
               }
             })
@@ -2099,17 +2126,18 @@ function AvailabilityFilterModal({
         }
       })
       .catch(() => { });
-  }, [draftChannel, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftChannel, open, datesFetched, availStartStr, availEndStr]);
 
-  // CASCADE: draftPlatform (specific) → categories, locations
+  // CASCADE: draftPlatform (specific) + time period → categories, locations
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     if (draftPlatform === "All") return;
     const platformParam = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
 
-    axiosInstance.get("/watchtower/categories", { params: { platform: platformParam } })
+    axiosInstance.get("/watchtower/categories", { params: { platform: platformParam, ...availDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           const cats = res.data.filter(c => c !== "All");
           setLocalCategories(cats);
           setDraftCategory(prev => {
@@ -2123,9 +2151,9 @@ function AvailabilityFilterModal({
       })
       .catch(() => { });
 
-    axiosInstance.get("/watchtower/locations", { params: { platform: platformParam } })
+    axiosInstance.get("/watchtower/locations", { params: { platform: platformParam, ...availDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalLocations(res.data);
           setDraftLocation(prev => {
             if (prev === "All") return "All";
@@ -2137,16 +2165,17 @@ function AvailabilityFilterModal({
         }
       })
       .catch(() => { });
-  }, [draftPlatform, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, open, datesFetched, availStartStr, availEndStr]);
 
-  // CASCADE: draftPlatform → brands
+  // CASCADE: draftPlatform + time period → brands
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const platformParam = draftPlatform === "All"
       ? (localPlatforms.length > 0 ? localPlatforms.join(",") : undefined)
       : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
 
-    axiosInstance.get("/watchtower/brands", { params: { platform: platformParam } })
+    axiosInstance.get("/watchtower/brands", { params: { platform: platformParam, ...availDateParams } })
       .then(res => {
         if (res.data && Array.isArray(res.data)) {
           setLocalBrands(res.data);
@@ -2160,13 +2189,13 @@ function AvailabilityFilterModal({
       })
       .catch(() => { });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftPlatform, open]);
+  }, [draftPlatform, localPlatforms.join(","), open, datesFetched, availStartStr, availEndStr]);
 
-  // CASCADE: draftPlatform, draftCategory, draftBrand → subBrands
+  // CASCADE: draftPlatform, draftCategory, draftBrand, time period → subBrands
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
 
-    const params = {};
+    const params = { ...availDateParams };
     if (draftPlatform && draftPlatform !== "All") {
       params.platform = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
     }
@@ -2179,25 +2208,26 @@ function AvailabilityFilterModal({
 
     axiosInstance.get("/watchtower/sub-brands", { params })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalSubBrands(res.data);
           setDraftSubBrand(prev => {
             if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(s => res.data.includes(s));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftPlatform, draftCategory, draftBrand, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, draftCategory, draftBrand, open, datesFetched, availStartStr, availEndStr]);
 
-  // CASCADE: draftPlatform, draftCategory, draftBrand, draftSubBrand → subCategories
+  // CASCADE: draftPlatform, draftCategory, draftBrand, draftSubBrand, time period → subCategories
   React.useEffect(() => {
-    if (!open || !hasSubCategories) return;
+    if (!open || !hasSubCategories || !datesFetched) return;
 
-    const params = {};
+    const params = { ...availDateParams };
     if (draftPlatform && draftPlatform !== "All") {
       params.platform = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
     }
@@ -2225,13 +2255,14 @@ function AvailabilityFilterModal({
         }
       })
       .catch(() => { });
-  }, [draftPlatform, draftCategory, draftBrand, draftSubBrand, open, hasSubCategories]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, draftCategory, draftBrand, draftSubBrand, open, hasSubCategories, datesFetched, availStartStr, availEndStr]);
 
-  // CASCADE: draftPlatform, draftCategory, draftBrand → sapCodes
+  // CASCADE: draftPlatform, draftCategory, draftBrand, time period → sapCodes
   React.useEffect(() => {
-    if (!open || !isDrlUser) return;
+    if (!open || !isDrlUser || !datesFetched) return;
 
-    const params = {};
+    const params = { ...availDateParams };
     if (draftPlatform && draftPlatform !== "All") {
       params.platform = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
     }
@@ -2247,22 +2278,21 @@ function AvailabilityFilterModal({
 
     axiosInstance.get("/watchtower/products-with-sap", { params })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           const codes = [...new Set(res.data.map(p => p.sapCode || p.webPid).filter(Boolean))];
-          if (codes.length > 0) {
-            setLocalSapCodes(codes);
-            setDraftSapCode(prev => {
-              if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
-              const currList = Array.isArray(prev) ? prev : [prev];
-              const valid = currList.filter(s => codes.includes(s));
-              if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-              return valid.length === codes.length ? "All" : (valid.length === 1 ? valid[0] : valid);
-            });
-          }
+          setLocalSapCodes(codes);
+          setDraftSapCode(prev => {
+            if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
+            const currList = Array.isArray(prev) ? prev : [prev];
+            const valid = currList.filter(s => codes.includes(s));
+            if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
+            return valid.length === codes.length && codes.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
+          });
         }
       })
       .catch(() => { });
-  }, [draftPlatform, draftCategory, draftBrand, draftSubBrand, open, isDrlUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, draftCategory, draftBrand, draftSubBrand, open, isDrlUser, datesFetched, availStartStr, availEndStr]);
 
   React.useEffect(() => { setSearchTerm(""); }, [activeTab]);
 
@@ -2740,6 +2770,7 @@ const VIS_FILTER_TABS = [
 function VisibilityFilterModal({
   open, onClose,
   selectedChannel,
+  timeStart, timeEnd, datesFetched = true,
   platforms = [], platform, setPlatform,
   categories = [], selectedCategory, setSelectedCategory,
   brands = [], selectedBrand, setSelectedBrand,
@@ -2767,6 +2798,10 @@ function VisibilityFilterModal({
   const [localKeywords, setLocalKeywords] = React.useState(keywords);
   const [localRanks, setLocalRanks] = React.useState([]);
 
+  const startDateStr = datesFetched && timeStart ? dayjs(timeStart).format("YYYY-MM-DD") : undefined;
+  const endDateStr = datesFetched && timeEnd ? dayjs(timeEnd).format("YYYY-MM-DD") : undefined;
+  const dateParams = startDateStr && endDateStr ? { startDate: startDateStr, endDate: endDateStr } : {};
+
   React.useEffect(() => {
     if (open) {
       setDraftPlatform(platform);
@@ -2785,64 +2820,81 @@ function VisibilityFilterModal({
       setLocalRanks([]);
       setActiveTab("platform");
       setSearchTerm("");
-
-      // Fetch Max Position from DB to dynamically filter rank options
-      axiosInstance.get("/visibility-analysis/max-position")
-        .then(res => {
-          if (res.data && typeof res.data.maxPos === 'number') {
-            const maxPos = res.data.maxPos;
-            let ranks = ["Top 10"];
-            if (maxPos > 10) ranks.push("Top 20");
-            if (maxPos > 20) ranks.push("Top 30");
-            if (maxPos > 30) ranks.push("Top 40");
-            setLocalRanks(ranks);
-
-            // Validate and reset draft & selected rank if currently selected is invalid
-            let currentSelected = selectedRank;
-            if (!ranks.includes(currentSelected)) {
-              currentSelected = ranks[ranks.length - 1];
-              setSelectedRank(currentSelected);
-            }
-            setDraftRank(currentSelected);
-          }
-        })
-        .catch(err => {
-          console.error("Error fetching max position:", err);
-        });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // CASCADE: selectedChannel → platforms
+  const localPlatformsKey = localPlatforms.join(",");
+
+  // Fetch Max Position scoped by selected time period / channel / platform
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const channelParam = selectedChannel === "All" ? undefined : (Array.isArray(selectedChannel) ? selectedChannel.join(",") : selectedChannel);
-    axiosInstance.get("/watchtower/platforms", { params: { channel: channelParam } })
+    const platformParam = draftPlatform === "All"
+      ? (localPlatforms.length > 0 ? localPlatformsKey : undefined)
+      : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
+
+    axiosInstance.get("/visibility-analysis/max-position", {
+      params: { ...dateParams, channel: channelParam, platform: platformParam }
+    })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
-          setLocalPlatforms(res.data);
+        if (res.data && typeof res.data.maxPos === 'number') {
+          const maxPos = res.data.maxPos;
+          let ranks = ["Top 10"];
+          if (maxPos > 10) ranks.push("Top 20");
+          if (maxPos > 20) ranks.push("Top 30");
+          if (maxPos > 30) ranks.push("Top 40");
+          setLocalRanks(ranks);
+
+          // Validate and reset draft & selected rank if currently selected is invalid
+          let currentSelected = selectedRank;
+          if (!ranks.includes(currentSelected)) {
+            currentSelected = ranks[ranks.length - 1];
+            setSelectedRank(currentSelected);
+          }
+          setDraftRank(currentSelected);
+        }
+      })
+      .catch(err => {
+        console.error("Error fetching max position:", err);
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, datesFetched, selectedChannel, draftPlatform, localPlatformsKey, startDateStr, endDateStr]);
+
+  // CASCADE: selectedChannel + time period → platforms
+  React.useEffect(() => {
+    if (!open || !datesFetched) return;
+    const channelParam = selectedChannel === "All" ? undefined : (Array.isArray(selectedChannel) ? selectedChannel.join(",") : selectedChannel);
+    axiosInstance.get("/visibility-analysis/filter-options", {
+      params: { filterType: "platforms", channel: channelParam, ...dateParams }
+    })
+      .then(res => {
+        if (res.data && Array.isArray(res.data.options)) {
+          const opts = res.data.options;
+          setLocalPlatforms(opts);
           setDraftPlatform(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
-            const valid = currList.filter(p => res.data.includes(p));
+            const valid = currList.filter(p => opts.includes(p));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === opts.length ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [selectedChannel, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedChannel, startDateStr, endDateStr, datesFetched, open]);
 
-  // CASCADE: draftPlatform → categories, keywordTypes, keywords
+  // CASCADE: draftPlatform + time period → categories, keywordTypes, keywords
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const platformParam = draftPlatform === "All"
       ? (localPlatforms.length > 0 ? localPlatforms.join(",") : undefined)
       : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
 
-    axiosInstance.get("/watchtower/categories", { params: { platform: platformParam } })
+    axiosInstance.get("/visibility-analysis/categories", { params: { platform: platformParam, ...dateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           const cats = res.data.filter(c => c !== "All");
           setLocalCategories(cats);
           setDraftCategory(prev => {
@@ -2856,7 +2908,7 @@ function VisibilityFilterModal({
       })
       .catch(() => { });
 
-    axiosInstance.get("/visibility-analysis/keyword-types", { params: { platform: platformParam } })
+    axiosInstance.get("/visibility-analysis/keyword-types", { params: { platform: platformParam, ...dateParams } })
       .then(res => {
         if (res.data && Array.isArray(res.data)) {
           const kts = res.data.filter(k => k !== "All");
@@ -2873,7 +2925,7 @@ function VisibilityFilterModal({
       .catch(() => { });
 
     const catParam = draftCategory === "All" ? undefined : (Array.isArray(draftCategory) ? draftCategory.join(",") : draftCategory);
-    axiosInstance.get("/visibility-analysis/keywords", { params: { platform: platformParam, category: catParam } })
+    axiosInstance.get("/visibility-analysis/keywords", { params: { platform: platformParam, category: catParam, ...dateParams } })
       .then(res => {
         if (res.data && Array.isArray(res.data)) {
           const kws = res.data.filter(k => k !== "All");
@@ -2889,31 +2941,53 @@ function VisibilityFilterModal({
       })
       .catch(() => { });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftPlatform, draftCategory, open]);
+  }, [draftPlatform, draftCategory, localPlatformsKey, startDateStr, endDateStr, datesFetched, open]);
 
-  // CASCADE: draftPlatform → brands
+  // CASCADE: draftPlatform + selectedChannel + time period → brands & locations
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
+    const channelParam = selectedChannel === "All" ? undefined : (Array.isArray(selectedChannel) ? selectedChannel.join(",") : selectedChannel);
     const platformParam = draftPlatform === "All"
       ? (localPlatforms.length > 0 ? localPlatforms.join(",") : undefined)
       : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
 
-    axiosInstance.get("/watchtower/brands", { params: { platform: platformParam } })
+    axiosInstance.get("/visibility-analysis/filter-options", {
+      params: { filterType: "brands", channel: channelParam, platform: platformParam, ...dateParams }
+    })
       .then(res => {
-        if (res.data && Array.isArray(res.data)) {
-          setLocalBrands(res.data);
+        if (res.data && Array.isArray(res.data.options)) {
+          const brs = res.data.options.filter(b => b !== "All");
+          setLocalBrands(brs);
           setDraftBrand(prev => {
             if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
-            const valid = currList.filter(b => res.data.includes(b));
+            const valid = currList.filter(b => brs.includes(b));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
             return valid;
           });
         }
       })
       .catch(() => { });
+
+    axiosInstance.get("/visibility-analysis/filter-options", {
+      params: { filterType: "cities", channel: channelParam, platform: platformParam, ...dateParams }
+    })
+      .then(res => {
+        if (res.data && Array.isArray(res.data.options)) {
+          const locs = res.data.options.filter(l => l !== "All");
+          setLocalLocations(locs);
+          setDraftLocation(prev => {
+            if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
+            const currList = Array.isArray(prev) ? prev : [prev];
+            const valid = currList.filter(l => locs.includes(l));
+            if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
+            return (valid.length === locs.length && locs.length > 0) ? "All" : (valid.length === 1 ? valid[0] : valid);
+          });
+        }
+      })
+      .catch(() => { });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftPlatform, open]);
+  }, [draftPlatform, selectedChannel, localPlatformsKey, startDateStr, endDateStr, datesFetched, open]);
 
   React.useEffect(() => { setSearchTerm(""); }, [activeTab]);
 
@@ -3147,6 +3221,7 @@ function PricingFilterModal({
   sapCodes = [], selectedSapCode = "All", setSelectedSapCode,
   productTypes = [], selectedProductType = "All", setSelectedProductType,
   hideChannel = false,
+  timeStart, timeEnd, datesFetched = true,
 }) {
   const isDrlUser = React.useMemo(() => {
     try {
@@ -3229,6 +3304,8 @@ function PricingFilterModal({
     }
   }, [sapCodes]);
 
+  const { startDate: prStartStr, endDate: prEndStr, dateParams: prDateParams } = getModalDateParams(timeStart, timeEnd, datesFetched);
+
   React.useEffect(() => {
     if (open) {
       setDraftChannel(selectedChannel);
@@ -3247,8 +3324,8 @@ function PricingFilterModal({
       setLocalSubBrands(subBrands);
       setLocalSapCodes(sapCodes);
 
-      if (isMarsUser) {
-        axiosInstance.get("/watchtower/product-categories")
+      if (isMarsUser && datesFetched) {
+        axiosInstance.get("/watchtower/product-categories", { params: { ...prDateParams } })
           .then(res => {
             if (res.data && Array.isArray(res.data)) {
               const validSet = new Set(['silver', 'bronze', 'gold']);
@@ -3275,39 +3352,41 @@ function PricingFilterModal({
       setSearchTerm("");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [open, datesFetched, prStartStr, prEndStr]);
 
-  // CASCADE: when draftChannel changes → fetch available platforms
+  // CASCADE: when draftChannel or time period changes → fetch available platforms
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const channelParam = draftChannel === "All" ? undefined : (Array.isArray(draftChannel) ? draftChannel.join(",") : draftChannel);
 
-    axiosInstance.get("/watchtower/platforms", { params: { channel: channelParam } })
+    axiosInstance.get("/watchtower/platforms", { params: { channel: channelParam, ...prDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalPlatforms(res.data);
           setDraftPlatform(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(p => res.data.includes(p));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftChannel, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftChannel, open, datesFetched, prStartStr, prEndStr]);
 
-  // CASCADE: when draftPlatform changes → refetch categories and brands
+  // CASCADE: when draftPlatform or time period changes → refetch categories and brands
   React.useEffect(() => {
-    if (!open) return;
-    if (draftPlatform === "All") return;
-    const platformParam = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
+    if (!open || !datesFetched) return;
+    const platformParam = draftPlatform === "All"
+      ? (localPlatforms.length > 0 ? localPlatforms.join(",") : undefined)
+      : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
 
     // Categories
-    axiosInstance.get("/watchtower/categories", { params: { platform: platformParam } })
+    axiosInstance.get("/watchtower/categories", { params: { platform: platformParam, ...prDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           const cats = res.data.filter(c => c !== "All");
           setLocalCategories(cats);
           setDraftCategory(prev => {
@@ -3315,34 +3394,35 @@ function PricingFilterModal({
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(c => cats.includes(c));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === cats.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === cats.length && cats.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
 
     // Brands
-    axiosInstance.get("/watchtower/brands", { params: { platform: platformParam } })
+    axiosInstance.get("/watchtower/brands", { params: { platform: platformParam, ...prDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalBrands(res.data);
           setDraftBrand(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(b => res.data.includes(b));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftPlatform, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, localPlatforms.join(","), open, datesFetched, prStartStr, prEndStr]);
 
-  // CASCADE: draftPlatform, draftCategory, draftBrand → subBrands
+  // CASCADE: draftPlatform, draftCategory, draftBrand, time period → subBrands
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
 
-    const params = {};
+    const params = { ...prDateParams };
     if (draftPlatform && draftPlatform !== "All") {
       params.platform = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
     }
@@ -3355,25 +3435,26 @@ function PricingFilterModal({
 
     axiosInstance.get("/watchtower/sub-brands", { params })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalSubBrands(res.data);
           setDraftSubBrand(prev => {
             if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(s => res.data.includes(s));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftPlatform, draftCategory, draftBrand, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, draftCategory, draftBrand, open, datesFetched, prStartStr, prEndStr]);
 
-  // CASCADE: draftPlatform, draftCategory, draftBrand, draftSubBrand → sapCodes
+  // CASCADE: draftPlatform, draftCategory, draftBrand, draftSubBrand, time period → sapCodes
   React.useEffect(() => {
-    if (!open || !isDrlUser) return;
+    if (!open || !isDrlUser || !datesFetched) return;
 
-    const params = {};
+    const params = { ...prDateParams };
     if (draftPlatform && draftPlatform !== "All") {
       params.platform = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
     }
@@ -3389,22 +3470,21 @@ function PricingFilterModal({
 
     axiosInstance.get("/watchtower/products-with-sap", { params })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           const codes = [...new Set(res.data.map(p => p.sapCode || p.webPid).filter(Boolean))];
-          if (codes.length > 0) {
-            setLocalSapCodes(codes);
-            setDraftSapCode(prev => {
-              if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
-              const currList = Array.isArray(prev) ? prev : [prev];
-              const valid = currList.filter(s => codes.includes(s));
-              if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-              return valid.length === codes.length ? "All" : (valid.length === 1 ? valid[0] : valid);
-            });
-          }
+          setLocalSapCodes(codes);
+          setDraftSapCode(prev => {
+            if (prev === "All" || (Array.isArray(prev) && prev.includes("All"))) return "All";
+            const currList = Array.isArray(prev) ? prev : [prev];
+            const valid = currList.filter(s => codes.includes(s));
+            if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
+            return valid.length === codes.length && codes.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
+          });
         }
       })
       .catch(() => { });
-  }, [draftPlatform, draftCategory, draftBrand, draftSubBrand, open, isDrlUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, draftCategory, draftBrand, draftSubBrand, open, isDrlUser, datesFetched, prStartStr, prEndStr]);
 
   React.useEffect(() => { setSearchTerm(""); }, [activeTab]);
 
@@ -3588,6 +3668,7 @@ function PerformanceFilterModal({
   brands = [], selectedBrand, setSelectedBrand,
   locations = [], selectedLocation, setSelectedLocation,
   hideChannel = false,
+  timeStart, timeEnd, datesFetched = true,
 }) {
   const availableTabs = hideChannel ? PERFORMANCE_FILTER_TABS.filter(t => t.key !== "channel") : PERFORMANCE_FILTER_TABS;
   const [activeTab, setActiveTab] = React.useState(hideChannel ? "category" : "channel");
@@ -3621,37 +3702,39 @@ function PerformanceFilterModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // CASCADE: Channel -> Platforms
+  const { startDate: pmStartStr, endDate: pmEndStr, dateParams: pmDateParams } = getModalDateParams(timeStart, timeEnd, datesFetched);
+
+  // CASCADE: Channel + time period -> Platforms
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const channelParam = draftChannel === "All" ? undefined : (Array.isArray(draftChannel) ? draftChannel.join(",") : draftChannel);
 
-    axiosInstance.get("/performance-marketing/platforms", { params: { channel: channelParam } })
+    axiosInstance.get("/performance-marketing/platforms", { params: { channel: channelParam, ...pmDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalPlatforms(res.data);
           setDraftPlatform(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(p => res.data.includes(p));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftChannel, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftChannel, open, datesFetched, pmStartStr, pmEndStr]);
 
-  // CASCADE: Platform -> Categories & Brands
+  // CASCADE: Platform + time period -> Categories & Brands
   React.useEffect(() => {
-    if (!open) return;
-    if (draftPlatform === "All") return;
-    const platformParam = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
+    if (!open || !datesFetched) return;
+    const platformParam = draftPlatform === "All" ? undefined : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
 
     // Categories
-    axiosInstance.get("/performance-marketing/categories", { params: { platform: platformParam } })
+    axiosInstance.get("/performance-marketing/categories", { params: { platform: platformParam, ...pmDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           const cats = res.data.filter(c => c !== "All");
           setLocalCategories(cats);
           setDraftCategory(prev => {
@@ -3659,28 +3742,29 @@ function PerformanceFilterModal({
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(c => cats.includes(c));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === cats.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === cats.length && cats.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
 
     // Brands
-    axiosInstance.get("/performance-marketing/brands", { params: { platform: platformParam } })
+    axiosInstance.get("/performance-marketing/brands", { params: { platform: platformParam, ...pmDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalBrands(res.data);
           setDraftBrand(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(b => res.data.includes(b));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftPlatform, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, open, datesFetched, pmStartStr, pmEndStr]);
 
   React.useEffect(() => { setSearchTerm(""); }, [activeTab]);
 
@@ -3852,6 +3936,7 @@ function ContentFilterModal({
   brands, selectedBrand, setSelectedBrand,
   locations, selectedLocation, setSelectedLocation,
   hideChannel = false,
+  timeStart, timeEnd, datesFetched = true,
 }) {
   const availableTabs = hideChannel ? CONTENT_FILTER_TABS.filter(t => t.key !== "channel") : CONTENT_FILTER_TABS;
   const [activeTab, setActiveTab] = React.useState(hideChannel ? "category" : "channel");
@@ -3885,37 +3970,39 @@ function ContentFilterModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, hideChannel]);
 
-  // CASCADE: Channel -> Platforms
+  const { startDate: ctStartStr, endDate: ctEndStr, dateParams: ctDateParams } = getModalDateParams(timeStart, timeEnd, datesFetched);
+
+  // CASCADE: Channel + time period -> Platforms
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const channelParam = draftChannel === "All" ? undefined : (Array.isArray(draftChannel) ? draftChannel.join(",") : draftChannel);
 
-    axiosInstance.get("/content-analysis/platforms", { params: { channel: channelParam } })
+    axiosInstance.get("/content-analysis/platforms", { params: { channel: channelParam, ...ctDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalPlatforms(res.data);
           setDraftPlatform(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(p => res.data.includes(p));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftChannel, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftChannel, open, datesFetched, ctStartStr, ctEndStr]);
 
-  // CASCADE: Platform -> Categories & Brands
+  // CASCADE: Platform + time period -> Categories & Brands
   React.useEffect(() => {
-    if (!open) return;
-    if (draftPlatform === "All") return;
-    const platformParam = Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform;
+    if (!open || !datesFetched) return;
+    const platformParam = draftPlatform === "All" ? undefined : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
 
     // Categories
-    axiosInstance.get("/content-analysis/categories", { params: { platform: platformParam } })
+    axiosInstance.get("/content-analysis/categories", { params: { platform: platformParam, ...ctDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           const cats = res.data.filter(c => c !== "All");
           setLocalCategories(cats);
           setDraftCategory(prev => {
@@ -3923,28 +4010,29 @@ function ContentFilterModal({
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(c => cats.includes(c));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === cats.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === cats.length && cats.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
 
     // Brands
-    axiosInstance.get("/content-analysis/brands", { params: { platform: platformParam } })
+    axiosInstance.get("/content-analysis/brands", { params: { platform: platformParam, ...ctDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalBrands(res.data);
           setDraftBrand(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(b => res.data.includes(b));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftPlatform, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, open, datesFetched, ctStartStr, ctEndStr]);
 
   React.useEffect(() => { setSearchTerm(""); }, [activeTab]);
 
@@ -4116,6 +4204,7 @@ function InventoryFilterModal({
   msls = [], selectedMsl, setSelectedMsl,
   productTypes = [], selectedProductType = "All", setSelectedProductType,
   hideChannel = false,
+  timeStart, timeEnd, datesFetched = true,
 }) {
   const isDrlUser = React.useMemo(() => {
     try {
@@ -4194,9 +4283,11 @@ function InventoryFilterModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, hideChannel]);
 
+  const { startDate: invStartStr, endDate: invEndStr, dateParams: invDateParams } = getModalDateParams(timeStart, timeEnd, datesFetched);
+
   React.useEffect(() => {
-    if (open && isMarsUser) {
-      axiosInstance.get("/watchtower/product-categories")
+    if (open && isMarsUser && datesFetched) {
+      axiosInstance.get("/watchtower/product-categories", { params: { ...invDateParams } })
         .then(res => {
           if (res.data && Array.isArray(res.data)) {
             const validSet = new Set(['silver', 'bronze', 'gold']);
@@ -4218,123 +4309,129 @@ function InventoryFilterModal({
           setLocalProductTypes(["Silver", "Bronze", "Gold"]);
         });
     }
-  }, [open, isMarsUser]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isMarsUser, datesFetched, invStartStr, invEndStr]);
 
-  // CASCADE: Channel -> Platforms
+  // CASCADE: Channel + time period -> Platforms
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const channelParam = draftChannel === "All" ? undefined : (Array.isArray(draftChannel) ? draftChannel.join(",") : draftChannel);
     const productTypeParam = draftProductType === "All" ? undefined : (Array.isArray(draftProductType) ? draftProductType.join(",") : draftProductType);
 
-    axiosInstance.get("/inventory-analysis/platforms", { params: { channel: channelParam, productType: productTypeParam } })
+    axiosInstance.get("/inventory-analysis/platforms", { params: { channel: channelParam, productType: productTypeParam, ...invDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalPlatforms(res.data);
           setDraftPlatform(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(p => res.data.includes(p));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftChannel, draftProductType, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftChannel, draftProductType, open, datesFetched, invStartStr, invEndStr]);
 
-  // CASCADE: Platform -> Categories
+  // CASCADE: Platform + time period -> Categories
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const platformParam = draftPlatform === "All" ? undefined : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
     const productTypeParam = draftProductType === "All" ? undefined : (Array.isArray(draftProductType) ? draftProductType.join(",") : draftProductType);
 
-    axiosInstance.get("/inventory-analysis/categories", { params: { platform: platformParam, productType: productTypeParam } })
+    axiosInstance.get("/inventory-analysis/categories", { params: { platform: platformParam, productType: productTypeParam, ...invDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalCategories(res.data);
           setDraftCategory(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(c => res.data.includes(c));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftPlatform, draftProductType, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftPlatform, draftProductType, open, datesFetched, invStartStr, invEndStr]);
 
-  // CASCADE: Category -> Brands
+  // CASCADE: Category + time period -> Brands
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const platformParam = draftPlatform === "All" ? undefined : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
     const categoryParam = draftCategory === "All" ? undefined : (Array.isArray(draftCategory) ? draftCategory.join(",") : draftCategory);
     const productTypeParam = draftProductType === "All" ? undefined : (Array.isArray(draftProductType) ? draftProductType.join(",") : draftProductType);
 
-    axiosInstance.get("/inventory-analysis/brands", { params: { platform: platformParam, category: categoryParam, productType: productTypeParam } })
+    axiosInstance.get("/inventory-analysis/brands", { params: { platform: platformParam, category: categoryParam, productType: productTypeParam, ...invDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalBrands(res.data);
           setDraftBrand(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(b => res.data.includes(b));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftCategory, draftPlatform, draftProductType, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftCategory, draftPlatform, draftProductType, open, datesFetched, invStartStr, invEndStr]);
 
-  // CASCADE: Brand -> Locations
+  // CASCADE: Brand + time period -> Locations
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const platformParam = draftPlatform === "All" ? undefined : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
     const categoryParam = draftCategory === "All" ? undefined : (Array.isArray(draftCategory) ? draftCategory.join(",") : draftCategory);
     const brandParam = draftBrand === "All" ? undefined : (Array.isArray(draftBrand) ? draftBrand.join(",") : draftBrand);
     const productTypeParam = draftProductType === "All" ? undefined : (Array.isArray(draftProductType) ? draftProductType.join(",") : draftProductType);
 
-    axiosInstance.get("/inventory-analysis/locations", { params: { platform: platformParam, brand: brandParam, category: categoryParam, productType: productTypeParam } })
+    axiosInstance.get("/inventory-analysis/locations", { params: { platform: platformParam, brand: brandParam, category: categoryParam, productType: productTypeParam, ...invDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalLocations(res.data);
           setDraftLocation(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(l => res.data.includes(l));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftBrand, draftCategory, draftPlatform, draftProductType, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftBrand, draftCategory, draftPlatform, draftProductType, open, datesFetched, invStartStr, invEndStr]);
 
-  // CASCADE: Location -> MSLs
+  // CASCADE: Location + time period -> MSLs
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !datesFetched) return;
     const platformParam = draftPlatform === "All" ? undefined : (Array.isArray(draftPlatform) ? draftPlatform.join(",") : draftPlatform);
     const categoryParam = draftCategory === "All" ? undefined : (Array.isArray(draftCategory) ? draftCategory.join(",") : draftCategory);
     const brandParam = draftBrand === "All" ? undefined : (Array.isArray(draftBrand) ? draftBrand.join(",") : draftBrand);
     const locationParam = draftLocation === "All" ? undefined : (Array.isArray(draftLocation) ? draftLocation.join(",") : draftLocation);
     const productTypeParam = draftProductType === "All" ? undefined : (Array.isArray(draftProductType) ? draftProductType.join(",") : draftProductType);
 
-    axiosInstance.get("/inventory-analysis/msls", { params: { platform: platformParam, brand: brandParam, category: categoryParam, location: locationParam, productType: productTypeParam } })
+    axiosInstance.get("/inventory-analysis/msls", { params: { platform: platformParam, brand: brandParam, category: categoryParam, location: locationParam, productType: productTypeParam, ...invDateParams } })
       .then(res => {
-        if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+        if (res.data && Array.isArray(res.data)) {
           setLocalMsls(res.data);
           setDraftMsl(prev => {
             if (prev === "All") return "All";
             const currList = Array.isArray(prev) ? prev : [prev];
             const valid = currList.filter(m => res.data.includes(m));
             if (valid.length === 0) return (Array.isArray(prev) && prev.length === 0) ? [] : "All";
-            return valid.length === res.data.length ? "All" : (valid.length === 1 ? valid[0] : valid);
+            return valid.length === res.data.length && res.data.length > 0 ? "All" : (valid.length === 1 ? valid[0] : valid);
           });
         }
       })
       .catch(() => { });
-  }, [draftLocation, draftBrand, draftCategory, draftPlatform, draftProductType, open]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftLocation, draftBrand, draftCategory, draftPlatform, draftProductType, open, datesFetched, invStartStr, invEndStr]);
 
   React.useEffect(() => { setSearchTerm(""); }, [activeTab]);
 
@@ -4691,13 +4788,16 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
 
   React.useEffect(() => {
     if (location.pathname === "/market-coverage" || location.pathname === "/on-shelf-availability") {
+      if (!datesFetched) return;
       const fetchOsaBrands = async () => {
         try {
+          const { dateParams } = getModalDateParams(timeStart, timeEnd, datesFetched);
           const res = await axiosInstance.get('/availability-analysis/brand-options', {
             params: {
               platform: currentPlatform,
               channel: currentChannel,
-              category: selectedCategory
+              category: selectedCategory,
+              ...dateParams
             }
           });
           setOsaBrands(["All", ...(res.data.brands || [])]);
@@ -4708,7 +4808,7 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
       };
       fetchOsaBrands();
     }
-  }, [location.pathname, currentPlatform, currentChannel, selectedCategory]);
+  }, [location.pathname, currentPlatform, currentChannel, selectedCategory, datesFetched, timeStart, timeEnd]);
 
   const tableName = React.useMemo(() => getTableForRoute(location.pathname), [location.pathname]);
 
@@ -5172,6 +5272,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       subBrands={subBrands}
                       selectedSubBrand={selectedSubBrand}
                       setSelectedSubBrand={setSelectedSubBrand}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                     />
                   )}
 
@@ -5199,6 +5302,10 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       selectedOsaBrand={selectedBrand}
                       setSelectedOsaBrand={setSelectedBrand}
                       hideChannel={true}
+                      isMarketShare={true}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                     />
                   )}
 
@@ -5219,6 +5326,10 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       osaBrands={osaBrands}
                       selectedOsaBrand={currentBrand}
                       setSelectedOsaBrand={localSetSelectedOsaBrand}
+                      isMarketShare={false}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                     />
                   )}
 
@@ -5258,6 +5369,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       selectedProductType={selectedProductType}
                       setSelectedProductType={setSelectedProductType}
                       hideChannel={true}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                     />
                   )}
 
@@ -5267,6 +5381,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       open={visibilityFilterModalOpen}
                       onClose={() => setVisibilityFilterModalOpen(false)}
                       selectedChannel={currentChannel}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                       platforms={platforms}
                       platform={currentPlatform}
                       setPlatform={localSetPlatform}
@@ -5323,6 +5440,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       selectedProductType={selectedProductType}
                       setSelectedProductType={setSelectedProductType}
                       hideChannel={false}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                     />
                   )}
 
@@ -5347,6 +5467,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       selectedLocation={selectedLocation}
                       setSelectedLocation={setSelectedLocation}
                       hideChannel={true}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                     />
                   )}
 
@@ -5371,6 +5494,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       selectedLocation={selectedLocation}
                       setSelectedLocation={setSelectedLocation}
                       hideChannel={true}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                     />
                   )}
 
@@ -5401,6 +5527,9 @@ const Header = ({ title = "Business Overview", onMenuClick, filters, onFiltersCh
                       selectedProductType={selectedProductType}
                       setSelectedProductType={setSelectedProductType}
                       hideChannel={true}
+                      timeStart={timeStart}
+                      timeEnd={timeEnd}
+                      datesFetched={datesFetched}
                     />
                   )}
 
