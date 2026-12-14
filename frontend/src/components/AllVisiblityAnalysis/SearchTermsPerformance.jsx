@@ -9,12 +9,15 @@ import VisibilityTrendsCompetitionDrawer from "./VisibilityTrendsCompetitionDraw
 const ALL_KPIS = [
   { id: "searchVolume", label: "Search Volume", group: "Volume", description: "Search query volume for keyword", keywordOnly: true },
   { id: "leadingBrand", label: "Leading Brand", group: "Brand", description: "Top ranking brand by Overall SOS", keywordOnly: true, hideIfSugar: true },
-  { id: "overallSOS", label: "Overall SOS", group: "SOS", description: "Share of Search across all positions" },
+  { id: "overallSOS", label: "Overall SOS", group: "SOS", description: "Share of Search across all positions", hideInSku: true },
   { id: "overallSOV", label: "Overall SOV", group: "SOV", description: "Share of Voice based on weighted impressions", keywordOnly: true },
-  { id: "organicSOS", label: "Organic SOS", group: "SOS", description: "Organic (non-sponsored) Share of Search" },
+  { id: "organicSOS", label: "Organic SOS", group: "SOS", description: "Organic (non-sponsored) Share of Search", hideInSku: true },
   { id: "organicSOV", label: "Organic SOV", group: "SOV", description: "Organic Share of Voice based on weighted impressions", keywordOnly: true },
-  { id: "paidSOS", label: "Paid SOS", group: "SOS", description: "Paid (sponsored) Share of Search" },
+  { id: "paidSOS", label: "Paid SOS", group: "SOS", description: "Paid (sponsored) Share of Search", hideInSku: true },
   { id: "adSOV", label: "Ad SOV", group: "SOV", description: "Ad (sponsored) Share of Voice based on weighted impressions", keywordOnly: true },
+  { id: "adPosition", label: "Ad Position", group: "Position", description: "Average sponsored search ranking position", skuOnly: true },
+  { id: "organicPosition", label: "Organic Position", group: "Position", description: "Average organic search ranking position", skuOnly: true },
+  { id: "shelfPresence", label: "# Shelf Presence", group: "Shelf Presence", description: "Days the SKU held Top 5, Top 10, and Top 20 search slots", skuOnly: true },
 ];
 
 const DEFAULT_VISIBLE_KPIS = {
@@ -26,6 +29,9 @@ const DEFAULT_VISIBLE_KPIS = {
   organicSOV: false,
   paidSOS: true,
   adSOV: false,
+  adPosition: true,
+  organicPosition: true,
+  shelfPresence: true,
 };
 
 // KPIs removed from both the table AND the Custom KPI Columns modal per business request
@@ -133,9 +139,12 @@ const DrilldownModal = ({
   const downloadModalCSV = () => {
     if (!items || items.length === 0) return;
     const isKeyword = type === "keyword";
+    const isSkuModal = type === "sku";
     const headers = isKeyword
       ? ["Keyword", "Ad Position", "Organic Position", "Top 5 Days", "Top 10 Days", "Top 20 Days"]
-      : [type === "sku" ? "SKU" : "Keyword", "Ad Position", "Organic Position", "Overall SOS", "Organic SOS", "Paid SOS"];
+      : isSkuModal
+        ? ["SKU", "Ad Position", "Organic Position"]
+        : ["Keyword", "Ad Position", "Organic Position", "Overall SOS", "Organic SOS", "Paid SOS"];
     
     if (showWeightedMetrics) headers.push(...weightedSkuColumns.map(column => column.label));
     const rows = items.map(it => isKeyword ? [
@@ -145,6 +154,11 @@ const DrilldownModal = ({
       it.top5Days || 0,
       it.top10Days || 0,
       it.top20Days || 0,
+    ] : isSkuModal ? [
+      `"${(it.name || "").replace(/"/g, '""')}"`,
+      it.adPosition || "",
+      it.organicPosition || "",
+      ...(showWeightedMetrics ? weightedSkuColumns.map(({ key }) => weightedValue(it[key])) : []),
     ] : [
       `"${(it.name || "").replace(/"/g, '""')}"`,
       it.adPosition || "",
@@ -255,11 +269,11 @@ const DrilldownModal = ({
                   <th colSpan={3} style={{ textAlign: "center", padding: "8px 12px 4px", color: "#0f172a", fontWeight: 700, fontSize: 12, fontFamily: "'Inter', sans-serif", borderBottom: "1px solid #e2e8f0", letterSpacing: "-0.01em", background: "#f8fafc" }}>
                     # Shelf Presence
                   </th>
-                ) : (
+                ) : type !== "sku" ? (
                   <th colSpan={3} style={{ textAlign: "center", padding: "8px 12px 4px", color: "#0f172a", fontWeight: 700, fontSize: 12, fontFamily: "'Inter', sans-serif", borderBottom: "1px solid #e2e8f0", letterSpacing: "-0.01em", background: "#f8fafc" }}>
                     Share of Search (SOS)
                   </th>
-                )}
+                ) : null}
                 {showWeightedMetrics && weightedSkuColumns.map(column => (
                   <th key={column.key} rowSpan={2} scope="col" title={column.formula}
                     className="w-24 border-b-2 border-slate-200 bg-slate-50 px-3 py-2 text-center align-middle text-xs font-bold text-slate-700">
@@ -286,13 +300,13 @@ const DrilldownModal = ({
                       Top 20 <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="Number of days the SKU held a top 20 search slot over the selected period">ⓘ</span>
                     </th>
                   </>
-                ) : (
+                ) : type !== "sku" ? (
                   <>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>Overall</th>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>Organic</th>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>Paid</th>
                   </>
-                )}
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -403,13 +417,13 @@ const DrilldownModal = ({
                           </div>
                         </td>
                       </>
-                    ) : (
+                    ) : type !== "sku" ? (
                       <>
                         <td style={{ textAlign: "center", padding: "12px" }}><SOSValue value={item.overallSOS} /></td>
                         <td style={{ textAlign: "center", padding: "12px" }}><SOSValue value={item.organicSOS} /></td>
                         <td style={{ textAlign: "center", padding: "12px" }}><SOSValue value={item.paidSOS} /></td>
                       </>
-                    )}
+                    ) : null}
                     {showWeightedMetrics && <WeightedSkuCells metrics={item} />}
                   </tr>
                   
@@ -473,13 +487,13 @@ const DrilldownModal = ({
                             </div>
                           </td>
                         </>
-                      ) : (
+                      ) : type !== "sku" ? (
                         <>
                           <td style={{ textAlign: "center", padding: "8px" }}><SOSValue value={loc.overallSOS} fontSize={12} /></td>
                           <td style={{ textAlign: "center", padding: "8px" }}><SOSValue value={loc.organicSOS} fontSize={12} /></td>
                           <td style={{ textAlign: "center", padding: "8px" }}><SOSValue value={loc.paidSOS} fontSize={12} /></td>
                         </>
-                      )}
+                      ) : null}
                       {showWeightedMetrics && <WeightedSkuCells metrics={item.weightedByCity?.[loc.city?.trim().toLowerCase()]} />}
                     </tr>
                   ))}
@@ -619,6 +633,8 @@ export default function SearchTermsPerformance() {
   const activeKpis = useMemo(() => {
     return ALL_KPIS.filter(kpi => {
       if (activeView !== "keyword" && kpi.keywordOnly) return false;
+      if (activeView !== "sku" && kpi.skuOnly) return false;
+      if (activeView === "sku" && kpi.hideInSku) return false;
       if (kpi.hideIfSugar && isSugarUser) return false;
       return visibleKpis[kpi.id] !== false;
     });
@@ -627,6 +643,8 @@ export default function SearchTermsPerformance() {
   const availableKpisForModal = useMemo(() => {
     return ALL_KPIS.filter(kpi => {
       if (activeView !== "keyword" && kpi.keywordOnly) return false;
+      if (activeView !== "sku" && kpi.skuOnly) return false;
+      if (activeView === "sku" && kpi.hideInSku) return false;
       if (kpi.hideIfSugar && isSugarUser) return false;
       if (HIDDEN_KPIS[kpi.id]) return false;
       return true;
@@ -948,23 +966,26 @@ export default function SearchTermsPerformance() {
     const headers = [
       activeView === "keyword" ? "Keyword" : (activeView === "brand" ? "Brand" : "SKU"),
       ...(isSku ? ["Offtake Share"] : []),
-      ...activeKpis.map(k => k.label)
+      ...activeKpis.flatMap(k => k.id === "shelfPresence" ? ["Shelf Presence (Top 5)", "Shelf Presence (Top 10)", "Shelf Presence (Top 20)"] : [k.label])
     ];
       
     const rows = items.map(item => {
       const row = [
         `"${(item.name || "").replace(/"/g, '""')}"`,
         ...(isSku ? [`"${item.offtakeShare != null ? Number(item.offtakeShare).toFixed(2) + '%' : '—'}"`] : []),
-        ...activeKpis.map(k => {
-          if (k.id === "searchVolume") return `"${item.searchVolume != null ? item.searchVolume : 0}"`;
-          if (k.id === "leadingBrand") return `"${(item.leadingBrand || "").replace(/"/g, '""')}"`;
-          if (k.id === "overallSOS") return `"${(item.overallSOS || 0).toFixed(2)}%"`;
-          if (k.id === "overallSOV") return `"${item.overallSOV != null ? item.overallSOV.toFixed(2) + '%' : '—'}"`;
-          if (k.id === "organicSOS") return `"${(item.organicSOS || 0).toFixed(2)}%"`;
-          if (k.id === "organicSOV") return `"${item.organicSOV != null ? item.organicSOV.toFixed(2) + '%' : '—'}"`;
-          if (k.id === "paidSOS") return `"${(item.paidSOS || 0).toFixed(2)}%"`;
-          if (k.id === "adSOV") return `"${item.adSOV != null ? item.adSOV.toFixed(2) + '%' : '—'}"`;
-          return '""';
+        ...activeKpis.flatMap(k => {
+          if (k.id === "searchVolume") return [`"${item.searchVolume != null ? item.searchVolume : 0}"`];
+          if (k.id === "leadingBrand") return [`"${(item.leadingBrand || "").replace(/"/g, '""')}"`];
+          if (k.id === "overallSOS") return [`"${(item.overallSOS || 0).toFixed(2)}%"`];
+          if (k.id === "overallSOV") return [`"${item.overallSOV != null ? item.overallSOV.toFixed(2) + '%' : '—'}"`];
+          if (k.id === "organicSOS") return [`"${(item.organicSOS || 0).toFixed(2)}%"`];
+          if (k.id === "organicSOV") return [`"${item.organicSOV != null ? item.organicSOV.toFixed(2) + '%' : '—'}"`];
+          if (k.id === "paidSOS") return [`"${(item.paidSOS || 0).toFixed(2)}%"`];
+          if (k.id === "adSOV") return [`"${item.adSOV != null ? item.adSOV.toFixed(2) + '%' : '—'}"`];
+          if (k.id === "adPosition") return [`"${item.adPosition || '—'}"`];
+          if (k.id === "organicPosition") return [`"${item.organicPosition || '—'}"`];
+          if (k.id === "shelfPresence") return [`"${item.top5Days ?? 0}d"`, `"${item.top10Days ?? 0}d"`, `"${item.top20Days ?? 0}d"`];
+          return ['""'];
         })
       ];
       return row;
@@ -1006,6 +1027,7 @@ export default function SearchTermsPerformance() {
     const colWidths = activeKpis.map(kpi => {
       if (kpi.id === "searchVolume") return "110px";
       if (kpi.id === "leadingBrand") return "125px";
+      if (kpi.id === "shelfPresence") return "240px";
       return activeKpis.length <= 4 ? "120px" : "95px";
     });
     return [firstCol, ...colWidths].join(" ");
@@ -1221,6 +1243,13 @@ export default function SearchTermsPerformance() {
             <div key={h.id || i} style={{ textAlign: i === 0 ? "left" : "center" }}>
               <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.07em" }}>{h.label}</div>
               {h.sub && <div style={{ fontSize: 10, fontWeight: 500, color: "#94a3b8", marginTop: 1 }}>{h.sub}</div>}
+              {h.id === "shelfPresence" && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", marginTop: 6, paddingTop: 4, borderTop: "1px solid #e2e8f0" }}>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Top 5</span>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Top 10</span>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em" }}>Top 20</span>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -1630,23 +1659,55 @@ export default function SearchTermsPerformance() {
                     </div>
                   )}
 
-                  {visibleKpis.overallSOS && (
+                  {visibleKpis.overallSOS && activeView !== "sku" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.overallSOS} /></div>
                   )}
                   {visibleKpis.overallSOV && activeView === "keyword" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.overallSOV} /></div>
                   )}
-                  {visibleKpis.organicSOS && (
+                  {visibleKpis.organicSOS && activeView !== "sku" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.organicSOS} /></div>
                   )}
                   {visibleKpis.organicSOV && activeView === "keyword" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.organicSOV} /></div>
                   )}
-                  {visibleKpis.paidSOS && (
+                  {visibleKpis.paidSOS && activeView !== "sku" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.paidSOS} /></div>
                   )}
                   {visibleKpis.adSOV && activeView === "keyword" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.adSOV} /></div>
+                  )}
+                  {visibleKpis.adPosition !== false && activeView === "sku" && (
+                    <div style={{ textAlign: "center" }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: row.adPosition ? "#0f172a" : "#94a3b8", fontFamily: "'Inter', sans-serif" }}>
+                        {row.adPosition || "—"}
+                      </span>
+                    </div>
+                  )}
+                  {visibleKpis.organicPosition !== false && activeView === "sku" && (
+                    <div style={{ textAlign: "center" }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: row.organicPosition ? "#0f172a" : "#94a3b8", fontFamily: "'Inter', sans-serif" }}>
+                        {row.organicPosition || "—"}
+                      </span>
+                    </div>
+                  )}
+                  {visibleKpis.shelfPresence !== false && activeView === "sku" && (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", alignItems: "center", textAlign: "center" }}>
+                      {[
+                        { val: row.top5Days || 0, label: "Top 5" },
+                        { val: row.top10Days || 0, label: "Top 10" },
+                        { val: row.top20Days || 0, label: "Top 20" },
+                      ].map((sp, spIdx) => (
+                        <div key={spIdx} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4 }}>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: sp.val > 0 ? "#0f172a" : "#94a3b8", fontFamily: "'Inter', sans-serif" }}>
+                            {sp.val}
+                          </span>
+                          <span title={`${sp.val} days in ${sp.label}`} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 17, height: 17, borderRadius: 4, border: "1px solid #bfdbfe", background: "#eff6ff", color: "#2563eb" }}>
+                            <Calendar size={10} />
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
 
@@ -1659,12 +1720,21 @@ export default function SearchTermsPerformance() {
                         <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Search Volume</div>
                       )}
                       {visibleKpis.leadingBrand && activeView === "keyword" && !isSugarUser && <div />}
-                      {visibleKpis.overallSOS && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Overall SOS</div>}
+                      {visibleKpis.overallSOS && activeView !== "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Overall SOS</div>}
                       {visibleKpis.overallSOV && activeView === "keyword" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Overall SOV</div>}
-                      {visibleKpis.organicSOS && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Organic SOS</div>}
+                      {visibleKpis.organicSOS && activeView !== "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Organic SOS</div>}
                       {visibleKpis.organicSOV && activeView === "keyword" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Organic SOV</div>}
-                      {visibleKpis.paidSOS && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Paid SOS</div>}
+                      {visibleKpis.paidSOS && activeView !== "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Paid SOS</div>}
                       {visibleKpis.adSOV && activeView === "keyword" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Ad SOV</div>}
+                      {visibleKpis.adPosition !== false && activeView === "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Ad Position</div>}
+                      {visibleKpis.organicPosition !== false && activeView === "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Organic Position</div>}
+                      {visibleKpis.shelfPresence !== false && activeView === "sku" && (
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", textAlign: "center" }}>
+                          <span style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>Top 5</span>
+                          <span style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>Top 10</span>
+                          <span style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>Top 20</span>
+                        </div>
+                      )}
                     </div>
 
                     {locationLoading[row.name] ? (
@@ -1688,17 +1758,34 @@ export default function SearchTermsPerformance() {
                             </div>
                           )}
                           {visibleKpis.leadingBrand && activeView === "keyword" && !isSugarUser && <div />}
-                          {visibleKpis.overallSOS && <div style={{ textAlign: "center" }}><SOSValue value={loc.overallSOS} /></div>}
+                          {visibleKpis.overallSOS && activeView !== "sku" && <div style={{ textAlign: "center" }}><SOSValue value={loc.overallSOS} /></div>}
                           {visibleKpis.overallSOV && activeView === "keyword" && (
                             <div style={{ textAlign: "center" }}><SOSValue value={loc.overallSOV} /></div>
                           )}
-                          {visibleKpis.organicSOS && <div style={{ textAlign: "center" }}><SOSValue value={loc.organicSOS} /></div>}
+                          {visibleKpis.organicSOS && activeView !== "sku" && <div style={{ textAlign: "center" }}><SOSValue value={loc.organicSOS} /></div>}
                           {visibleKpis.organicSOV && activeView === "keyword" && (
                             <div style={{ textAlign: "center" }}><SOSValue value={loc.organicSOV} /></div>
                           )}
-                          {visibleKpis.paidSOS && <div style={{ textAlign: "center" }}><SOSValue value={loc.paidSOS} /></div>}
+                          {visibleKpis.paidSOS && activeView !== "sku" && <div style={{ textAlign: "center" }}><SOSValue value={loc.paidSOS} /></div>}
                           {visibleKpis.adSOV && activeView === "keyword" && (
                             <div style={{ textAlign: "center" }}><SOSValue value={loc.adSOV} /></div>
+                          )}
+                          {visibleKpis.adPosition !== false && activeView === "sku" && (
+                            <div style={{ textAlign: "center", fontSize: 13, fontWeight: 700, color: loc.paidRank ? "#0f172a" : "#94a3b8" }}>
+                              {loc.paidRank || "—"}
+                            </div>
+                          )}
+                          {visibleKpis.organicPosition !== false && activeView === "sku" && (
+                            <div style={{ textAlign: "center", fontSize: 13, fontWeight: 700, color: loc.organicRank ? "#0f172a" : "#94a3b8" }}>
+                              {loc.organicRank || "—"}
+                            </div>
+                          )}
+                          {visibleKpis.shelfPresence !== false && activeView === "sku" && (
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", textAlign: "center" }}>
+                              <span style={{ fontSize: 13, fontWeight: 700, color: (loc.top5Days || 0) > 0 ? "#0f172a" : "#94a3b8" }}>{loc.top5Days || 0}</span>
+                              <span style={{ fontSize: 13, fontWeight: 700, color: (loc.top10Days || 0) > 0 ? "#0f172a" : "#94a3b8" }}>{loc.top10Days || 0}</span>
+                              <span style={{ fontSize: 13, fontWeight: 700, color: (loc.top20Days || 0) > 0 ? "#0f172a" : "#94a3b8" }}>{loc.top20Days || 0}</span>
+                            </div>
                           )}
                         </div>
                       ))
