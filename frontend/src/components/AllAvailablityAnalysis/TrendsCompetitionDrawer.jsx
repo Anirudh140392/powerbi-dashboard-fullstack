@@ -2844,22 +2844,29 @@ export default function TrendsCompetitionDrawer({
       if (dynamicKey === 'availability') {
         setActiveMetrics(isEcom ? ['Osa'] : ['Osa', 'Listing']);
       } else if (DASHBOARD_DATA.trends?.metrics) {
-        setActiveMetrics(DASHBOARD_DATA.trends.metrics.filter(m => m.default).map(m => m.id));
+        const hidePricingPpuPpg = dynamicKey === 'pricing' && isPrestigeAccount();
+        setActiveMetrics(
+          DASHBOARD_DATA.trends.metrics
+            .filter(m => m.default && !(hidePricingPpuPpg && (m.id === 'PPU' || m.id === 'PPG')))
+            .map(m => m.id)
+        );
       }
     }
   }, [DASHBOARD_DATA, dynamicKey, open, isEcom]);
 
-  // Sync active metrics: remove Listing/CPM/CPC based on platform
+  // Sync active metrics: remove Listing/CPM/CPC based on platform and PPU/PPG for Prestige pricing
   useEffect(() => {
+    const hidePricingPpuPpg = dynamicKey === 'pricing' && isPrestigeAccount();
     setActiveMetrics(prev => {
       let newMetrics = [...prev];
       if (isEcom && newMetrics.includes('Listing')) newMetrics = newMetrics.filter(m => m !== 'Listing');
       if (isEcom && newMetrics.includes('CPM')) newMetrics = newMetrics.filter(m => m !== 'CPM');
       if (isQcom && newMetrics.includes('CPC')) newMetrics = newMetrics.filter(m => m !== 'CPC');
+      if (hidePricingPpuPpg) newMetrics = newMetrics.filter(m => m !== 'PPU' && m !== 'PPG');
       if (newMetrics.length !== prev.length) return newMetrics;
       return prev;
     });
-  }, [isEcom, isQcom]);
+  }, [isEcom, isQcom, dynamicKey]);
 
   // Note: PM metrics (Spend, Conversion, ROAS, CPC) are now always visible.
   // When SKU is selected, the backend sources these from rb_pdp_olap instead of rb_pm_olap.
@@ -2879,6 +2886,10 @@ export default function TrendsCompetitionDrawer({
 
   // PM metrics are always visible - backend routes SKU-level data from rb_pdp_olap
   const isPrestige = isPrestigeAccount();
+  const isPricingPrestigeHidden = useCallback(
+    (m) => dynamicKey === "pricing" && isPrestige && (m?.id === "PPU" || m?.id === "PPG"),
+    [dynamicKey, isPrestige]
+  );
   const trendMeta = trendMetaRaw;
 
   // ===================== SORT TREND METRICS BY AVAILABILITY =====================
@@ -2889,6 +2900,7 @@ export default function TrendsCompetitionDrawer({
 
     const filtered = trendMeta.metrics.filter((m) => {
       if (isPrestige && (isPrestigeHiddenKpi(m.id) || isPrestigeHiddenKpi(m.label))) return false;
+      if (isPricingPrestigeHidden(m)) return false;
       if (isEcom && m.id === "Listing") return false;
       if (isEcom && m.id === "CPM") return false;
       if (isQcom && m.id === "CPC") return false;
@@ -2908,7 +2920,7 @@ export default function TrendsCompetitionDrawer({
     const unavailable = mapped.filter((m) => m.isMetricNA);
 
     return [...available, ...unavailable];
-  }, [trendMeta?.metrics, isEcom, isQcom, dynamicKey, kpiAvailability, isPrestige]);
+  }, [trendMeta?.metrics, isEcom, isQcom, dynamicKey, kpiAvailability, isPrestige, isPricingPrestigeHidden]);
 
   // Auto-sync active metrics: ensure unavailable (N/A) metrics are removed from active selection
   // and at least one available metric is active so the chart does not open blank
@@ -2934,9 +2946,9 @@ export default function TrendsCompetitionDrawer({
     if (!isPrestige) return rawCompareMeta;
     return {
       ...rawCompareMeta,
-      metrics: rawCompareMeta.metrics.filter(m => !isPrestigeHiddenKpi(m.id) && !isPrestigeHiddenKpi(m.label))
+      metrics: rawCompareMeta.metrics.filter(m => !isPrestigeHiddenKpi(m.id) && !isPrestigeHiddenKpi(m.label) && !isPricingPrestigeHidden(m))
     };
-  }, [rawCompareMeta, isPrestige]);
+  }, [rawCompareMeta, isPrestige, isPricingPrestigeHidden]);
 
   // ⭐ Auto-select first SKU + only Osa when opening Compare SKUs first time
   useEffect(() => {
@@ -2956,15 +2968,16 @@ export default function TrendsCompetitionDrawer({
       const normalizedQuery = selectedColumn.toLowerCase().trim();
       // Try to find a metric that matches
       const targetMetric = trendMeta.metrics.find(m =>
-        m.label.toLowerCase().includes(normalizedQuery) ||
-        m.id.toLowerCase().includes(normalizedQuery)
+        !isPricingPrestigeHidden(m) &&
+        (m.label.toLowerCase().includes(normalizedQuery) ||
+        m.id.toLowerCase().includes(normalizedQuery))
       );
 
       if (targetMetric) {
         setActiveMetrics([targetMetric.id]);
       }
     }
-  }, [open, selectedColumn, trendMeta?.metrics]);
+  }, [open, selectedColumn, trendMeta?.metrics, isPricingPrestigeHidden]);
 
   const trendPoints = useMemo(() => {
     if (!trendMeta.points || trendMeta.points.length === 0) return [];

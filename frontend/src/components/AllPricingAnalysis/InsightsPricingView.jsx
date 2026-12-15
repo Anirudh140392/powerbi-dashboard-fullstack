@@ -120,7 +120,6 @@ function TabsHeader({ active, onChange, tabs }) {
 
 function CardMinimal({ item, tabKey, onSelected }) {
     const tone = badgeTone(tabKey);
-    const changeTone = cityChangeTone(tabKey);
 
     return (
         <div className="w-[360px] shrink-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -161,25 +160,29 @@ function CardMinimal({ item, tabKey, onSelected }) {
                             if (tabKey.startsWith('pi')) return c.change > 0;
                             return true;
                         })
-                        .slice(0, 2).map((c) => (
-                        <div
-                            key={c.name}
-                            className="flex items-center justify-between px-3 py-2"
-                        >
-                            <span className="text-sm font-medium text-slate-800">{c.name}</span>
-                            <span className="text-sm font-semibold text-slate-900">
-                                {c.discount.toFixed(1)}
-                                <span
-                                    className={cn(
-                                        "ml-2 text-[12px] font-semibold",
-                                        c.change >= 0 ? "text-emerald-600" : "text-rose-600"
-                                    )}
+                        .slice(0, 2).map((c) => {
+                            const discountDelta = c.discountChange ?? -c.change;
+                            const isDiscountUp = discountDelta >= 0;
+                            return (
+                                <div
+                                    key={c.name}
+                                    className="flex items-center justify-between px-3 py-2"
                                 >
-                                    {c.change > 0 ? "+" : ""}{c.change.toFixed(1)}%
-                                </span>
-                            </span>
-                        </div>
-                    ))}
+                                    <span className="text-sm font-medium text-slate-800">{c.name}</span>
+                                    <span className="text-sm font-semibold text-slate-900">
+                                        {c.discount.toFixed(1)}
+                                        <span
+                                            className={cn(
+                                                "ml-2 text-[12px] font-semibold",
+                                                isDiscountUp ? "text-emerald-600" : "text-rose-600"
+                                            )}
+                                        >
+                                            {discountDelta > 0 ? "+" : ""}{discountDelta.toFixed(1)}%
+                                        </span>
+                                    </span>
+                                </div>
+                            );
+                        })}
                 </div>
             </div>
             
