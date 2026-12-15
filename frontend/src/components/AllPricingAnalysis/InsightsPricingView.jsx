@@ -137,7 +137,7 @@ function isEcommerceCard(itemPlatform, isEcommerceChannel) {
     return ECOM_PLATFORMS.has(plat);
 }
 
-function CardMinimal({ item, tabKey, onSelected, hideKnowMore = false }) {
+function CardMinimal({ item, tabKey, onSelected, isEcommerce = false }) {
     const tone = badgeTone(tabKey);
 
     return (
@@ -168,54 +168,56 @@ function CardMinimal({ item, tabKey, onSelected, hideKnowMore = false }) {
                 </div>
             </div>
 
-            <div className="mt-4 rounded-xl border border-slate-200">
-                <div className="flex items-center justify-between px-3 py-2 text-[12px] font-semibold text-slate-500">
-                    <span>Top impacted cities</span>
-                    <span>Discount %</span>
-                </div>
+            {!isEcommerce && (
+                <>
+                    <div className="mt-4 rounded-xl border border-slate-200">
+                        <div className="flex items-center justify-between px-3 py-2 text-[12px] font-semibold text-slate-500">
+                            <span>Top impacted cities</span>
+                            <span>Discount %</span>
+                        </div>
 
-                <div className="divide-y divide-slate-200">
-                    {item.cities
-                        .filter(c => {
-                            if (tabKey.startsWith('pd')) return c.change < 0;
-                            if (tabKey.startsWith('pi')) return c.change > 0;
-                            return true;
-                        })
-                        .slice(0, 2).map((c) => {
-                            const discountDelta = c.discountChange ?? -c.change;
-                            const isDiscountUp = discountDelta >= 0;
-                            return (
-                                <div
-                                    key={c.name}
-                                    className="flex items-center justify-between px-3 py-2"
-                                >
-                                    <span className="text-sm font-medium text-slate-800">{c.name}</span>
-                                    <span className="text-sm font-semibold text-slate-900">
-                                        {c.discount.toFixed(1)}
-                                        <span
-                                            className={cn(
-                                                "ml-2 text-[12px] font-semibold",
-                                                isDiscountUp ? "text-emerald-600" : "text-rose-600"
-                                            )}
+                        <div className="divide-y divide-slate-200">
+                            {item.cities
+                                .filter(c => {
+                                    if (tabKey.startsWith('pd')) return c.change < 0;
+                                    if (tabKey.startsWith('pi')) return c.change > 0;
+                                    return true;
+                                })
+                                .slice(0, 2).map((c) => {
+                                    const discountDelta = c.discountChange ?? -c.change;
+                                    const isDiscountUp = discountDelta >= 0;
+                                    return (
+                                        <div
+                                            key={c.name}
+                                            className="flex items-center justify-between px-3 py-2"
                                         >
-                                            {discountDelta > 0 ? "+" : ""}{discountDelta.toFixed(1)}%
-                                        </span>
-                                    </span>
-                                </div>
-                            );
-                        })}
-                </div>
-            </div>
-            
-            {!hideKnowMore && (
-                <button
-                    onClick={() => {
-                        onSelected(item);
-                    }}
-                    className="mt-3 w-full rounded-xl border border-slate-200 py-2 text-[13px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
-                >
-                    Know More
-                </button>
+                                            <span className="text-sm font-medium text-slate-800">{c.name}</span>
+                                            <span className="text-sm font-semibold text-slate-900">
+                                                {c.discount.toFixed(1)}
+                                                <span
+                                                    className={cn(
+                                                        "ml-2 text-[12px] font-semibold",
+                                                        isDiscountUp ? "text-emerald-600" : "text-rose-600"
+                                                    )}
+                                                >
+                                                    {discountDelta > 0 ? "+" : ""}{discountDelta.toFixed(1)}%
+                                                </span>
+                                            </span>
+                                        </div>
+                                    );
+                                })}
+                        </div>
+                    </div>
+                    
+                    <button
+                        onClick={() => {
+                            onSelected(item);
+                        }}
+                        className="mt-3 w-full rounded-xl border border-slate-200 py-2 text-[13px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
+                    >
+                        Know More
+                    </button>
+                </>
             )}
         </div>
     );
@@ -367,7 +369,7 @@ export default function InsightsPricingView({ loading = false }) {
                                             key={it.id} 
                                             item={it} 
                                             tabKey={activeTab}
-                                            hideKnowMore={isEcommerceCard(it.platform, isEcommerceChannel)}
+                                            isEcommerce={isEcommerceCard(it.platform, isEcommerceChannel)}
                                             onSelected={(sku) => setSelectedSku(sku)}
                                         />
                                     ))}
