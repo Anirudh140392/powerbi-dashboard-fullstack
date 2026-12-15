@@ -1094,7 +1094,6 @@ async function getPricingInsights(filters = {}) {
                     ...s,
                     id: `${s.brand}_${s.platform}_${label}_${i}`,
                     badge: `${label} ${i + 1}`,
-                    size: "Mixed",
                     cities: cityDataMap[key] ? cityDataMap[key].slice(0, 20) : [
                         { name: "Global Avg", discount: s.discount, change: s.delta, discountChange: parseFloat((-s.discountDelta).toFixed(2)) }
                     ]

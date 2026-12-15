@@ -5256,6 +5256,20 @@ const getCrossPlatformPricing = async (filters = {}) => {
     const nenoOsaCol = resolveColumn(cols, 'neno_osa');
     const imgCol = resolveColumn(cols, 'image_url');
     const compFlagCol = resolveColumn(cols, 'comp_flag') || resolveColumn(cols, 'Comp_flag');
+    const channelCol = columnExists(cols, 'channel') ? resolveColumn(cols, 'channel') : null;
+
+    const escapeSqlStr = (s) => String(s || '').replace(/'/g, "''");
+    const PAN_INDIA_LOCATIONS = ['pan india', 'pan_india', 'pan-india', 'panindia', 'nation', 'national'];
+    const panIndiaLocClause = PAN_INDIA_LOCATIONS.map(l => `'${l}'`).join(', ');
+    const ECOM_CHANNELS_CLAUSE = "'ecommerce', 'e-commerce', 'ecom'";
+    const isEcomChannelVal = (ch) => {
+        const c = String(ch || '').trim().toLowerCase();
+        return c === 'ecommerce' || c === 'e-commerce' || c === 'ecom' || c.includes('ecom');
+    };
+    const isEcomPlatformFallback = (p) => {
+        const low = String(p || '').trim().toLowerCase();
+        return ['amazon', 'flipkart', 'bigbasket', 'jiomart', 'meesho', 'myntra', 'shopify', 'first cry', 'firstcry', 'nykaa'].includes(low);
+    };
 
     // 1. Fetch Tier 1 Cities from rb_location_darkstore
     let tier1CityNames = [];
@@ -5276,124 +5290,186 @@ const getCrossPlatformPricing = async (filters = {}) => {
         tier1CityNames = ['ahmedabad', 'bengaluru', 'chennai', 'delhi', 'hyderabad', 'kolkata', 'mumbai', 'pune'];
     }
 
-    // 2. Build date & comp_flag filter clauses
-    const dateConditions = [];
-    if (startDate) dateConditions.push(`DATE >= '${startDate}'`);
-    if (endDate) dateConditions.push(`DATE <= '${endDate}'`);
-    if (compFlagCol) dateConditions.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
-    const dateWhere = dateConditions.length > 0 ? `WHERE ${dateConditions.join(' AND ')}` : '';
+    // 2. Build base date & comp_flag filter conditions
+    const baseCompConds = [];
+    if (compFlagCol) baseCompConds.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
 
-    // 3. Fetch distinct platforms from rb_pdp_olap
-    let platforms = [];
+    const baseDateConds = [...baseCompConds];
+    if (startDate) baseDateConds.push(`DATE >= '${startDate}'`);
+    if (endDate) baseDateConds.push(`DATE <= '${endDate}'`);
+
+    // 3. Fetch distinct platforms & detect Ecommerce channel platforms from rb_pdp_olap
+    let allPlatforms = [];
+    const ecomPlatformSet = new Set();
     try {
-        const platConditions = [`${platformCol} IS NOT NULL`, `${platformCol} != ''`];
-        if (compFlagCol) platConditions.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
-        const platQuery = `SELECT DISTINCT ${platformCol} AS platform FROM rb_pdp_olap WHERE ${platConditions.join(' AND ')} ORDER BY platform`;
+        const platConditions = [`${platformCol} IS NOT NULL`, `${platformCol} != ''`, ...baseCompConds];
+        const platSelect = channelCol
+            ? `SELECT DISTINCT ${platformCol} AS platform, lower(trim(toString(${channelCol}))) AS channel_val`
+            : `SELECT DISTINCT ${platformCol} AS platform, '' AS channel_val`;
+        const platQuery = `${platSelect} FROM rb_pdp_olap WHERE ${platConditions.join(' AND ')} ORDER BY platform`;
         const platRows = await queryClickHouse(platQuery);
-        platforms = platRows.map(r => r.platform).filter(Boolean);
+
+        const seenPlatforms = new Set();
+        platRows.forEach(r => {
+            const rawP = String(r.platform || '').trim();
+            if (!rawP) return;
+            const lowP = rawP.toLowerCase();
+            if (!seenPlatforms.has(lowP)) {
+                seenPlatforms.add(lowP);
+                allPlatforms.push(rawP);
+            }
+            if (channelCol ? isEcomChannelVal(r.channel_val) : isEcomPlatformFallback(rawP)) {
+                ecomPlatformSet.add(lowP);
+            }
+        });
     } catch (e) {
         console.error("Error fetching platforms for cross platform pricing:", e);
     }
 
-    if (platforms.length === 0) {
-        platforms = ['Blinkit', 'Instamart', 'Zepto'];
+    if (allPlatforms.length === 0) {
+        allPlatforms = ['Blinkit', 'Instamart', 'Zepto'];
     }
 
-    // 4. Fetch summary of breaches per Tier 1 City from rb_pdp_olap
-    const tier1LocationClause = tier1CityNames.map(c => `'${c.toLowerCase()}'`).join(',');
-    let cityBreaches = [];
-    try {
-        const cityQuery = `
-            SELECT 
-                ${locationCol} as location_raw,
-                countDistinct(${productCol}) as total_skus,
-                countIf(${mrpCol} > 0 AND ${spCol} > 0 AND (((${mrpCol} - ${spCol}) / ${mrpCol} * 100) > 20 OR ((${mrpCol} - ${spCol}) / ${mrpCol} * 100) <= 0)) as breach_count
-            FROM (
+    const ecomPlatforms = allPlatforms.filter(p => ecomPlatformSet.has(p.toLowerCase()));
+    const nonEcomPlatforms = allPlatforms.filter(p => !ecomPlatformSet.has(p.toLowerCase()));
+    const hasEcomPlatforms = ecomPlatforms.length > 0;
+
+    const ecomPlatformClause = ecomPlatforms.map(p => `'${escapeSqlStr(p.toLowerCase())}'`).join(', ');
+    const nonEcomPlatformClause = nonEcomPlatforms.map(p => `'${escapeSqlStr(p.toLowerCase())}'`).join(', ');
+
+    const normalizedReqLoc = String(location || '').trim().toLowerCase();
+    const isRequestedPanIndia = PAN_INDIA_LOCATIONS.includes(normalizedReqLoc);
+    const isDefaultToPanIndia = (!location || location === 'All') && hasEcomPlatforms;
+    const isPanIndiaActive = hasEcomPlatforms && (isRequestedPanIndia || isDefaultToPanIndia);
+
+    // Show ONLY Ecommerce platforms on Pan India, and ONLY non-Ecommerce platforms on city tabs
+    const platforms = isPanIndiaActive ? ecomPlatforms : nonEcomPlatforms;
+
+    // Helper for breach summary queries with automatic date fallback
+    const queryBreaches = async (extraConds, includeLocationGroup = true) => {
+        const runQuery = async (conds) => {
+            const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+            const locSelect = includeLocationGroup ? `${locationCol} as location_raw,` : '';
+            const locInnerGroup = includeLocationGroup ? `${locationCol}, ` : '';
+            const outerGroup = includeLocationGroup ? 'GROUP BY location_raw' : '';
+            const sql = `
                 SELECT 
-                    ${locationCol}, 
-                    ${productCol}, 
-                    ${platformCol},
-                    max(${mrpCol}) as ${mrpCol}, 
-                    min(${spCol}) as ${spCol}
-                FROM rb_pdp_olap
-                ${dateWhere}
-                GROUP BY ${locationCol}, ${productCol}, ${platformCol}
-            )
-            WHERE lower(${locationCol}) IN (${tier1LocationClause})
-            GROUP BY location_raw
-            ORDER BY breach_count DESC
-        `;
-        let cityRows = await queryClickHouse(cityQuery);
-        if (cityRows.length === 0 && (startDate || endDate)) {
-            const fallbackCityWhere = compFlagCol ? `WHERE (toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)` : '';
-            const fallbackCityQuery = `
-                SELECT 
-                    ${locationCol} as location_raw,
+                    ${locSelect}
                     countDistinct(${productCol}) as total_skus,
                     countIf(${mrpCol} > 0 AND ${spCol} > 0 AND (((${mrpCol} - ${spCol}) / ${mrpCol} * 100) > 20 OR ((${mrpCol} - ${spCol}) / ${mrpCol} * 100) <= 0)) as breach_count
                 FROM (
                     SELECT 
-                        ${locationCol}, 
+                        ${locInnerGroup}
                         ${productCol}, 
                         ${platformCol},
                         max(${mrpCol}) as ${mrpCol}, 
                         min(${spCol}) as ${spCol}
                     FROM rb_pdp_olap
-                    ${fallbackCityWhere}
-                    GROUP BY ${locationCol}, ${productCol}, ${platformCol}
+                    ${whereSql}
+                    GROUP BY ${locInnerGroup}${productCol}, ${platformCol}
                 )
-                WHERE lower(${locationCol}) IN (${tier1LocationClause})
-                GROUP BY location_raw
-                ORDER BY breach_count DESC
+                ${outerGroup}
+                ${includeLocationGroup ? 'ORDER BY breach_count DESC' : ''}
             `;
-            cityRows = await queryClickHouse(fallbackCityQuery);
-        }
-        const breachMap = new Map();
-        cityRows.forEach(r => {
-            if (r.location_raw) {
-                breachMap.set(r.location_raw.toLowerCase().trim(), Number(r.breach_count || 0));
-            }
-        });
+            return await queryClickHouse(sql);
+        };
 
-        cityBreaches = tier1CityNames.map(rawName => {
-            const norm = rawName.toLowerCase().trim();
-            let displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-            if (norm === 'bengaluru') displayName = 'Bangalore';
-            return {
-                name: displayName,
-                rawName: norm,
-                breaches: breachMap.get(norm) || 0
-            };
+        let rows = await runQuery([...baseDateConds, ...extraConds]);
+        if (rows.length === 0 && (startDate || endDate)) {
+            rows = await runQuery([...baseCompConds, ...extraConds]);
+        }
+        return rows;
+    };
+
+    // 4. Fetch breach summaries for Pan India (if Ecommerce present) & Tier 1 Cities
+    const tier1LocationClause = tier1CityNames.map(c => `'${escapeSqlStr(c.toLowerCase())}'`).join(',');
+    let citiesList = [];
+
+    if (hasEcomPlatforms) {
+        let panIndiaBreaches = 0;
+        try {
+            const panConds = [
+                `lower(trim(${locationCol})) IN (${panIndiaLocClause})`,
+                `lower(${platformCol}) IN (${ecomPlatformClause})`
+            ];
+            if (channelCol) panConds.push(`lower(trim(toString(${channelCol}))) IN (${ECOM_CHANNELS_CLAUSE})`);
+            const panRows = await queryBreaches(panConds, false);
+            panIndiaBreaches = Number(panRows?.[0]?.breach_count || 0);
+        } catch (e) {
+            console.error("Error fetching Pan India breaches for cross platform pricing:", e);
+        }
+        citiesList.push({
+            name: 'Pan India',
+            rawName: 'pan india',
+            breaches: panIndiaBreaches
         });
-    } catch (e) {
-        console.error("Error fetching city breaches for cross platform pricing:", e);
-        cityBreaches = tier1CityNames.map(rawName => ({
-            name: rawName.charAt(0).toUpperCase() + rawName.slice(1),
-            rawName: rawName.toLowerCase(),
-            breaches: 0
-        }));
+    }
+
+    if (nonEcomPlatforms.length > 0) {
+        let cityBreaches = [];
+        try {
+            const cityConds = [`lower(${locationCol}) IN (${tier1LocationClause})`];
+            if (hasEcomPlatforms) {
+                cityConds.push(`lower(${platformCol}) IN (${nonEcomPlatformClause})`);
+            }
+            const cityRows = await queryBreaches(cityConds, true);
+            const breachMap = new Map();
+            cityRows.forEach(r => {
+                if (r.location_raw) {
+                    breachMap.set(r.location_raw.toLowerCase().trim(), Number(r.breach_count || 0));
+                }
+            });
+
+            cityBreaches = tier1CityNames.map(rawName => {
+                const norm = rawName.toLowerCase().trim();
+                let displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+                if (norm === 'bengaluru') displayName = 'Bangalore';
+                return {
+                    name: displayName,
+                    rawName: norm,
+                    breaches: breachMap.get(norm) || 0
+                };
+            });
+        } catch (e) {
+            console.error("Error fetching city breaches for cross platform pricing:", e);
+            cityBreaches = tier1CityNames.map(rawName => ({
+                name: rawName.charAt(0).toUpperCase() + rawName.slice(1),
+                rawName: rawName.toLowerCase(),
+                breaches: 0
+            }));
+        }
+        citiesList = [...citiesList, ...cityBreaches];
     }
 
     // 5. Fetch main table SKU pricing data for selected location from rb_pdp_olap
-    const conditions = [`${productCol} IS NOT NULL`, `${productCol} != ''`];
-    if (compFlagCol) conditions.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
-    if (startDate) conditions.push(`DATE >= '${startDate}'`);
-    if (endDate) conditions.push(`DATE <= '${endDate}'`);
+    const scopeConditions = [`${productCol} IS NOT NULL`, `${productCol} != ''`, ...baseCompConds];
 
-    let targetCityRaw = (location && location !== 'All') ? location.toLowerCase().trim() : '';
-    if (targetCityRaw === 'bangalore') targetCityRaw = 'bengaluru';
+    if (isPanIndiaActive) {
+        scopeConditions.push(`lower(trim(${locationCol})) IN (${panIndiaLocClause})`);
+        scopeConditions.push(`lower(${platformCol}) IN (${ecomPlatformClause})`);
+        if (channelCol) {
+            scopeConditions.push(`lower(trim(toString(${channelCol}))) IN (${ECOM_CHANNELS_CLAUSE})`);
+        }
+    } else {
+        let targetCityRaw = (location && location !== 'All') ? normalizedReqLoc : '';
+        if (targetCityRaw === 'bangalore') targetCityRaw = 'bengaluru';
 
-    if (targetCityRaw) {
-        conditions.push(`lower(${locationCol}) = '${targetCityRaw}'`);
-    } else if (tier1CityNames.length > 0) {
-        conditions.push(`lower(${locationCol}) IN (${tier1LocationClause})`);
+        if (targetCityRaw) {
+            scopeConditions.push(`lower(${locationCol}) = '${escapeSqlStr(targetCityRaw)}'`);
+        } else if (tier1CityNames.length > 0) {
+            scopeConditions.push(`lower(${locationCol}) IN (${tier1LocationClause})`);
+        }
+
+        if (nonEcomPlatforms.length > 0) {
+            scopeConditions.push(`lower(${platformCol}) IN (${nonEcomPlatformClause})`);
+        } else {
+            scopeConditions.push('1 = 0');
+        }
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-    let skus = [];
-    try {
-        const skuQuery = `
+    const fetchSkuRows = async (conds) => {
+        const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+        const sql = `
             SELECT 
                 ${productCol} as product_name,
                 ${weightCol} as weight,
@@ -5404,39 +5480,25 @@ const getCrossPlatformPricing = async (filters = {}) => {
                 max(${discountCol}) as discount_val,
                 max(${nenoOsaCol}) as neno_osa
             FROM rb_pdp_olap
-            ${whereClause}
+            ${whereSql}
             GROUP BY product_name, weight, platform
             ORDER BY product_name ASC, weight ASC, platform ASC
             LIMIT 1000
         `;
-        let rows = await queryClickHouse(skuQuery);
-        
+        return await queryClickHouse(sql);
+    };
+
+    const dateRangeConds = [];
+    if (startDate) dateRangeConds.push(`DATE >= '${startDate}'`);
+    if (endDate) dateRangeConds.push(`DATE <= '${endDate}'`);
+
+    let skus = [];
+    try {
+        let rows = await fetchSkuRows([...scopeConditions, ...dateRangeConds]);
+
         if (rows.length === 0 && (startDate || endDate)) {
             console.log("[getCrossPlatformPricing] Date filter returned 0 rows, executing fallback query...");
-            const fallbackConditions = [`${productCol} IS NOT NULL`, `${productCol} != ''`];
-            if (compFlagCol) fallbackConditions.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
-            if (targetCityRaw) {
-                fallbackConditions.push(`lower(${locationCol}) = '${targetCityRaw}'`);
-            } else if (tier1CityNames.length > 0) {
-                fallbackConditions.push(`lower(${locationCol}) IN (${tier1LocationClause})`);
-            }
-            const fallbackWhere = `WHERE ${fallbackConditions.join(' AND ')}`;
-            const fallbackSkuQuery = `
-                SELECT 
-                    ${productCol} as product_name,
-                    ${weightCol} as weight,
-                    any(${imgCol}) as image_url,
-                    ${platformCol} as platform,
-                    max(${mrpCol}) as mrp,
-                    min(${spCol}) as selling_price,
-                    max(${discountCol}) as discount_val,
-                    max(${nenoOsaCol}) as neno_osa
-                FROM rb_pdp_olap
-                ${fallbackWhere}
-                GROUP BY product_name, weight, platform
-                LIMIT 1000
-            `;
-            rows = await queryClickHouse(fallbackSkuQuery);
+            rows = await fetchSkuRows(scopeConditions);
         }
 
         const skuMap = new Map();
@@ -5516,7 +5578,7 @@ const getCrossPlatformPricing = async (filters = {}) => {
     }
 
     return {
-        cities: cityBreaches,
+        cities: citiesList,
         platforms: platforms.map(p => p.charAt(0).toUpperCase() + p.slice(1)),
         skus: skus
     };

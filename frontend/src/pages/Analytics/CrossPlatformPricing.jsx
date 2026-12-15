@@ -104,8 +104,13 @@ export default function CrossPlatformPricing() {
         });
         if (isMounted && res.data) {
           setData(res.data);
-          if (selectedCity === 'All' && res.data.cities && res.data.cities.length > 0) {
-            setSelectedCity(res.data.cities[0].name);
+          if (res.data.cities && res.data.cities.length > 0) {
+            const matchesExisting = res.data.cities.some(
+              c => c.name?.toLowerCase() === selectedCity?.toLowerCase()
+            );
+            if (selectedCity === 'All' || !matchesExisting) {
+              setSelectedCity(res.data.cities[0].name);
+            }
           }
         }
       } catch (err) {

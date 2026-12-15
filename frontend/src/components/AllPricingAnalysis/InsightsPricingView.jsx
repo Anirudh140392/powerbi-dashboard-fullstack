@@ -118,7 +118,26 @@ function TabsHeader({ active, onChange, tabs }) {
     );
 }
 
-function CardMinimal({ item, tabKey, onSelected }) {
+const ECOM_PLATFORMS = new Set([
+    "amazon",
+    "flipkart",
+    "bigbasket",
+    "jiomart",
+    "meesho",
+    "myntra",
+    "shopify",
+    "first cry",
+    "firstcry",
+    "nykaa",
+]);
+
+function isEcommerceCard(itemPlatform, isEcommerceChannel) {
+    if (isEcommerceChannel) return true;
+    const plat = String(itemPlatform || "").trim().toLowerCase();
+    return ECOM_PLATFORMS.has(plat);
+}
+
+function CardMinimal({ item, tabKey, onSelected, hideKnowMore = false }) {
     const tone = badgeTone(tabKey);
 
     return (
@@ -141,7 +160,9 @@ function CardMinimal({ item, tabKey, onSelected }) {
                     </div>
 
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <Pill tone="blue">{item.size}</Pill>
+                        {item.size && item.size.toLowerCase() !== "mixed" && (
+                            <Pill tone="blue">{item.size}</Pill>
+                        )}
                         <Delta value={item.delta} />
                     </div>
                 </div>
@@ -186,14 +207,16 @@ function CardMinimal({ item, tabKey, onSelected }) {
                 </div>
             </div>
             
-            <button
-                onClick={() => {
-                    onSelected(item);
-                }}
-                className="mt-3 w-full rounded-xl border border-slate-200 py-2 text-[13px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
-            >
-                Know More
-            </button>
+            {!hideKnowMore && (
+                <button
+                    onClick={() => {
+                        onSelected(item);
+                    }}
+                    className="mt-3 w-full rounded-xl border border-slate-200 py-2 text-[13px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
+                >
+                    Know More
+                </button>
+            )}
         </div>
     );
 }
@@ -285,6 +308,14 @@ export default function InsightsPricingView({ loading = false }) {
 
     const data = useMemo(() => insightsData[activeTab] || [], [activeTab, insightsData]);
 
+    const isEcommerceChannel = useMemo(() => {
+        const chanStr = (Array.isArray(selectedChannel) ? selectedChannel.join(',') : String(selectedChannel || '')).toLowerCase();
+        if (['ecommerce', 'e-commerce', 'ecom'].some(c => chanStr.includes(c))) return true;
+        const platStr = (Array.isArray(globalPlatform) ? globalPlatform.join(',') : String(globalPlatform || '')).toLowerCase();
+        const plats = platStr.split(',').map(s => s.trim()).filter(Boolean);
+        return plats.length > 0 && plats.every(p => ECOM_PLATFORMS.has(p));
+    }, [selectedChannel, globalPlatform]);
+
     // Use dynamic tabs configuration based on counts
     const dynamicTabs = [
         { key: "pd_my", label: "Price Drop (my SKUs)", count: insightsData.pd_my.length },
@@ -335,7 +366,8 @@ export default function InsightsPricingView({ loading = false }) {
                                         <CardMinimal 
                                             key={it.id} 
                                             item={it} 
-                                            tabKey={activeTab} 
+                                            tabKey={activeTab}
+                                            hideKnowMore={isEcommerceCard(it.platform, isEcommerceChannel)}
                                             onSelected={(sku) => setSelectedSku(sku)}
                                         />
                                     ))}
