@@ -14985,8 +14985,7 @@ const getCityOverview = async (filters) => {
             ${citySkuMasterJoin}
             WHERE ${currCityConds} AND ${src.isAgg ? 'location' : 'Location'} IS NOT NULL AND ${src.isAgg ? 'location' : 'Location'} != ''
             GROUP BY Location
-            ORDER BY total_sales DESC
-            LIMIT 50
+            ORDER BY total_sales DESC, Location ASC
                 `),
         queryClickHouse(`
             SELECT ${src.isAgg ? 'location' : 'Location'} as Location,
