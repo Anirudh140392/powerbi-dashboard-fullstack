@@ -116,8 +116,29 @@ const shouldApplyDateRangeWithFyQuarter = (filters) => {
     return dateRangeHasOverlapWithQuarter(filters.startDate, filters.endDate, quarters);
 };
 
+const BUYMORE_PLATFORMS = ['amazon', 'pharmeasy', 'nykaa', 'myntra', 'jiomart', 'shopify', 'meesho', 'flipkart'];
+
+const BUYMORE_VALID_STATUSES = [
+    'shiplable generated', 'pickup_complete', 'pickup pending', 'payment success',
+    'packed', 'ndr/npr', 'shipment_issue', 'out for delivery', 'in transit',
+    'drs prepared', 'dispatched', 'delivered', 'created'
+];
+
+// Align DRL Buymore rows in rb_secondary_olap with Business Overview (drl.buymore_rb_pdp_olap)
+const DRL_BUYMORE_FILTER_CLAUSE = `(
+    lower(trim(ifNull(toString(Seller_name), ''))) != 'buymore'
+    OR (
+        lower(trim(ifNull(toString(pf_name), ''))) IN (${BUYMORE_PLATFORMS.map(p => `'${p}'`).join(', ')})
+        AND lower(trim(ifNull(toString(status), ''))) IN (${BUYMORE_VALID_STATUSES.map(s => `'${s}'`).join(', ')})
+    )
+)`;
+
 const buildFilterClause = (filters, ignoreDates = false) => {
     const conditions = [];
+
+    if (String(getCurrentDbName() || '').toLowerCase() === 'drl') {
+        conditions.push(DRL_BUYMORE_FILTER_CLAUSE);
+    }
 
     if (filters.seller && filters.seller !== 'All') {
         conditions.push(buildMultiCondition(filters.seller, 'Seller_name'));
