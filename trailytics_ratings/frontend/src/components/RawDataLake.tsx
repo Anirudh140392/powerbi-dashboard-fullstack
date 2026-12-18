@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Database, Search, Download, Edit2, Sparkles, CheckSquare, Trash2, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
-import { resolveCompanyId } from '../utils/tenant';
+import { resolveCompanyId, isPrestigeTenant } from '../utils/tenant';
 import { authenticatedFetch, buildAuthHeaders } from '../utils/auth';
 
 interface RawRow {
@@ -357,7 +357,7 @@ const RawDataLake: React.FC<RawDataLakeProps> = ({ filters }) => {
                                     <th className="p-3">Brand</th>
                                     <th className="p-3">Platform</th>
                                     <th className="p-3 text-center">Actual Rating</th>
-                                    <th className="p-3 text-center">ML Rating</th>
+                                    {!isPrestigeTenant() && <th className="p-3 text-center">ML Rating</th>}
                                     <th className="p-3 max-w-sm">Review (Title & Text)</th>
                                     <th className="p-3">Category (ML)</th>
                                     <th className="p-3">Sentiment (ML)</th>
@@ -394,6 +394,7 @@ const RawDataLake: React.FC<RawDataLakeProps> = ({ filters }) => {
                                         <td className="p-2 px-3 py-1.5 text-center font-bold text-base dark:text-white">
                                             {row.rating}<span className="text-xs text-yellow-500 ml-0.5">⭐</span>
                                         </td>
+                                        {!isPrestigeTenant() && (
                                         <td className="p-2 px-3 py-1.5 text-center">
                                             {row.ml_inferred_rating ? (
                                                 <div className={`font-bold text-base ${Number(row.ml_inferred_rating) >= 4 ? 'text-emerald-600 dark:text-emerald-400' : Number(row.ml_inferred_rating) >= 2.5 ? 'text-amber-600 dark:text-amber-500' : 'text-rose-500'}`}>
@@ -403,6 +404,7 @@ const RawDataLake: React.FC<RawDataLakeProps> = ({ filters }) => {
                                                 <span className="text-[9px] text-slate-400" title={`Confidence: ${row.quality_score || 0}`}>-</span>
                                             )}
                                         </td>
+                                        )}
                                         <td className="p-2 px-3 py-1.5 text-[10px] text-slate-600 dark:text-slate-400 max-w-sm">
                                             {row.review_title && <div className="font-bold text-slate-800 dark:text-slate-200 mb-0.5 truncate">{row.review_title}</div>}
                                             <div className="line-clamp-2 leading-relaxed" title={row.review_text || ''}>{row.review_text || '<No Text>'}</div>

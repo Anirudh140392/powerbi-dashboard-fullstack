@@ -29,17 +29,7 @@ import {
 import type { CategoryHealthItem } from '../hooks/useRatingsAPI';
 import { createRatingMetrics } from '../utils/ratingMetrics';
 import { formatCompactCountValue, formatRatingValue } from '../utils/ratingMetrics';
-import { getActiveBrandName, resolveDbName } from '../utils/tenant';
-
-function isPrestigeTenant(): boolean {
-    try {
-        const activeWs = typeof window !== 'undefined' ? window.sessionStorage.getItem('activeWorkspaceDb') : '';
-        const db = (activeWs || resolveDbName() || getActiveBrandName() || '').toLowerCase();
-        return db.includes('prestige');
-    } catch {
-        return false;
-    }
-}
+import { isPrestigeTenant } from '../utils/tenant';
 
 interface CategoryCardsStripProps {
     categories: CategoryHealthItem[];
@@ -242,8 +232,12 @@ function CategoryCard({
                     <RatingColumn label="PDP" value={pdpVal} />
                     <div className="w-px bg-slate-100 dark:bg-slate-800" />
                     <RatingColumn label="User" value={userVal} />
-                    <div className="w-px bg-slate-100 dark:bg-slate-800" />
-                    <RatingColumn label="ML" value={mlVal} />
+                    {!isPrestigeTenant() && (
+                        <>
+                            <div className="w-px bg-slate-100 dark:bg-slate-800" />
+                            <RatingColumn label="ML" value={mlVal} />
+                        </>
+                    )}
                 </div>
 
                 {/* Footer: labelled counts + pareto/npd */}
@@ -363,8 +357,12 @@ function AllCategoriesCard({
                     <RatingColumn label="PDP" value={pdpAll} />
                     <div className="w-px bg-slate-100 dark:bg-slate-800" />
                     <RatingColumn label="User" value={userAll} />
-                    <div className="w-px bg-slate-100 dark:bg-slate-800" />
-                    <RatingColumn label="ML" value={mlAll} />
+                    {!isPrestigeTenant() && (
+                        <>
+                            <div className="w-px bg-slate-100 dark:bg-slate-800" />
+                            <RatingColumn label="ML" value={mlAll} />
+                        </>
+                    )}
                 </div>
 
                 {/* Footer — same shape as per-category card footer */}

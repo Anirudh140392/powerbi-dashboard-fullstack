@@ -29,6 +29,7 @@ import { useSpecTypeMappings, type ProductCategory } from '../hooks/useRatingsAP
 import { RatingSummaryInline } from './ui/RatingSummary';
 import { buildRatingMetricsFromReviews } from '../utils/ratingMetrics';
 import type { RatingMetrics } from '../types/ratingMetrics';
+import { isPrestigeTenant } from '../utils/tenant';
 
 // ============================================================================
 // TYPES
@@ -1010,7 +1011,7 @@ function SegmentMatrixView({ prestigeReviews, competitorReviews, onCategorySelec
                                                                     <span className="text-xl font-black text-amber-600 dark:text-amber-400 leading-none tabular-nums">
                                                                         {displayRating.toFixed(1)}
                                                                     </span>
-                                                                    {mlRating != null && (
+                                                                    {!isPrestigeTenant() && mlRating != null && (
                                                                         <>
                                                                             <span className="text-slate-300 dark:text-slate-600 mx-0.5">·</span>
                                                                             <Sparkles size={9} className="fill-emerald-400 text-emerald-400 shrink-0" />
