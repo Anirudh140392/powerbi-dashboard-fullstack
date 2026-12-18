@@ -227,29 +227,43 @@ async function buildChannelCondition(channel, columnName = 'platform_name', plat
 
 
 
+async function tableHasWeightedImpressions(targetDb, tableName = 'rb_kw_olap') {
+    try {
+        const cols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = '${tableName}' AND name = 'weighted_impressions'`);
+        return Boolean(cols && cols.length > 0);
+    } catch (e) {
+        console.warn(`[VisibilityService] Error checking ${tableName} columns:`, e.message);
+        return false;
+    }
+}
+
 /**
  * Shared helper to resolve whether to use rb_kw_olap_sow or rb_kw_olap
  * and whether weighted_impressions is available for Share of Voice (SOV)
  */
-async function resolveKwTableForSov(dateFrom, dateTo) {
-    const targetDb = getCurrentDbName();
+async function resolveKwTableForSov(dateFrom, dateTo, options = {}) {
+    const { dbName = null, extraConditions = [] } = options;
+    const targetDb = dbName || getCurrentDbName();
     let kwTable = 'rb_kw_olap';
     let hasWeightedImp = false;
     try {
         const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
         if (checkTblRes && checkTblRes.length > 0) {
-            const dateClause = (dateFrom && dateTo) ? `WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'` : '';
-            const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow ${dateClause}`);
+            const whereParts = [];
+            if (dateFrom && dateTo) whereParts.push(`DATE BETWEEN '${dateFrom}' AND '${dateTo}'`);
+            for (const cond of extraConditions) {
+                const trimmed = typeof cond === 'string' ? cond.trim().replace(/^AND\s+/i, '').trim() : '';
+                if (trimmed && trimmed !== '1=1') whereParts.push(`(${trimmed})`);
+            }
+            const whereClause = whereParts.length > 0 ? `WHERE ${whereParts.join(' AND ')}` : '';
+            const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow ${whereClause}`);
             if (Number(sowCountRes[0]?.cnt) > 0) {
                 kwTable = 'rb_kw_olap_sow';
                 hasWeightedImp = true;
             }
         }
         if (!hasWeightedImp) {
-            const checkKwCols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap' AND name = 'weighted_impressions'`);
-            if (checkKwCols && checkKwCols.length > 0) {
-                hasWeightedImp = true;
-            }
+            hasWeightedImp = await tableHasWeightedImpressions(targetDb, 'rb_kw_olap');
         }
     } catch (e) {
         console.warn('[VisibilityService] Error checking sow table:', e.message);
@@ -4117,72 +4131,315 @@ class VisibilityService {
             let kwTable = 'rb_kw_olap';
             let hasWeightedImp = false;
             if (viewMode === 'keyword') {
-                try {
-                    const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
-                    if (checkTblRes.length > 0) {
-                        const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'`);
-                        if (Number(sowCountRes[0]?.cnt) > 0) {
-                            kwTable = 'rb_kw_olap_sow';
-                            hasWeightedImp = true;
-                        }
+                ({ kwTable, hasWeightedImp } = await resolveKwTableForSov(dateFrom, dateTo, {
+                    dbName: targetDb,
+                    extraConditions: [
+                        platformCondition,
+                        channelCondition,
+                        locationCondition,
+                        categoryCondition,
+                        globalKeywordTypeCondition,
+                        localKeywordTypeCondition,
+                        keywordCondition,
+                        skuCondition,
+                        brandCondition,
+                        ownBrandsCondition,
+                        rankCondition,
+                    ],
+                }));
+            }
+
+            const runSearchTermsQueries = async (activeTable, activeWeightedImp) => {
+                const colsRes = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = '${activeTable}'`);
+                const colNames = colsRes.map((c) => c.name);
+                const hasVolSearch = colNames.includes('volume_search');
+                const hasVolDist = colNames.includes('volume_search_distribution');
+                const hasSearchVolPct = colNames.includes('search_volume_percentage');
+
+                let searchVolumeSelect = '0';
+                if (hasVolSearch) {
+                    if (location && location !== 'All' && hasVolDist) {
+                        searchVolumeSelect = `ROUND(coalesce(nullIf(AVG(toFloat64OrZero(toString(volume_search_distribution))), 0), nullIf(AVG(toFloat64OrZero(toString(volume_search))), 0), 0), 0)`;
+                    } else {
+                        searchVolumeSelect = `ROUND(any(toFloat64OrZero(toString(volume_search))), 0)`;
                     }
-                    if (!hasWeightedImp) {
-                        const checkKwCols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap' AND name = 'weighted_impressions'`);
-                        if (checkKwCols.length > 0) {
-                            hasWeightedImp = true;
-                        }
-                    }
-                } catch (e) {
-                    console.warn('[VisibilityService] Error checking sow table:', e.message);
+                } else if (hasSearchVolPct) {
+                    searchVolumeSelect = `ROUND(AVG(toFloat64OrZero(toString(search_volume_percentage))), 2)`;
                 }
-            }
 
-            const colsRes = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = '${kwTable}'`);
-            const colNames = colsRes.map((c) => c.name);
-            const hasVolSearch = colNames.includes('volume_search');
-            const hasVolDist = colNames.includes('volume_search_distribution');
-            const hasSearchVolPct = colNames.includes('search_volume_percentage');
+                // Calculate total landscape volume for relative share (ignoring local segment filters)
+                const landscapeVolQuery = `
+                        SELECT sum(toInt32(overall)) as total_vol
+                        FROM ${activeTable}
+                        WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                          AND ${platformCondition}
+                          AND ${channelCondition}
+                          AND ${locationCondition}
+                          AND ${categoryCondition}
+                          AND ${brandCondition}
+                          AND ${globalKeywordTypeCondition}
+                          AND ${skuCondition}
+                          ${ownBrandsCondition}
+                          ${rankCondition}
+                          AND ${dimColumn} IS NOT NULL AND ${dimColumn} != ''
+                    `;
+                const landscapeRes = await queryClickHouse(landscapeVolQuery);
+                const totalLandscapeVol = Number(landscapeRes[0]?.total_vol) || 0;
 
-            let searchVolumeSelect = '0';
-            if (hasVolSearch) {
-                if (location && location !== 'All' && hasVolDist) {
-                    searchVolumeSelect = `ROUND(coalesce(nullIf(AVG(toFloat64OrZero(toString(volume_search_distribution))), 0), nullIf(AVG(toFloat64OrZero(toString(volume_search))), 0), 0), 0)`;
-                } else {
-                    searchVolumeSelect = `ROUND(any(toFloat64OrZero(toString(volume_search))), 0)`;
+                // For SKU mode, use platform-level denominator (PARTITION BY platform_name pattern)
+                // so that SOS = SKU's row count / total rows on that platform.
+                // For keyword/brand modes, keep per-keyword denominator which is correct.
+                // Build outer WHERE conditions for SKU mode (applied AFTER denominator is computed)
+                const skuOuterFilters = [];
+                if (ownBrandsOnly) skuOuterFilters.push('is_own_sku = 1');
+                if (sku && sku !== 'All') {
+                    skuOuterFilters.push(`lowerUTF8(keyword_search_product) = lowerUTF8('${escapeCH(sku)}')`);
                 }
-            } else if (hasSearchVolPct) {
-                searchVolumeSelect = `ROUND(AVG(toFloat64OrZero(toString(search_volume_percentage))), 2)`;
-            }
+                const skuOuterWhere = skuOuterFilters.length > 0 ? `WHERE ${skuOuterFilters.join(' AND ')}` : '';
 
-            // Calculate total landscape volume for relative share (ignoring local segment filters)
-            const landscapeVolQuery = `
-                    SELECT sum(toInt32(overall)) as total_vol
-                    FROM ${kwTable}
-                    WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                      AND ${platformCondition}
-                      AND ${channelCondition}
-                      AND ${locationCondition}
-                      AND ${categoryCondition}
-                      AND ${brandCondition}
-                      AND ${globalKeywordTypeCondition}
-                      AND ${skuCondition}
-                      ${ownBrandsCondition}
-                      ${rankCondition}
-                      AND ${dimColumn} IS NOT NULL AND ${dimColumn} != ''
-                `;
-            const landscapeRes = await queryClickHouse(landscapeVolQuery);
-            const totalLandscapeVol = Number(landscapeRes[0]?.total_vol) || 0;
+                const mainQuery = viewMode === 'sku' ? `
+                        WITH product_counts AS (
+                            SELECT
+                                platform_name,
+                                keyword_search_product,
+                                any(web_pid) as web_pid,
+                                arrayElement(arrayFilter(x -> lowerUTF8(x) NOT IN ('other', 'others', ''), topK(5)(brand)), 1) as brand_name,
+                                COUNT(*) AS product_rows,
+                                COUNTIf(toInt32(spons) = 1) AS ad_rows,
+                                COUNTIf(toInt32(spons) = 0) AS organic_rows,
+                                count(*) as impressions,
+                                ${searchVolumeSelect} as search_volume,
+                                COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) as top_5_days,
+                                COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) as top_10_days,
+                                COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) as top_20_days,
+                                arrayElement(topKIf(1)(toInt32(POSITION), toInt32(spons) = 1), 1) AS ad_position,
+                                arrayElement(topKIf(1)(toInt32(POSITION), toInt32(organic) = 1), 1) AS organic_position,
+                                max(toInt32(flag)) as is_own_sku
+                            FROM rb_kw_olap
+                            WHERE ${skuSearchWhere}
+                            GROUP BY platform_name, keyword_search_product
+                        )
+                        SELECT
+                            keyword_search_product as name,
+                            any(brand_name) as brand_name,
+                            any(web_pid) as web_pid,
+                            sum(product_rows) as num_overall,
+                            any(total_visible_rows) as den_overall,
+                            ROUND(sum(product_rows) * 100.0 / nullIf(any(total_visible_rows), 0), 2) AS overall_sos,
+                            
+                            sum(organic_rows) as num_organic,
+                            any(total_organic_rows) as den_organic,
+                            ROUND(sum(organic_rows) * 100.0 / nullIf(any(total_organic_rows), 0), 2) AS organic_sos,
+                            
+                            sum(ad_rows) as num_spons,
+                            any(total_ad_rows) as den_spons,
+                            ROUND(sum(ad_rows) * 100.0 / nullIf(any(total_ad_rows), 0), 2) AS paid_sos,
+                            
+                            sum(impressions) as impressions,
+                            any(search_volume) as search_volume,
+                            max(top_5_days) as top_5_days,
+                            max(top_10_days) as top_10_days,
+                            max(top_20_days) as top_20_days,
+                            ROUND(sum(product_rows) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
+                            arrayElement(topK(1)(ad_position), 1) as ad_position,
+                            arrayElement(topK(1)(organic_position), 1) as organic_position
+                        FROM (
+                            SELECT
+                                *,
+                                SUM(product_rows) OVER (PARTITION BY platform_name) AS total_visible_rows,
+                                SUM(ad_rows) OVER (PARTITION BY platform_name) AS total_ad_rows,
+                                SUM(organic_rows) OVER (PARTITION BY platform_name) AS total_organic_rows
+                            FROM product_counts
+                        )
+                        ${skuOuterWhere}
+                        GROUP BY keyword_search_product
+                        ORDER BY impressions DESC
+                    ` : viewMode === 'brand' ? `
+                        WITH brand_counts AS (
+                            SELECT
+                                platform_name,
+                                brand_name_th,
+                                SUM(overall) AS brand_overall,
+                                SUM(spons) AS brand_sponsored,
+                                SUM(organic) AS brand_organic,
+                                count(*) as impressions,
+                                ${searchVolumeSelect} as search_volume,
+                                COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) as top_5_days,
+                                COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) as top_10_days,
+                                COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) as top_20_days,
+                                arrayElement(topKIf(1)(toInt32(POSITION), toInt32(spons) = 1), 1) AS ad_position,
+                                arrayElement(topKIf(1)(toInt32(POSITION), toInt32(organic) = 1), 1) AS organic_position
+                            FROM rb_kw_olap
+                            WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                              AND ${platformCondition}
+                              AND ${channelCondition}
+                              AND ${locationCondition}
+                              AND ${categoryCondition}
+                              AND ${globalKeywordTypeCondition}
+                              AND ${localKeywordTypeCondition}
+                              AND ${keywordCondition}
+                              AND ${brandCondition}
+                              ${rankCondition}
+                              ${ownBrandsCondition}
+                              AND brand_name_th IS NOT NULL AND brand_name_th != ''
+                            GROUP BY platform_name, brand_name_th
+                        )
+                        SELECT
+                            brand_name_th as name,
+                            brand_name_th as brand_name,
+                            '' as web_pid,
+                            sum(brand_overall) as num_overall,
+                            any(total_visible_rows) as den_overall,
+                            ROUND(sum(brand_overall) * 100.0 / nullIf(any(total_visible_rows), 0), 2) AS overall_sos,
+                            
+                            sum(brand_organic) as num_organic,
+                            any(total_organic_rows) as den_organic,
+                            ROUND(sum(brand_organic) * 100.0 / nullIf(any(total_organic_rows), 0), 2) AS organic_sos,
+                            
+                            sum(brand_sponsored) as num_spons,
+                            any(total_ad_rows) as den_spons,
+                            ROUND(sum(brand_sponsored) * 100.0 / nullIf(any(total_ad_rows), 0), 2) AS paid_sos,
+                            
+                            sum(impressions) as impressions,
+                            any(search_volume) as search_volume,
+                            max(top_5_days) as top_5_days,
+                            max(top_10_days) as top_10_days,
+                            max(top_20_days) as top_20_days,
+                            ROUND(sum(brand_overall) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
+                            arrayElement(topK(1)(ad_position), 1) as ad_position,
+                            arrayElement(topK(1)(organic_position), 1) as organic_position
+                        FROM (
+                            SELECT
+                                *,
+                                SUM(brand_overall) OVER (PARTITION BY platform_name) AS total_visible_rows,
+                                SUM(brand_sponsored) OVER (PARTITION BY platform_name) AS total_ad_rows,
+                                SUM(brand_organic) OVER (PARTITION BY platform_name) AS total_organic_rows
+                            FROM brand_counts
+                        )
+                        GROUP BY brand_name_th
+                        ORDER BY impressions DESC
+                    ` : `
+                        SELECT 
+                            name,
+                            any(brand_name) as brand_name,
+                            any(web_pid) as web_pid,
+                            sum(num_keyword) as num_overall,
+                            sum(den_keyword) as den_overall,
+                            ROUND(num_overall * 100.0 / nullIf(den_overall, 0), 2) AS overall_sos,
+                            
+                            ${activeWeightedImp ? `
+                            sum(num_sov_keyword) as num_sov,
+                            sum(den_sov_keyword) as den_sov,
+                            ROUND(coalesce(num_sov, 0) * 100.0 / nullIf(den_sov, 0), 2) AS overall_sov,
 
-            // For SKU mode, use platform-level denominator (PARTITION BY platform_name pattern)
-            // so that SOS = SKU's row count / total rows on that platform.
-            // For keyword/brand modes, keep per-keyword denominator which is correct.
-            // Build outer WHERE conditions for SKU mode (applied AFTER denominator is computed)
-            const skuOuterFilters = [];
-            if (ownBrandsOnly) skuOuterFilters.push('is_own_sku = 1');
-            if (sku && sku !== 'All') {
-                skuOuterFilters.push(`lowerUTF8(keyword_search_product) = lowerUTF8('${escapeCH(sku)}')`);
-            }
-            const skuOuterWhere = skuOuterFilters.length > 0 ? `WHERE ${skuOuterFilters.join(' AND ')}` : '';
+                            sum(num_ad_sov_keyword) as num_ad_sov,
+                            sum(den_ad_sov_keyword) as den_ad_sov,
+                            ROUND(coalesce(num_ad_sov, 0) * 100.0 / nullIf(den_ad_sov, 0), 2) AS ad_sov,
+
+                            sum(num_organic_sov_keyword) as num_organic_sov,
+                            sum(den_organic_sov_keyword) as den_organic_sov,
+                            ROUND(coalesce(num_organic_sov, 0) * 100.0 / nullIf(den_organic_sov, 0), 2) AS organic_sov,
+                            ` : `
+                            null as overall_sov,
+                            null as ad_sov,
+                            null as organic_sov,
+                            `}
+
+                            sum(num_organic_keyword) as num_organic,
+                            sum(den_organic_keyword) as den_organic,
+                            ROUND(num_organic * 100.0 / nullIf(den_organic, 0), 2) AS organic_sos,
+                            
+                            sum(num_spons_keyword) as num_spons,
+                            sum(den_spons_keyword) as den_spons,
+                            ROUND(num_spons * 100.0 / nullIf(den_spons, 0), 2) AS paid_sos,
+                            
+                            sum(impressions_keyword) as impressions,
+                            any(search_volume) as search_volume,
+                            max(top_5_days) as top_5_days,
+                            max(top_10_days) as top_10_days,
+                            max(top_20_days) as top_20_days,
+                            ROUND(sum(num_keyword) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
+                            arrayElement(topK(1)(ad_position_keyword), 1) as ad_position,
+                            arrayElement(topK(1)(organic_position_keyword), 1) as organic_position
+                        FROM (
+                            SELECT 
+                                t1.${dimColumn} as name,
+                                t1.keyword as keyword,
+                                any(t1.web_pid) as web_pid,
+                                arrayElement(arrayFilter(x -> lowerUTF8(x) NOT IN ('other', 'others', ''), topK(5)(t1.brand)), 1) as brand_name,
+                                COUNTIf(${numeratorCondition}) as num_keyword,
+                                any(t2.total_overall) as den_keyword,
+                                
+                                COUNTIf((${numeratorCondition}) AND toInt32(t1.spons) = 0) as num_organic_keyword,
+                                any(t2.total_organic) as den_organic_keyword,
+                                
+                                COUNTIf((${numeratorCondition}) AND toInt32(t1.spons) = 1) as num_spons_keyword,
+                                any(t2.total_spons) as den_spons_keyword,
+                                
+                                ${activeWeightedImp ? `
+                                COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), ${numeratorCondition}), 0) as num_sov_keyword,
+                                any(t2.total_sov) as den_sov_keyword,
+
+                                COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), (${numeratorCondition}) AND toInt32(t1.spons) = 1), 0) as num_ad_sov_keyword,
+                                any(t2.total_ad_sov) as den_ad_sov_keyword,
+
+                                COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), (${numeratorCondition}) AND toInt32(t1.spons) = 0), 0) as num_organic_sov_keyword,
+                                any(t2.total_organic_sov) as den_organic_sov_keyword,
+                                ` : ''}
+
+                                count(*) as impressions_keyword,
+                                ${searchVolumeSelect.replace(/volume_search_distribution/g, 't1.volume_search_distribution').replace(/volume_search/g, 't1.volume_search').replace(/search_volume_percentage/g, 't1.search_volume_percentage')} as search_volume,
+                                COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 5, t1.DATE, NULL)) as top_5_days,
+                                COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 10, t1.DATE, NULL)) as top_10_days,
+                                COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 20, t1.DATE, NULL)) as top_20_days,
+                                arrayElement(topKIf(1)(toInt32(t1.POSITION), toInt32(t1.spons) = 1 AND ${numeratorCondition}), 1) AS ad_position_keyword,
+                                arrayElement(topKIf(1)(toInt32(t1.POSITION), toInt32(t1.organic) = 1 AND ${numeratorCondition}), 1) AS organic_position_keyword
+                            FROM ${activeTable} t1
+                            LEFT JOIN (
+                                SELECT keyword, 
+                                       COUNT(*) as total_overall,
+                                       COUNTIf(toInt32(spons) = 0) as total_organic,
+                                       COUNTIf(toInt32(spons) = 1) as total_spons
+                                       ${activeWeightedImp ? `
+                                       , SUM(toFloat64OrZero(toString(weighted_impressions))) as total_sov
+                                       , SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) as total_ad_sov
+                                       , SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) as total_organic_sov
+                                       ` : ''}
+                                FROM ${activeTable}
+                                WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                                  AND ${platformCondition}
+                                  AND ${channelCondition}
+                                  AND ${locationCondition}
+                                  AND ${categoryCondition}
+                                  AND ${globalKeywordTypeCondition}
+                                  AND ${localKeywordTypeCondition}
+                                  ${rankCondition}
+                                GROUP BY keyword
+                            ) t2 ON t1.keyword = t2.keyword
+                            WHERE t1.DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                              AND ${platformCondition.replace(/platform_name/g, 't1.platform_name')}
+                              AND ${channelCondition.replace(/platform_name/g, 't1.platform_name')}
+                              AND ${locationCondition.replace(/location_name/g, 't1.location_name')}
+                              AND ${categoryCondition.replace(/keyword_category/g, 't1.keyword_category')}
+                              AND ${globalKeywordTypeCondition.replace(/keyword_type/g, 't1.keyword_type')}
+                              AND ${localKeywordTypeCondition.replace(/keyword_type/g, 't1.keyword_type')}
+                              AND ${keywordCondition.replace(/keyword/g, 't1.keyword')}
+                              AND ${skuCondition.replace(/keyword_search_product/g, 't1.keyword_search_product')}
+                              AND ${brandCondition.replace(/brand/g, 't1.brand')}
+                              ${ownBrandsCondition.replace(/flag/g, 't1.flag')}
+                              ${rankCondition.replace(/POSITION/g, 't1.POSITION')}
+                              AND t1.${dimColumn} IS NOT NULL AND t1.${dimColumn} != ''
+                            GROUP BY name, keyword
+                        )
+                        GROUP BY name
+                        ORDER BY impressions DESC
+                    `;
+
+                console.log('[VisibilityService] getSearchTermsPerformance query:', mainQuery.replace(/\s+/g, ' '));
+                const queryResults = await queryClickHouse(mainQuery);
+                console.log('[VisibilityService] getSearchTermsPerformance results count:', queryResults.length);
+                return { results: queryResults, hasVolSearch, hasVolDist, hasSearchVolPct };
+            };
 
             const skuSearchWhere = `DATE BETWEEN '${dateFrom}' AND '${dateTo}'
                           AND ${platformCondition}
@@ -4195,247 +4452,13 @@ class VisibilityService {
                           ${rankCondition}
                           AND keyword_search_product IS NOT NULL AND keyword_search_product != ''`;
 
-            const mainQuery = viewMode === 'sku' ? `
-                    WITH product_counts AS (
-                        SELECT
-                            platform_name,
-                            keyword_search_product,
-                            any(web_pid) as web_pid,
-                            arrayElement(arrayFilter(x -> lowerUTF8(x) NOT IN ('other', 'others', ''), topK(5)(brand)), 1) as brand_name,
-                            COUNT(*) AS product_rows,
-                            COUNTIf(toInt32(spons) = 1) AS ad_rows,
-                            COUNTIf(toInt32(spons) = 0) AS organic_rows,
-                            count(*) as impressions,
-                            ${searchVolumeSelect} as search_volume,
-                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) as top_5_days,
-                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) as top_10_days,
-                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) as top_20_days,
-                            arrayElement(topKIf(1)(toInt32(POSITION), toInt32(spons) = 1), 1) AS ad_position,
-                            arrayElement(topKIf(1)(toInt32(POSITION), toInt32(organic) = 1), 1) AS organic_position,
-                            max(toInt32(flag)) as is_own_sku
-                        FROM rb_kw_olap
-                        WHERE ${skuSearchWhere}
-                        GROUP BY platform_name, keyword_search_product
-                    )
-                    SELECT
-                        keyword_search_product as name,
-                        any(brand_name) as brand_name,
-                        any(web_pid) as web_pid,
-                        sum(product_rows) as num_overall,
-                        any(total_visible_rows) as den_overall,
-                        ROUND(sum(product_rows) * 100.0 / nullIf(any(total_visible_rows), 0), 2) AS overall_sos,
-                        
-                        sum(organic_rows) as num_organic,
-                        any(total_organic_rows) as den_organic,
-                        ROUND(sum(organic_rows) * 100.0 / nullIf(any(total_organic_rows), 0), 2) AS organic_sos,
-                        
-                        sum(ad_rows) as num_spons,
-                        any(total_ad_rows) as den_spons,
-                        ROUND(sum(ad_rows) * 100.0 / nullIf(any(total_ad_rows), 0), 2) AS paid_sos,
-                        
-                        sum(impressions) as impressions,
-                        any(search_volume) as search_volume,
-                        max(top_5_days) as top_5_days,
-                        max(top_10_days) as top_10_days,
-                        max(top_20_days) as top_20_days,
-                        ROUND(sum(product_rows) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
-                        arrayElement(topK(1)(ad_position), 1) as ad_position,
-                        arrayElement(topK(1)(organic_position), 1) as organic_position
-                    FROM (
-                        SELECT
-                            *,
-                            SUM(product_rows) OVER (PARTITION BY platform_name) AS total_visible_rows,
-                            SUM(ad_rows) OVER (PARTITION BY platform_name) AS total_ad_rows,
-                            SUM(organic_rows) OVER (PARTITION BY platform_name) AS total_organic_rows
-                        FROM product_counts
-                    )
-                    ${skuOuterWhere}
-                    GROUP BY keyword_search_product
-                    ORDER BY impressions DESC
-                ` : viewMode === 'brand' ? `
-                    WITH brand_counts AS (
-                        SELECT
-                            platform_name,
-                            brand_name_th,
-                            SUM(overall) AS brand_overall,
-                            SUM(spons) AS brand_sponsored,
-                            SUM(organic) AS brand_organic,
-                            count(*) as impressions,
-                            ${searchVolumeSelect} as search_volume,
-                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) as top_5_days,
-                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) as top_10_days,
-                            COUNT(DISTINCT IF(toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) as top_20_days,
-                            arrayElement(topKIf(1)(toInt32(POSITION), toInt32(spons) = 1), 1) AS ad_position,
-                            arrayElement(topKIf(1)(toInt32(POSITION), toInt32(organic) = 1), 1) AS organic_position
-                        FROM rb_kw_olap
-                        WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                          AND ${platformCondition}
-                          AND ${channelCondition}
-                          AND ${locationCondition}
-                          AND ${categoryCondition}
-                          AND ${globalKeywordTypeCondition}
-                          AND ${localKeywordTypeCondition}
-                          AND ${keywordCondition}
-                          AND ${brandCondition}
-                          ${rankCondition}
-                          ${ownBrandsCondition}
-                          AND brand_name_th IS NOT NULL AND brand_name_th != ''
-                        GROUP BY platform_name, brand_name_th
-                    )
-                    SELECT
-                        brand_name_th as name,
-                        brand_name_th as brand_name,
-                        '' as web_pid,
-                        sum(brand_overall) as num_overall,
-                        any(total_visible_rows) as den_overall,
-                        ROUND(sum(brand_overall) * 100.0 / nullIf(any(total_visible_rows), 0), 2) AS overall_sos,
-                        
-                        sum(brand_organic) as num_organic,
-                        any(total_organic_rows) as den_organic,
-                        ROUND(sum(brand_organic) * 100.0 / nullIf(any(total_organic_rows), 0), 2) AS organic_sos,
-                        
-                        sum(brand_sponsored) as num_spons,
-                        any(total_ad_rows) as den_spons,
-                        ROUND(sum(brand_sponsored) * 100.0 / nullIf(any(total_ad_rows), 0), 2) AS paid_sos,
-                        
-                        sum(impressions) as impressions,
-                        any(search_volume) as search_volume,
-                        max(top_5_days) as top_5_days,
-                        max(top_10_days) as top_10_days,
-                        max(top_20_days) as top_20_days,
-                        ROUND(sum(brand_overall) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
-                        arrayElement(topK(1)(ad_position), 1) as ad_position,
-                        arrayElement(topK(1)(organic_position), 1) as organic_position
-                    FROM (
-                        SELECT
-                            *,
-                            SUM(brand_overall) OVER (PARTITION BY platform_name) AS total_visible_rows,
-                            SUM(brand_sponsored) OVER (PARTITION BY platform_name) AS total_ad_rows,
-                            SUM(brand_organic) OVER (PARTITION BY platform_name) AS total_organic_rows
-                        FROM brand_counts
-                    )
-                    GROUP BY brand_name_th
-                    ORDER BY impressions DESC
-                ` : `
-                    SELECT 
-                        name,
-                        any(brand_name) as brand_name,
-                        any(web_pid) as web_pid,
-                        sum(num_keyword) as num_overall,
-                        sum(den_keyword) as den_overall,
-                        ROUND(num_overall * 100.0 / nullIf(den_overall, 0), 2) AS overall_sos,
-                        
-                        ${hasWeightedImp ? `
-                        sum(num_sov_keyword) as num_sov,
-                        sum(den_sov_keyword) as den_sov,
-                        ROUND(coalesce(num_sov, 0) * 100.0 / nullIf(den_sov, 0), 2) AS overall_sov,
-
-                        sum(num_ad_sov_keyword) as num_ad_sov,
-                        sum(den_ad_sov_keyword) as den_ad_sov,
-                        ROUND(coalesce(num_ad_sov, 0) * 100.0 / nullIf(den_ad_sov, 0), 2) AS ad_sov,
-
-                        sum(num_organic_sov_keyword) as num_organic_sov,
-                        sum(den_organic_sov_keyword) as den_organic_sov,
-                        ROUND(coalesce(num_organic_sov, 0) * 100.0 / nullIf(den_organic_sov, 0), 2) AS organic_sov,
-                        ` : `
-                        null as overall_sov,
-                        null as ad_sov,
-                        null as organic_sov,
-                        `}
-
-                        sum(num_organic_keyword) as num_organic,
-                        sum(den_organic_keyword) as den_organic,
-                        ROUND(num_organic * 100.0 / nullIf(den_organic, 0), 2) AS organic_sos,
-                        
-                        sum(num_spons_keyword) as num_spons,
-                        sum(den_spons_keyword) as den_spons,
-                        ROUND(num_spons * 100.0 / nullIf(den_spons, 0), 2) AS paid_sos,
-                        
-                        sum(impressions_keyword) as impressions,
-                        any(search_volume) as search_volume,
-                        max(top_5_days) as top_5_days,
-                        max(top_10_days) as top_10_days,
-                        max(top_20_days) as top_20_days,
-                        ROUND(sum(num_keyword) * 100.0 / nullIf(${totalLandscapeVol}, 0), 2) as max_vol_share,
-                        arrayElement(topK(1)(ad_position_keyword), 1) as ad_position,
-                        arrayElement(topK(1)(organic_position_keyword), 1) as organic_position
-                    FROM (
-                        SELECT 
-                            t1.${dimColumn} as name,
-                            t1.keyword as keyword,
-                            any(t1.web_pid) as web_pid,
-                            arrayElement(arrayFilter(x -> lowerUTF8(x) NOT IN ('other', 'others', ''), topK(5)(t1.brand)), 1) as brand_name,
-                            COUNTIf(${numeratorCondition}) as num_keyword,
-                            any(t2.total_overall) as den_keyword,
-                            
-                            COUNTIf((${numeratorCondition}) AND toInt32(t1.spons) = 0) as num_organic_keyword,
-                            any(t2.total_organic) as den_organic_keyword,
-                            
-                            COUNTIf((${numeratorCondition}) AND toInt32(t1.spons) = 1) as num_spons_keyword,
-                            any(t2.total_spons) as den_spons_keyword,
-                            
-                            ${hasWeightedImp ? `
-                            COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), ${numeratorCondition}), 0) as num_sov_keyword,
-                            any(t2.total_sov) as den_sov_keyword,
-
-                            COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), (${numeratorCondition}) AND toInt32(t1.spons) = 1), 0) as num_ad_sov_keyword,
-                            any(t2.total_ad_sov) as den_ad_sov_keyword,
-
-                            COALESCE(SUMIf(toFloat64OrZero(toString(t1.weighted_impressions)), (${numeratorCondition}) AND toInt32(t1.spons) = 0), 0) as num_organic_sov_keyword,
-                            any(t2.total_organic_sov) as den_organic_sov_keyword,
-                            ` : ''}
-
-                            count(*) as impressions_keyword,
-                            ${searchVolumeSelect.replace(/volume_search_distribution/g, 't1.volume_search_distribution').replace(/volume_search/g, 't1.volume_search').replace(/search_volume_percentage/g, 't1.search_volume_percentage')} as search_volume,
-                            COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 5, t1.DATE, NULL)) as top_5_days,
-                            COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 10, t1.DATE, NULL)) as top_10_days,
-                            COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 20, t1.DATE, NULL)) as top_20_days,
-                            arrayElement(topKIf(1)(toInt32(t1.POSITION), toInt32(t1.spons) = 1 AND ${numeratorCondition}), 1) AS ad_position_keyword,
-                            arrayElement(topKIf(1)(toInt32(t1.POSITION), toInt32(t1.organic) = 1 AND ${numeratorCondition}), 1) AS organic_position_keyword
-                        FROM ${kwTable} t1
-                        LEFT JOIN (
-                            SELECT keyword, 
-                                   COUNT(*) as total_overall,
-                                   COUNTIf(toInt32(spons) = 0) as total_organic,
-                                   COUNTIf(toInt32(spons) = 1) as total_spons
-                                   ${hasWeightedImp ? `
-                                   , SUM(toFloat64OrZero(toString(weighted_impressions))) as total_sov
-                                   , SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) as total_ad_sov
-                                   , SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) as total_organic_sov
-                                   ` : ''}
-                            FROM ${kwTable}
-                            WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                              AND ${platformCondition}
-                              AND ${channelCondition}
-                              AND ${locationCondition}
-                              AND ${categoryCondition}
-                              AND ${globalKeywordTypeCondition}
-                              AND ${localKeywordTypeCondition}
-                              ${rankCondition}
-                            GROUP BY keyword
-                        ) t2 ON t1.keyword = t2.keyword
-                        WHERE t1.DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                          AND ${platformCondition.replace(/platform_name/g, 't1.platform_name')}
-                          AND ${channelCondition.replace(/platform_name/g, 't1.platform_name')}
-                          AND ${locationCondition.replace(/location_name/g, 't1.location_name')}
-                          AND ${categoryCondition.replace(/keyword_category/g, 't1.keyword_category')}
-                          AND ${globalKeywordTypeCondition.replace(/keyword_type/g, 't1.keyword_type')}
-                          AND ${localKeywordTypeCondition.replace(/keyword_type/g, 't1.keyword_type')}
-                          AND ${keywordCondition.replace(/keyword/g, 't1.keyword')}
-                          AND ${skuCondition.replace(/keyword_search_product/g, 't1.keyword_search_product')}
-                          AND ${brandCondition.replace(/brand/g, 't1.brand')}
-                          ${ownBrandsCondition.replace(/flag/g, 't1.flag')}
-                          ${rankCondition.replace(/POSITION/g, 't1.POSITION')}
-                          AND t1.${dimColumn} IS NOT NULL AND t1.${dimColumn} != ''
-                        GROUP BY name, keyword
-                    )
-                    GROUP BY name
-                    ORDER BY impressions DESC
-                `;
-
-            console.log('[VisibilityService] getSearchTermsPerformance query:', mainQuery.replace(/\s+/g, ' '));
-            const results = await queryClickHouse(mainQuery);
-            console.log('[VisibilityService] getSearchTermsPerformance results count:', results.length);
+            let { results, hasVolSearch, hasVolDist, hasSearchVolPct } = await runSearchTermsQueries(kwTable, hasWeightedImp);
+            if (viewMode === 'keyword' && kwTable !== 'rb_kw_olap' && results.length === 0) {
+                console.log(`[VisibilityService] ${kwTable} returned 0 rows for ${dateFrom} to ${dateTo}, falling back to rb_kw_olap`);
+                kwTable = 'rb_kw_olap';
+                hasWeightedImp = await tableHasWeightedImpressions(targetDb, 'rb_kw_olap');
+                ({ results, hasVolSearch, hasVolDist, hasSearchVolPct } = await runSearchTermsQueries(kwTable, hasWeightedImp));
+            }
 
             // Group by name if keyword view (since keywords can have multiple brands)
             // We want the leading brand (one with highest impressions for that keyword)
@@ -4875,94 +4898,95 @@ class VisibilityService {
             let kwTable = 'rb_kw_olap';
             let hasWeightedImp = false;
             if (viewMode === 'keyword' || keyword) {
+                ({ kwTable, hasWeightedImp } = await resolveKwTableForSov(dateFrom, dateTo, {
+                    dbName: targetDb,
+                    extraConditions: [
+                        platformCondition,
+                        channelCondition,
+                        keywordWhereCondition,
+                        rankCondition,
+                        locationTypeFilter,
+                    ],
+                }));
+            }
+
+            const runDrilldownQuery = async (activeTable, activeWeightedImp) => {
+                let volColSelect = 'null AS search_volume';
                 try {
-                    const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
-                    if (checkTblRes.length > 0) {
-                        const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'`);
-                        if (Number(sowCountRes[0]?.cnt) > 0) {
-                            kwTable = 'rb_kw_olap_sow';
-                            hasWeightedImp = true;
-                        }
-                    }
-                    if (!hasWeightedImp) {
-                        const checkKwCols = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = 'rb_kw_olap' AND name = 'weighted_impressions'`);
-                        if (checkKwCols.length > 0) {
-                            hasWeightedImp = true;
-                        }
+                    const volColsRes = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = '${activeTable}' AND name IN ('volume_search_distribution', 'volume_search', 'search_volume_percentage')`);
+                    const colNames = volColsRes.map(c => c.name);
+                    if (colNames.includes('volume_search_distribution')) {
+                        volColSelect = `ROUND(coalesce(nullIf(AVG(toFloat64OrZero(toString(volume_search_distribution))), 0), nullIf(AVG(toFloat64OrZero(toString(volume_search))), 0), 0), 0) AS search_volume`;
+                    } else if (colNames.includes('volume_search')) {
+                        volColSelect = `ROUND(AVG(toFloat64OrZero(toString(volume_search))), 0) AS search_volume`;
+                    } else if (colNames.includes('search_volume_percentage')) {
+                        volColSelect = `ROUND(AVG(toFloat64OrZero(toString(search_volume_percentage))), 2) AS search_volume`;
                     }
                 } catch (e) {
-                    console.warn('[VisibilityService] Error checking sow table:', e.message);
+                    console.warn('[VisibilityService] Error checking volume columns in drilldown:', e.message);
                 }
+
+                const query = `
+                    SELECT
+                        location_name AS city,
+                        ${volColSelect},
+                        COUNTIf(${numCondition}) AS num_overall,
+                        COUNTIf(${numCondition} AND toInt32(spons) = 0) AS num_organic,
+                        COUNTIf(${numCondition} AND toInt32(spons) = 1) AS num_spons,
+                        COUNT(*) AS den_overall,
+                        COUNTIf(toInt32(spons) = 0) AS den_organic,
+                        COUNTIf(toInt32(spons) = 1) AS den_spons,
+                        ROUND(num_overall * 100.0 / NULLIF(den_overall, 0), 2) AS overall_sos,
+                        ${activeWeightedImp ? `
+                        COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition}), 0) AS num_sov,
+                        SUM(toFloat64OrZero(toString(weighted_impressions))) AS den_sov,
+                        ROUND(coalesce(num_sov, 0) * 100.0 / NULLIF(den_sov, 0), 2) AS overall_sov,
+
+                        COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition} AND toInt32(spons) = 1), 0) AS num_ad_sov,
+                        SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) AS den_ad_sov,
+                        ROUND(coalesce(num_ad_sov, 0) * 100.0 / NULLIF(den_ad_sov, 0), 2) AS ad_sov,
+
+                        COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition} AND toInt32(spons) = 0), 0) AS num_organic_sov,
+                        SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) AS den_organic_sov,
+                        ROUND(coalesce(num_organic_sov, 0) * 100.0 / NULLIF(den_organic_sov, 0), 2) AS organic_sov,
+                        ` : `
+                        null AS overall_sov,
+                        null AS ad_sov,
+                        null AS organic_sov,
+                        `}
+                        ROUND(num_organic * 100.0 / NULLIF(den_organic, 0), 2) AS organic_sos,
+                        ROUND(num_spons * 100.0 / NULLIF(den_spons, 0), 2) AS paid_sos,
+                        ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(POSITION) > 0), 1) AS overallRank,
+                        ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(spons) = 1 AND toInt32(POSITION) > 0), 1) AS paidRank,
+                        ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(spons) = 0 AND toInt32(POSITION) > 0), 1) AS organicRank,
+                        COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) AS top_5_days,
+                        COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) AS top_10_days,
+                        COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) AS top_20_days
+                    FROM ${activeTable}
+                    WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                      AND ${platformCondition}
+                      AND ${channelCondition}
+                      AND ${keywordWhereCondition}
+                      AND ${rankCondition}
+                      AND ${locationTypeFilter}
+                      AND location_name IS NOT NULL AND location_name != '' AND lower(location_name) NOT IN ('other', 'others')
+                    GROUP BY city
+                    HAVING den_overall > 0
+                    ORDER BY overall_sos DESC
+                `;
+
+                console.log('[VisibilityService] Location Drilldown | viewMode:', viewMode, '| sku:', sku, '| keyword:', keyword, '| rank:', rank, '| rankCondition:', rankCondition);
+                console.log('[VisibilityService] Location Drilldown query:', query.replace(/\s+/g, ' '));
+                return queryClickHouse(query);
+            };
+
+            let results = await runDrilldownQuery(kwTable, hasWeightedImp);
+            if ((viewMode === 'keyword' || keyword) && kwTable !== 'rb_kw_olap' && results.length === 0) {
+                console.log(`[VisibilityService] Location Drilldown ${kwTable} returned 0 rows for ${dateFrom} to ${dateTo}, falling back to rb_kw_olap`);
+                kwTable = 'rb_kw_olap';
+                hasWeightedImp = await tableHasWeightedImpressions(targetDb, 'rb_kw_olap');
+                results = await runDrilldownQuery(kwTable, hasWeightedImp);
             }
-
-            let volColSelect = 'null AS search_volume';
-            try {
-                const volColsRes = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = '${kwTable}' AND name IN ('volume_search_distribution', 'volume_search', 'search_volume_percentage')`);
-                const colNames = volColsRes.map(c => c.name);
-                if (colNames.includes('volume_search_distribution')) {
-                    volColSelect = `ROUND(coalesce(nullIf(AVG(toFloat64OrZero(toString(volume_search_distribution))), 0), nullIf(AVG(toFloat64OrZero(toString(volume_search))), 0), 0), 0) AS search_volume`;
-                } else if (colNames.includes('volume_search')) {
-                    volColSelect = `ROUND(AVG(toFloat64OrZero(toString(volume_search))), 0) AS search_volume`;
-                } else if (colNames.includes('search_volume_percentage')) {
-                    volColSelect = `ROUND(AVG(toFloat64OrZero(toString(search_volume_percentage))), 2) AS search_volume`;
-                }
-            } catch (e) {
-                console.warn('[VisibilityService] Error checking volume columns in drilldown:', e.message);
-            }
-
-            const query = `
-                SELECT
-                    location_name AS city,
-                    ${volColSelect},
-                    COUNTIf(${numCondition}) AS num_overall,
-                    COUNTIf(${numCondition} AND toInt32(spons) = 0) AS num_organic,
-                    COUNTIf(${numCondition} AND toInt32(spons) = 1) AS num_spons,
-                    COUNT(*) AS den_overall,
-                    COUNTIf(toInt32(spons) = 0) AS den_organic,
-                    COUNTIf(toInt32(spons) = 1) AS den_spons,
-                    ROUND(num_overall * 100.0 / NULLIF(den_overall, 0), 2) AS overall_sos,
-                    ${hasWeightedImp ? `
-                    COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition}), 0) AS num_sov,
-                    SUM(toFloat64OrZero(toString(weighted_impressions))) AS den_sov,
-                    ROUND(coalesce(num_sov, 0) * 100.0 / NULLIF(den_sov, 0), 2) AS overall_sov,
-
-                    COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition} AND toInt32(spons) = 1), 0) AS num_ad_sov,
-                    SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 1) AS den_ad_sov,
-                    ROUND(coalesce(num_ad_sov, 0) * 100.0 / NULLIF(den_ad_sov, 0), 2) AS ad_sov,
-
-                    COALESCE(SUMIf(toFloat64OrZero(toString(weighted_impressions)), ${numCondition} AND toInt32(spons) = 0), 0) AS num_organic_sov,
-                    SUMIf(toFloat64OrZero(toString(weighted_impressions)), toInt32(spons) = 0) AS den_organic_sov,
-                    ROUND(coalesce(num_organic_sov, 0) * 100.0 / NULLIF(den_organic_sov, 0), 2) AS organic_sov,
-                    ` : `
-                    null AS overall_sov,
-                    null AS ad_sov,
-                    null AS organic_sov,
-                    `}
-                    ROUND(num_organic * 100.0 / NULLIF(den_organic, 0), 2) AS organic_sos,
-                    ROUND(num_spons * 100.0 / NULLIF(den_spons, 0), 2) AS paid_sos,
-                    ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(POSITION) > 0), 1) AS overallRank,
-                    ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(spons) = 1 AND toInt32(POSITION) > 0), 1) AS paidRank,
-                    ROUND(avgIf(toFloat64(POSITION), ${numCondition} AND toInt32(spons) = 0 AND toInt32(POSITION) > 0), 1) AS organicRank,
-                    COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 5, DATE, NULL)) AS top_5_days,
-                    COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) AS top_10_days,
-                    COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) AS top_20_days
-                FROM ${kwTable}
-                WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                  AND ${platformCondition}
-                  AND ${channelCondition}
-                  AND ${keywordWhereCondition}
-                  AND ${rankCondition}
-                  AND ${locationTypeFilter}
-                  AND location_name IS NOT NULL AND location_name != '' AND lower(location_name) NOT IN ('other', 'others')
-                GROUP BY city
-                HAVING den_overall > 0
-                ORDER BY overall_sos DESC
-            `;
-
-            console.log('[VisibilityService] Location Drilldown | viewMode:', viewMode, '| sku:', sku, '| keyword:', keyword, '| rank:', rank, '| rankCondition:', rankCondition);
-            console.log('[VisibilityService] Location Drilldown query:', query.replace(/\s+/g, ' '));
-
-            const results = await queryClickHouse(query);
 
             if (viewMode === 'sku' && sku && sku !== 'All') {
                 try {
