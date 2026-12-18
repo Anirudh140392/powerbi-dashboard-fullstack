@@ -29,6 +29,17 @@ import {
 import type { CategoryHealthItem } from '../hooks/useRatingsAPI';
 import { createRatingMetrics } from '../utils/ratingMetrics';
 import { formatCompactCountValue, formatRatingValue } from '../utils/ratingMetrics';
+import { getActiveBrandName, resolveDbName } from '../utils/tenant';
+
+function isPrestigeTenant(): boolean {
+    try {
+        const activeWs = typeof window !== 'undefined' ? window.sessionStorage.getItem('activeWorkspaceDb') : '';
+        const db = (activeWs || resolveDbName() || getActiveBrandName() || '').toLowerCase();
+        return db.includes('prestige');
+    } catch {
+        return false;
+    }
+}
 
 interface CategoryCardsStripProps {
     categories: CategoryHealthItem[];
@@ -242,11 +253,13 @@ function CategoryCard({
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{reviewsFormatted}</span>
                         <span className="text-slate-400">rev</span>
                     </span>
+                    {!isPrestigeTenant() && (
                     <span className="flex items-center gap-1" title={`${totalRatings.toLocaleString()} PDP star ratings (no text)`}>
                         <BarChart3 size={10} />
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{ratingsFormatted}</span>
                         <span className="text-slate-400">rat</span>
                     </span>
+                    )}
                     <span className="flex items-center gap-1.5">
                         {paretoCount > 0 && (
                             <span className="text-indigo-600 dark:text-indigo-400 font-semibold" title={`${paretoCount} Pareto SKUs (top sellers driving 80% of revenue)`}>
@@ -361,11 +374,13 @@ function AllCategoriesCard({
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{reviewsAll}</span>
                         <span className="text-slate-400">rev</span>
                     </span>
+                    {!isPrestigeTenant() && (
                     <span className="flex items-center gap-1">
                         <BarChart3 size={10} />
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{ratingsAll}</span>
                         <span className="text-slate-400">rat</span>
                     </span>
+                    )}
                     <span className="text-[9px] text-slate-400 font-medium uppercase tracking-wider">
                         All
                     </span>
