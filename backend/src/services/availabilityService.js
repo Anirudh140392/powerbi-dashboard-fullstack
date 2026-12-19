@@ -505,7 +505,14 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
             const rArr = Array.isArray(resellerVal) ? resellerVal : [resellerVal];
             const filteredR = rArr.filter(r => r && r !== 'All' && r !== 'all');
             if (filteredR.length > 0) {
-                conditions.push(`${prefix}Reseller_Name IN (${filteredR.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                const resParts = filteredR.map(r => {
+                    const lower = String(r).trim().toLowerCase();
+                    if (lower === 'rk world' || lower === 'rkworld') {
+                        return `(lower(ifNull(${prefix}Reseller_Name, '')) LIKE '%rk world%' OR lower(ifNull(${prefix}Reseller_Name, '')) LIKE '%rkworld%')`;
+                    }
+                    return `${prefix}Reseller_Name = '${escapeStr(r)}'`;
+                });
+                conditions.push(resParts.length > 1 ? `(${resParts.join(' OR ')})` : resParts[0]);
             }
         }
     }
@@ -2943,7 +2950,25 @@ const getAvailabilityFilterOptions = async ({ filterType, platform, brand, categ
                         ORDER BY value
                     `;
                     const results = await queryClickHouse(query);
-                    return { options: results.map(r => r.value).filter(Boolean) };
+                    const normalized = [];
+                    const seen = new Set();
+                    let hasRkWorld = false;
+                    for (const row of results) {
+                        const val = row.value;
+                        const l = String(val || '').trim().toLowerCase();
+                        if (!l) continue;
+                        if (l.includes('rk world') || l.includes('rkworld')) {
+                            hasRkWorld = true;
+                            continue;
+                        }
+                        if (!seen.has(l)) {
+                            seen.add(l);
+                            normalized.push(val);
+                        }
+                    }
+                    if (hasRkWorld) normalized.push('rk world');
+                    normalized.sort((a, b) => a.localeCompare(b));
+                    return { options: normalized };
                 }
                 return { options: [] };
             }
@@ -4226,7 +4251,14 @@ const getSubCategories = async (filters = {}) => {
             if (dbName === 'drl' && filters.resellerName && filters.resellerName !== 'All') {
                 const resArr = parseList(filters.resellerName);
                 if (resArr.length > 0 && columnExists(pdpCols, 'Reseller_Name')) {
-                    conditions.push(`Reseller_Name IN (${resArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                    const resParts = resArr.map(r => {
+                        const lower = String(r).trim().toLowerCase();
+                        if (lower === 'rk world' || lower === 'rkworld') {
+                            return `(lower(ifNull(Reseller_Name, '')) LIKE '%rk world%' OR lower(ifNull(Reseller_Name, '')) LIKE '%rkworld%')`;
+                        }
+                        return `Reseller_Name = '${escapeStr(r)}'`;
+                    });
+                    conditions.push(resParts.length > 1 ? `(${resParts.join(' OR ')})` : resParts[0]);
                 }
             }
 

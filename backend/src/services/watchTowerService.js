@@ -43,6 +43,17 @@ const normalizeFilterArray = (value) => {
     return arr;
 };
 
+const buildResellerNameSqlCondition = (resellerArr, col = 'Reseller_Name') => {
+    const parts = resellerArr.map(r => {
+        const lower = String(r || '').trim().toLowerCase();
+        if (lower === 'rk world' || lower === 'rkworld') {
+            return `(lower(ifNull(${col}, '')) LIKE '%rk world%' OR lower(ifNull(${col}, '')) LIKE '%rkworld%')`;
+        }
+        return `${col} = '${escapeStr(r)}'`;
+    });
+    return parts.length > 1 ? `(${parts.join(' OR ')})` : parts[0];
+};
+
 const getDrlResellerConds = (filters = {}) => {
     const isDrl = getCurrentDbName() === 'drl';
     const resellerVal = filters.resellerName || filters.reseller_name || filters.reseller || filters.drlReseller || filters.drl_reseller || filters['drlReseller[]'] || filters['reseller[]'];
@@ -10332,8 +10343,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
         // Helper to add reseller condition to a conditions array
         const addResellerCondition = (conditions) => {
             if (resellerArr && resellerArr.length > 0) {
-                const resCol = isDrl ? 'seller_name' : 'Reseller_Name';
-                conditions.push(`${resCol} IN (${resellerArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                conditions.push(buildResellerNameSqlCondition(resellerArr, 'Reseller_Name'));
             }
         };
         const addSubCatCondition = (conditions, subCatCol = src.f.subCategory) => {
@@ -10380,7 +10390,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             const table = 'drl.rb_pdp_olap';
             const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
             const platformFilter = (platform && platform !== 'All') ? escapeStr(platform.toLowerCase()) : 'amazon';
-            const resCol = 'seller_name';
+            const resCol = 'Reseller_Name';
             const dateFilterClause = dateRange
                 ? `AND toDate(DATE) BETWEEN '${dateRange.startStr}' AND '${dateRange.endStr}'`
                 : (maxAllowedDate ? `AND toDate(DATE) <= '${escapeStr(String(maxAllowedDate))}'` : '');
@@ -10417,11 +10427,28 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             }
             try {
                 const results = await queryClickHouse(query);
-                let resellerList = results.map(r => r.Reseller_Name).filter(Boolean);
+                const rawList = results.map(r => r.Reseller_Name).filter(Boolean);
+                const resellerList = [];
+                const seen = new Set();
+                let hasRkWorld = false;
+                for (const val of rawList) {
+                    const l = String(val).trim().toLowerCase();
+                    if (!l) continue;
+                    if (l.includes('rk world') || l.includes('rkworld')) {
+                        hasRkWorld = true;
+                        continue;
+                    }
+                    if (!seen.has(l)) {
+                        seen.add(l);
+                        resellerList.push(val);
+                    }
+                }
+                if (hasRkWorld) resellerList.push('rk world');
                 const hasBuyMore = resellerList.some(r => r.toLowerCase().includes('buy') && r.toLowerCase().includes('more'));
                 if (!hasBuyMore) {
                     resellerList.unshift('buy more');
                 }
+                resellerList.sort((a, b) => a.localeCompare(b));
                 return { options: resellerList };
             } catch (err) {
                 console.error('[getTrendsFilterOptions] Error executing reseller options query:', err);
@@ -11623,7 +11650,7 @@ const getCompetitionFilterOptions = async (filters = {}) => {
 
         const addResellerCondition = (conds) => {
             if (resellerArr && resellerArr.length > 0) {
-                conds.push(`Reseller_Name IN (${resellerArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                conds.push(buildResellerNameSqlCondition(resellerArr, 'Reseller_Name'));
             }
         };
 
@@ -12075,7 +12102,7 @@ const getCompetitionBrandTrends = async (filters = {}) => {
             ? normalizeFilterArray(filters.resellerName)
             : null;
         if (resellerArrTrends && resellerArrTrends.length > 0) {
-            baseConds.push(`Reseller_Name IN (${resellerArrTrends.map(r => `'${escapeStr(r)}'`).join(', ')})`);
+            baseConds.push(buildResellerNameSqlCondition(resellerArrTrends, 'Reseller_Name'));
         }
 
         // Market Share conditions for rb_brand_ms table (platform-level totals)
@@ -15899,7 +15926,7 @@ const getSubBrands = async (filters = {}) => {
             conditions.push(`lower(${catCol}) IN (${catArr.map(c => `'${_esc(c.toLowerCase())}'`).join(', ')})`);
         }
         if (resellerArr && resellerArr.length > 0 && columnExists(pdpCols, 'Reseller_Name')) {
-            conditions.push(`Reseller_Name IN (${resellerArr.map(r => `'${_esc(r)}'`).join(', ')})`);
+            conditions.push(buildResellerNameSqlCondition(resellerArr, 'Reseller_Name'));
         }
         const dateRange = await resolveFilterDateRange({ period, startDate, endDate, maxAllowedDate });
         if (dateRange) {
