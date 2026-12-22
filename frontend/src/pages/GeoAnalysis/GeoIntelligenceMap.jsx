@@ -29,13 +29,17 @@ const COLORS = {
 };
 
 // --- Helper: Generate Pin SVG (valueText is any formatted string; caller controls % or units) ---
-const getPinSvg = (color, valueText) => `
+const getPinSvg = (color, valueText) => {
+    const len = String(valueText || '').length;
+    const fontSize = len > 11 ? 38 : len > 8 ? 48 : 64;
+    return `
     <svg width="46" height="56" viewBox="0 0 384 512" xmlns="http://www.w3.org/2000/svg">
         <path fill="${color}" d="M172.268 501.67C26.97 291.031 0 269.413 0 192 0 85.961 85.961 0 192 0s192 85.961 192 192c0 77.413-26.97 99.031-172.268 309.67-9.535 13.774-29.93 13.773-39.464 0z"/>
         <circle cx="192" cy="192" r="130" fill="white" />
-        <text x="192" y="235" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="64" fill="${color}">${valueText}</text>
+        <text x="192" y="235" text-anchor="middle" font-family="sans-serif" font-weight="800" font-size="${fontSize}" fill="${color}">${valueText}</text>
     </svg>
 `;
+};
 
 // --- Components ---
 

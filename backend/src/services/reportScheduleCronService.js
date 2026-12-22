@@ -143,6 +143,21 @@ export const deliverSchedule = async (schedule, now = new Date()) => {
         ? [{ filename: fileName, content: `﻿${csv}`, contentType: 'text/csv; charset=utf-8' }]
         : [];
 
+    const isPidilite = String(tenant.dbName || '').trim().toLowerCase() === 'pidilite';
+    const isPidiliteLacsCol = (header) => {
+        const h = String(header || '').toLowerCase();
+        if (!h || h.includes('%') || h.includes('share') || h.includes('rate') || h.includes('ratio')) return false;
+        return h.includes('offtake') || h.includes('sales') || h.includes('psl');
+    };
+    const formatEmailPreviewCell = (header, rawVal) => {
+        if (rawVal === '') return '—';
+        if (!isPidilite || !isPidiliteLacsCol(header)) return rawVal;
+        const num = Number(rawVal);
+        if (!Number.isFinite(num)) return rawVal;
+        if (Math.abs(num) >= 100000) return `₹${(num / 100000).toFixed(2)} Lacs`;
+        return rawVal;
+    };
+
     const emailData = {
         logoUrl: logo.logoUrl,
         companyName,
@@ -160,7 +175,9 @@ export const deliverSchedule = async (schedule, now = new Date()) => {
         preview: {
             headers: headers.slice(0, PREVIEW_COLUMNS),
             // Blank cells (a KPI with no value) read as in the Report Studio preview.
-            rows: rows.slice(0, PREVIEW_ROWS).map((r) => r.slice(0, PREVIEW_COLUMNS).map((v) => (v === '' ? '—' : v))),
+            rows: rows.slice(0, PREVIEW_ROWS).map((r) =>
+                r.slice(0, PREVIEW_COLUMNS).map((v, colIdx) => formatEmailPreviewCell(headers[colIdx], v))
+            ),
             totalRows: rows.length,
             totalColumns: headers.length,
         },

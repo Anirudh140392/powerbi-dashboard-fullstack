@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import TrendsCompetitionDrawer from "./TrendsCompetitionDrawer";
 import { PlatformKpiMatrixSkeleton } from "./AvailabilitySkeletons";
 import { formatNumber } from "../../utils/formatters";
+import { isPidiliteAccount, formatCurrencyInLacs } from "../../utils/tenantConfig";
 
 function cn(...classes) {
     return classes.filter(Boolean).join(" ");
@@ -671,7 +672,7 @@ export default function KPIMatrixTable({ filters: globalFilters, loading: parent
                                                                 {cell.isNA
                                                                     ? 'N/A'
                                                                     : kpi.key === 'psl'
-                                                                        ? `${currencySymbol}${formatNumber(cell.value)}`
+                                                                        ? `${currencySymbol}${isPidiliteAccount() ? formatCurrencyInLacs(cell.value, { prefix: '' }) : formatNumber(cell.value)}`
                                                                         : `${cell.value}${['doi', 'assortment'].includes(kpi.key) ? '' : '%'}`}
                                                             </span>
                                                             {!cell.isNA && cell.delta !== null && cell.delta !== undefined && (
@@ -682,7 +683,7 @@ export default function KPIMatrixTable({ filters: globalFilters, loading: parent
                                                                     )}
                                                                 >
                                                                     {cell.delta >= 0 ? "↑" : "↓"}
-                                                                    {kpi.key === 'psl' ? `${currencySymbol}${formatNumber(Math.abs(cell.delta))}` : Math.abs(cell.delta)}
+                                                                    {kpi.key === 'psl' ? `${currencySymbol}${isPidiliteAccount() ? formatCurrencyInLacs(Math.abs(cell.delta), { prefix: '' }) : formatNumber(Math.abs(cell.delta))}` : Math.abs(cell.delta)}
                                                                 </span>
                                                             )}
                                                         </div>
@@ -743,7 +744,7 @@ export default function KPIMatrixTable({ filters: globalFilters, loading: parent
                                                                                                 {drillData.isNA
                                                                                                     ? 'N/A'
                                                                                                     : kpi.key === 'psl'
-                                                                                                        ? `${currencySymbol}${formatNumber(drillData.value)}`
+                                                                                                        ? `${currencySymbol}${isPidiliteAccount() ? formatCurrencyInLacs(drillData.value, { prefix: '' }) : formatNumber(drillData.value)}`
                                                                                                         : `${drillData.value}${['doi', 'assortment'].includes(kpi.key) ? '' : '%'}`}
                                                                                             </span>
                                                                                         </div>

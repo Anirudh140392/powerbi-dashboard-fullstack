@@ -805,10 +805,20 @@ const scaleMarsMetrics = (row, key) => {
     return row;
 };
 
-const formatCurrency = (value) => {
+const isPidiliteDb = () => {
+    const db = getCurrentDbName();
+    return typeof db === 'string' && db.trim().toLowerCase() === 'pidilite';
+};
+
+const formatCurrency = (value, { forceLacs = false } = {}) => {
     const val = parseFloat(value);
     if (isNaN(val)) return "₹0";
     if (val < 0.01 && val > -0.01) return "₹0";
+    if (forceLacs) {
+        if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
+        if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
+        return `₹${val.toFixed(2)}`;
+    }
     if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
     if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
     if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -1074,7 +1084,9 @@ const generateKpiColumns = ({
     const wtOsaChange = safeChange(wtOsa, prevWtOsa, calcPPChange);
     const listingPercentChange = safeChange(listingPercent, prevListingPercent, calcPPChange);
 
+    const pidiliteMode = isPidiliteDb();
     const fmtCurr = (v) => isNA(v) ? "N/A" : formatCurrency(v);
+    const fmtCurrSalesOrSpend = (v) => isNA(v) ? "N/A" : formatCurrency(v, { forceLacs: pidiliteMode });
     const fmtPct = (v) => isNA(v) ? "N/A" : `${(parseFloat(v) || 0).toFixed(2)}%`;
     const fmtX = (v) => isNA(v) ? "N/A" : `${(parseFloat(v) || 0).toFixed(2)}x`;
     const fmtRs = (v) => isNA(v) ? "N/A" : `₹${(parseFloat(v) || 0).toFixed(2)}`;
@@ -1089,15 +1101,15 @@ const generateKpiColumns = ({
     };
 
     const cols = [
-        { title: "Offtakes", value: fmtCurr(offtake), change: { text: fmtChg(offtakeChange), positive: offtakeChange >= 0 }, meta: { units: `${formatUnits(offtakeUnits)} units`, change: fmtChg(offtakeChange) }, rawVal: offtake },
-        { title: "SP Offtake", value: fmtCurr(spOfftake), change: { text: fmtChg(spOfftakeChange), positive: spOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(spOfftakeChange) }, rawVal: spOfftake },
-        { title: "MRP Offtake", value: fmtCurr(mrpOfftake), change: { text: fmtChg(mrpOfftakeChange), positive: mrpOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(mrpOfftakeChange) }, rawVal: mrpOfftake },
+        { title: "Offtakes", value: fmtCurrSalesOrSpend(offtake), change: { text: fmtChg(offtakeChange), positive: offtakeChange >= 0 }, meta: { units: `${formatUnits(offtakeUnits)} units`, change: fmtChg(offtakeChange) }, rawVal: offtake },
+        { title: "SP Offtake", value: fmtCurrSalesOrSpend(spOfftake), change: { text: fmtChg(spOfftakeChange), positive: spOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(spOfftakeChange) }, rawVal: spOfftake },
+        { title: "MRP Offtake", value: fmtCurrSalesOrSpend(mrpOfftake), change: { text: fmtChg(mrpOfftakeChange), positive: mrpOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(mrpOfftakeChange) }, rawVal: mrpOfftake },
         { title: "Quantity Sold", value: fmtUnits(offtakeUnits), change: { text: fmtChg(quantitySoldChange), positive: quantitySoldChange >= 0 }, meta: { units: "units", change: fmtChg(quantitySoldChange) }, rawVal: offtakeUnits },
         { title: "Category Size", value: fmtCurr(categorySize), change: { text: fmtChg(categorySizeChange), positive: categorySizeChange >= 0 }, meta: { units: "market", change: fmtChg(categorySizeChange) } },
-        { title: "Spend", value: fmtCurr(spend), change: { text: fmtChg(spendChange), positive: spendChange >= 0 }, meta: { units: "spend", change: fmtChg(spendChange) } },
+        { title: "Spend", value: fmtCurrSalesOrSpend(spend), change: { text: fmtChg(spendChange), positive: spendChange >= 0 }, meta: { units: "spend", change: fmtChg(spendChange) } },
         { title: "TACoS", value: fmtPct(computedTacos), change: { text: fmtChg(tacosChange, true), positive: tacosChange <= 0 }, meta: { units: "Spend / Sales", change: fmtChg(tacosChange, true) } },
         { title: "ROAS", value: fmtX(roas), change: { text: fmtChg(roasChange), positive: roasChange >= 0 }, meta: { units: "return", change: fmtChg(roasChange) } },
-        { title: "Inorg Sales", value: fmtCurr(inorgSales), change: { text: fmtChg(inorgSalesChange), positive: inorgSalesChange >= 0 }, meta: { units: `${formatUnits(inorgUnits)} units`, change: fmtChg(inorgSalesChange) } },
+        { title: "Inorg Sales", value: fmtCurrSalesOrSpend(inorgSales), change: { text: fmtChg(inorgSalesChange), positive: inorgSalesChange >= 0 }, meta: { units: `${formatUnits(inorgUnits)} units`, change: fmtChg(inorgSalesChange) } },
         { title: "Conversion", value: fmtPct(conversion), change: { text: fmtChg(conversionChange, true), positive: conversionChange >= 0 }, meta: { units: "Orders / Clicks", change: fmtChg(conversionChange, true) } },
         { title: "OSA", value: fmtPct(availability), change: { text: fmtChg(availabilityChange, true), positive: availabilityChange >= 0 }, meta: { units: "stores", change: fmtChg(availabilityChange, true) } },
         { title: "Wt OSA", value: fmtPct(wtOsa), change: { text: fmtChg(wtOsaChange, true), positive: wtOsaChange >= 0 }, meta: { units: "OSA × Listing %", change: fmtChg(wtOsaChange, true) } },
@@ -1416,8 +1428,10 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         // Get the optimized data source (Materialized View table or raw table)
         const src = await getWatchtowerSource(filters);
 
+        const pidiliteMode = isPidiliteDb();
+
         // Helper for currency formatting
-        const formatCurrency = (value) => {
+        const formatCurrency = (value, { forceLacs = false } = {}) => {
             if (value === null || value === undefined) return "N/A";
             const val = parseFloat(value);
             if (isNaN(val)) return "N/A";
@@ -1425,6 +1439,11 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             // Return "0" for negligible amounts (less than 1 paisa)
             if (val < 0.01 && val > -0.01) return "₹0";
 
+            if (forceLacs) {
+                if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
+                if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
+                return `₹${val.toFixed(2)}`;
+            }
             if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
             if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -2401,7 +2420,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         }
 
         const offtakeChart = mapToWeeks(offtakeData, weekBuckets, 'total_sales');
-        const formattedOfftake = formatCurrency(totalOfftake);
+        const formattedOfftake = formatCurrency(totalOfftake, { forceLacs: pidiliteMode });
 
         // Calculate Offtake Trend
         let offtakeChange = 0;
@@ -3088,9 +3107,9 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 performanceMetricsKpis.push({
                     id: "inorganic",
                     label: "INORGANIC SALES",
-                    value: currentInorg !== null ? formatCurrency(currentInorg) : "N/A",
-                    prevValue: momInorg !== null ? formatCurrency(momInorg) : "N/A",
-                    organicSales: currentOrganic !== null ? formatCurrency(currentOrganic) : "N/A",
+                    value: currentInorg !== null ? formatCurrency(currentInorg, { forceLacs: pidiliteMode }) : "N/A",
+                    prevValue: momInorg !== null ? formatCurrency(momInorg, { forceLacs: pidiliteMode }) : "N/A",
+                    organicSales: currentOrganic !== null ? formatCurrency(currentOrganic, { forceLacs: pidiliteMode }) : "N/A",
                     unit: "",
                     tag: inorgChange !== null ? `${inorgChange >= 0 ? '+' : ''}${inorgChange.toFixed(2)}%` : "N/A",
                     tagTone: inorgChange !== null ? (inorgChange >= 0 ? "positive" : "warning") : "neutral",
@@ -3104,8 +3123,8 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 performanceMetricsKpis.push({
                     id: "spend",
                     label: "SPEND",
-                    value: currentSpend !== null ? formatCurrency(currentSpend) : "N/A",
-                    prevValue: momSpend !== null ? formatCurrency(momSpend) : "N/A",
+                    value: currentSpend !== null ? formatCurrency(currentSpend, { forceLacs: pidiliteMode }) : "N/A",
+                    prevValue: momSpend !== null ? formatCurrency(momSpend, { forceLacs: pidiliteMode }) : "N/A",
                     unit: "",
                     tag: spendChange !== null ? `${spendChange >= 0 ? '+' : ''}${spendChange.toFixed(2)}%` : "N/A",
                     tagTone: spendChange !== null ? (spendChange >= 0 ? "positive" : "warning") : "neutral",
@@ -3346,13 +3365,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             return filterPrestigeKpiColumns([
                 {
                     title: "Offtakes",
-                    value: formatCurrency(offtake),
+                    value: formatCurrency(offtake, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(offtakeChange), positive: offtakeChange >= 0 },
                     meta: { units: "units", change: formatChange(offtakeChange) }
                 },
                 {
                     title: "Spend",
-                    value: formatCurrency(spend),
+                    value: formatCurrency(spend, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(spendChange), positive: spendChange >= 0 },
                     meta: { units: "₹0", change: formatChange(spendChange) }
                 },
@@ -3364,7 +3383,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 },
                 {
                     title: "Inorg Sales",
-                    value: formatCurrency(inorgSales),
+                    value: formatCurrency(inorgSales, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(inorgSalesChange), positive: inorgSalesChange >= 0 },
                     meta: { units: "sum(Ad_sales)", change: formatChange(inorgSalesChange) }
                 },
@@ -3893,10 +3912,10 @@ const computeSummaryMetrics = async (filters, options = {}) => {
 
         // Generate columns helper for Month Overview (similar to generateColumns but for a single month row)
         const generateMonthColumns = (offtake, availability, sos, marketShare, spend = 0, roas = 0, inorgSales = 0, conversion = 0, cpm = 0, cpc = 0, buyBoxPct = 0) => filterPrestigeKpiColumns([
-            { title: "Offtakes", value: formatCurrency(offtake), meta: { units: "", change: "▲0.0%" } },
-            { title: "Spend", value: formatCurrency(spend), meta: { units: "", change: "▲0.0%" } },
+            { title: "Offtakes", value: formatCurrency(offtake, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
+            { title: "Spend", value: formatCurrency(spend, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
             { title: "ROAS", value: `${roas.toFixed(2)}x`, meta: { units: "", change: "▲0.0%" } },
-            { title: "Inorg Sales", value: formatCurrency(inorgSales), meta: { units: "", change: "▲0.0%" } },
+            { title: "Inorg Sales", value: formatCurrency(inorgSales, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
             { title: "Conversion", value: `${conversion.toFixed(2)}%`, meta: { units: "Orders / Clicks", change: "▲0.0%" } },
             { title: "OSA", value: `${availability.toFixed(2)}%`, meta: { units: "", change: "▲0.0%" } },
             { title: "SOS", value: `${sos.toFixed(2)}%`, meta: { units: "", change: "▲0.0%" } },
@@ -4386,13 +4405,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                     columns: filterPrestigeKpiColumns([
                         {
                             title: "Offtakes",
-                            value: formatCurrency(catOfftake),
+                            value: formatCurrency(catOfftake, { forceLacs: pidiliteMode }),
                             change: { text: "▲0.0%", positive: true }, // Placeholder for change
                             meta: { units: "units", change: "▲0.0%" }
                         },
                         {
                             title: "Spend",
-                            value: formatCurrency(catSpend),
+                            value: formatCurrency(catSpend, { forceLacs: pidiliteMode }),
                             change: { text: "▲0.0%", positive: true },
                             meta: { units: "currency", change: "▲0.0%" }
                         },
@@ -4406,7 +4425,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                             title: "Inorg Sales",
                             value: catOfftake > 0 ? `${((catAdSales / catOfftake) * 100).toFixed(2)}%` : "0%",
                             change: { text: "▲0.0%", positive: true },
-                            meta: { units: formatCurrency(catAdSales), change: "▲0.0%" }
+                            meta: { units: formatCurrency(catAdSales, { forceLacs: pidiliteMode }), change: "▲0.0%" }
                         },
                         {
                             title: "Conversion",
@@ -4908,13 +4927,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 label: brandName,
                 type: "Brand",
                 columns: filterPrestigeKpiColumns([
-                    { title: "Offtakes", value: formatCurrency(currSales), meta: { units: `${(currSales / 100000).toFixed(2)} L`, change: `${salesTrend >= 0 ? '▲' : '▼'}${Math.abs(salesTrend).toFixed(2)}%` } },
-                    { title: "Spend", value: formatCurrency(currSpend), meta: { units: formatCurrency(currSpend), change: `${spendTrend >= 0 ? '▲' : '▼'}${Math.abs(spendTrend).toFixed(2)}%` } },
-                    { title: "ROAS", value: `${currRoas.toFixed(2)}x`, meta: { units: `${formatCurrency(currAdSales)}`, change: `${roasTrend >= 0 ? '▲' : '▼'}${Math.abs(roasTrend).toFixed(2)}%` } },
+                    { title: "Offtakes", value: formatCurrency(currSales, { forceLacs: pidiliteMode }), meta: { units: `${(currSales / 100000).toFixed(2)} L`, change: `${salesTrend >= 0 ? '▲' : '▼'}${Math.abs(salesTrend).toFixed(2)}%` } },
+                    { title: "Spend", value: formatCurrency(currSpend, { forceLacs: pidiliteMode }), meta: { units: formatCurrency(currSpend, { forceLacs: pidiliteMode }), change: `${spendTrend >= 0 ? '▲' : '▼'}${Math.abs(spendTrend).toFixed(2)}%` } },
+                    { title: "ROAS", value: `${currRoas.toFixed(2)}x`, meta: { units: `${formatCurrency(currAdSales, { forceLacs: pidiliteMode })}`, change: `${roasTrend >= 0 ? '▲' : '▼'}${Math.abs(roasTrend).toFixed(2)}%` } },
                     {
                         title: "Inorg Sales",
                         value: `${currInorgPct.toFixed(2)}%`,
-                        meta: { units: formatCurrency(currAdSales), change: `${inorgPctTrend >= 0 ? '▲' : '▼'}${Math.abs(inorgPctTrend).toFixed(2)}%` }
+                        meta: { units: formatCurrency(currAdSales, { forceLacs: pidiliteMode }), change: `${inorgPctTrend >= 0 ? '▲' : '▼'}${Math.abs(inorgPctTrend).toFixed(2)}%` }
                     },
                     { title: "Conversion", value: `${currConv.toFixed(2)}%`, meta: { units: `${(currOrders / 1000).toFixed(2)}k`, change: `${convTrend >= 0 ? '▲' : '▼'}${Math.abs(convTrend).toFixed(2)}%` } },
                     { title: "Availability", value: `${currAvail.toFixed(2)}%`, meta: { units: `${currDeno}`, change: `${availTrend >= 0 ? '▲' : '▼'}${Math.abs(availTrend).toFixed(2)}%` } },
@@ -13807,6 +13826,11 @@ const getRcaData = async (filters = {}) => {
 
         // Formatting helpers
         const formatLac = (val) => {
+            if (isPidiliteDb()) {
+                if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} Lacs`;
+                if (val >= 1000) return `₹ ${(val / 1000).toFixed(2)} K`;
+                return `₹ ${val.toFixed(0)} `;
+            }
             if (val >= 10000000) return `₹ ${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} lac`;
             if (val >= 1000) return `₹ ${(val / 1000).toFixed(2)} K`;

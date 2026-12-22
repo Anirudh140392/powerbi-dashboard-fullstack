@@ -49,7 +49,7 @@ import CrossPlatformMatrixModal, { PRICING_KPI_COLUMNS, VISIBILITY_KPI_COLUMNS, 
 import axiosInstance from "../../api/axiosInstance";
 import ErrorRetryOverlay from "../CommonLayout/ErrorRetryOverlay";
 import { FilterContext } from "../../utils/FilterContext";
-import { isPrestigeAccount, isPrestigeHiddenKpi } from "../../utils/tenantConfig";
+import { isPrestigeAccount, isPrestigeHiddenKpi, isPidiliteAccount, formatCurrencyInLacs } from "../../utils/tenantConfig";
 
 /**
  * ---------------------------------------------------------------------------
@@ -3006,13 +3006,24 @@ export default function TrendsCompetitionDrawer({
     return filtered.map(({ _dateObj, ...rest }) => rest);
   }, [trendMeta, range]);
 
+  const isPidiliteLacsScope = isPidiliteAccount() && (dynamicKey === "platform_overview_tower" || dynamicKey === "availability");
+  const isLacsTargetMetric = (nameOrId) => {
+    const s = String(nameOrId || '').toLowerCase();
+    if (dynamicKey === "availability") {
+      return s.includes('offtake') || s.includes('sales') || s.includes('psl');
+    }
+    return s.includes('offtake') || s.includes('spend') || s.includes('inorg') || s.includes('ad sales') || s.includes('adsales');
+  };
+
   const formatTooltipValue = (val, seriesName) => {
     if (val === undefined || val === null) return 'N/A';
 
     let formatted = val;
     if (typeof val === 'number') {
       const absVal = Math.abs(val);
-      if (absVal >= 10000000) {
+      if (isPidiliteLacsScope && isLacsTargetMetric(seriesName)) {
+        formatted = formatCurrencyInLacs(val, { prefix: '', trimTrailingZeros: true });
+      } else if (absVal >= 10000000) {
         formatted = `${(val / 10000000).toFixed(2).replace(/\.00$/, '')} Cr`;
       } else if (absVal >= 100000) {
         formatted = `${(val / 100000).toFixed(2).replace(/\.00$/, '')} lac`;
@@ -3029,7 +3040,7 @@ export default function TrendsCompetitionDrawer({
     if (sName.includes('%') || sName.includes('rate') || sName.includes('promo') || sName.includes('discount') || sName.includes('share') || sName.includes('osa') || sName.includes('availability') || sName.includes('sos') || sName.includes('conversion')) {
       return `${formatted}%`;
     }
-    if (sName.includes('₹') || sName.includes('aed') || sName.includes('price') || sName.includes('sales') || sName.includes('offtake') || sName.includes('spend') || sName.includes('cpc') || sName.includes('cpm') || sName.includes('mrp') || sName.includes('asp') || sName.includes('ppu') || sName.includes('ppg')) {
+    if (sName.includes('₹') || sName.includes('aed') || sName.includes('price') || sName.includes('sales') || sName.includes('offtake') || sName.includes('spend') || sName.includes('psl') || sName.includes('cpc') || sName.includes('cpm') || sName.includes('mrp') || sName.includes('asp') || sName.includes('ppu') || sName.includes('ppg')) {
       return `${currencySymbol} ${formatted}`;
     }
     return formatted;
@@ -3166,13 +3177,26 @@ export default function TrendsCompetitionDrawer({
       if (isQuantityMetric(m)) return "quantity";
       if (isAssortmentMetric(m)) return "assortment";
       if (isPercentageMetric(m)) return "percentage";
-      if (isCurrencyMetric(m)) return "currency";
+      if (isCurrencyMetric(m)) {
+        if (isPidiliteLacsScope && (isLacsTargetMetric(m.id) || isLacsTargetMetric(m.label))) {
+          return "currency_lacs";
+        }
+        return "currency";
+      }
       return "number";
     };
 
     const getAxisFormatter = (cat) => {
       if (cat === "percentage") {
         return (value) => `${parseFloat(Number(value).toFixed(2))} %`;
+      }
+      if (cat === "currency_lacs") {
+        return (value) => {
+          const prefix = currencySymbol ? `${currencySymbol} ` : "₹ ";
+          const val = Number(value);
+          if (isNaN(val)) return value;
+          return `${prefix}${formatCurrencyInLacs(val, { prefix: '', trimTrailingZeros: true })}`;
+        };
       }
       if (cat === "currency") {
         return (value) => {
@@ -3317,7 +3341,7 @@ export default function TrendsCompetitionDrawer({
     // Grid margins based on active axes on left & right:
     const leftAxesCount = yAxis.filter((ax) => ax.position === "left").length;
     const rightAxesCount = yAxis.filter((ax) => ax.position === "right").length;
-    const isCatCurrency = (cat) => cat === "currency";
+    const isCatCurrency = (cat) => cat === "currency" || cat === "currency_lacs";
 
     let hasCurrencyLeft = false;
     let hasCurrencyRight = false;
