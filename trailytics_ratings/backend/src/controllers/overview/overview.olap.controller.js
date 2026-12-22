@@ -35,6 +35,7 @@ const getTargetDb = (req) =>
     req.query.database ||
     req.headers['x-db-name'] ||
     req.headers['x-database-name'] ||
+    req.dbName ||
     (req.authUser && req.authUser.dbName) ||
     process.env.CLICKHOUSE_DATABASE ||
     process.env.CLICKHOUSE_DB ||
@@ -42,12 +43,35 @@ const getTargetDb = (req) =>
 
 const getOlapTable = (req) => getOlapTableName(getTargetDb(req));
 
+const isPrestigeDb = (req) => {
+    const db = String(getTargetDb(req) || '').trim().toLowerCase();
+    return db === 'prestige' || db.includes('prestige');
+};
+
+const PRESTIGE_MASTER_NORM_CAT = `multiIf(trim(lower(brand_category)) IN ('other','others'), 'Others', initcap(trim(brand_category)))`;
+const prestigeMasterCteSql = () => `
+    prestige_master AS (
+        SELECT
+            lower(trim(web_pid)) AS m_web_pid,
+            lower(trim(coalesce(platform_name, ''))) AS m_plat,
+            any(${PRESTIGE_MASTER_NORM_CAT}) AS master_category
+        FROM rb_sku_platform
+        WHERE toInt32OrZero(toString(status)) = 1
+          AND web_pid IS NOT NULL AND trim(web_pid) != ''
+          AND brand_category IS NOT NULL AND trim(brand_category) != ''
+        GROUP BY m_web_pid, m_plat
+    )
+`;
+const prestigeMasterJoinSql = (alias = 'o') =>
+    `INNER JOIN prestige_master pm ON lower(trim(${alias}.web_pid)) = pm.m_web_pid AND lower(trim(coalesce(${alias}.platform, ''))) = pm.m_plat`;
+
 /**
  * Build base WHERE conditions for the OLAP table from request query params.
  * Returns { where: string[], queryParams: object }
  */
-async function buildOlapWhere(req, tableAlias = 'o') {
+async function buildOlapWhere(req, tableAlias = 'o', options = {}) {
     const a = tableAlias;
+    const { prestigeMode = false } = options;
     const { platform, category, is_competitor, sentiment_category, web_pid, brand,
             pareto_status, date_from, date_to, price_mode, price_min, price_max, rating_bifurcation } = req.query;
 
@@ -63,7 +87,7 @@ async function buildOlapWhere(req, tableAlias = 'o') {
         queryParams.platform = platform;
     }
     if (category) {
-        where.push(`ilike(${a}.product_category, {category:String})`);
+        where.push(prestigeMode ? `ilike(pm.master_category, {category:String})` : `ilike(${a}.product_category, {category:String})`);
         queryParams.category = category;
     }
     if (sentiment_category && sentiment_category !== 'all') {
@@ -124,12 +148,27 @@ export const getSummary = async (req, res) => {
     try {
         if (!req.companyId) return res.status(401).json({ error: 'Company context required' });
 
-        const { where, queryParams } = await buildOlapWhere(req);
+        const prestigeMode = isPrestigeDb(req);
+        const { where, queryParams } = await buildOlapWhere(req, 'o', { prestigeMode });
         const whereClause = where.join(' AND ');
         const db = getTargetDb(req);
 
         // Review-level aggregates
-        const reviewSql = `
+        const reviewSql = prestigeMode ? `
+            WITH ${prestigeMasterCteSql()}
+            SELECT
+                toString(count()) AS total_reviews,
+                toString(round(avg(o.rating), 2)) AS avg_review_rating,
+                toString(round(avg(o.ml_inferred_rating), 2)) AS avg_ml_rating,
+                toString(count(DISTINCT o.web_pid)) AS unique_products,
+                toString(count(DISTINCT pm.master_category)) AS unique_categories,
+                toString(countIf(o.sentiment = 'positive')) AS positive_count,
+                toString(countIf(o.sentiment = 'negative')) AS negative_count,
+                toString(countIf(o.sentiment = 'neutral')) AS neutral_count
+            FROM ${getOlapTable(req)} o
+            ${prestigeMasterJoinSql('o')}
+            WHERE ${whereClause}
+        ` : `
             SELECT
                 toString(count()) AS total_reviews,
                 toString(round(avg(rating), 2)) AS avg_review_rating,
@@ -147,8 +186,27 @@ export const getSummary = async (req, res) => {
         const metrics = reviewRows[0] || {};
 
         // Product-level: latest pdp_rating / pdp_rating_count per (web_pid, platform)
-        // Use LIMIT 1 BY to deduplicate rows to one per product listing
-        const pdpSql = `
+        const pdpSql = prestigeMode ? `
+            WITH ${prestigeMasterCteSql()},
+            latest_by_product AS (
+                SELECT
+                    lower(trim(o.web_pid)) AS pdp_pid,
+                    lower(trim(coalesce(o.platform, ''))) AS pdp_plat,
+                    argMax(o.pdp_rating, o.review_date) AS pdp_rating,
+                    argMax(o.pdp_rating_count, o.review_date) AS pdp_rating_count
+                FROM ${getOlapTable(req)} o
+                ${prestigeMasterJoinSql('o')}
+                WHERE ${whereClause}
+                  AND isNotNull(o.pdp_rating)
+                  AND coalesce(o.pdp_rating_count, 0) > 0
+                GROUP BY pdp_pid, pdp_plat
+            )
+            SELECT
+                toString(sum(toUInt64(coalesce(pdp_rating_count, 0)))) AS total_ratings,
+                toString(round(sum(toFloat64(pdp_rating) * toFloat64(coalesce(pdp_rating_count, 0))) / nullIf(sum(toFloat64(coalesce(pdp_rating_count, 0))), 0), 2)) AS avg_platform_rating,
+                toString(count()) AS total_products
+            FROM latest_by_product
+        ` : `
             WITH latest_by_product AS (
                 SELECT web_pid, platform, pdp_rating, pdp_rating_count
                 FROM ${getOlapTable(req)} o
@@ -442,6 +500,7 @@ export const getRatingTrend = async (req, res) => {
 
 export const getExecutiveHealth = async (req, res) => {
     try {
+        const prestigeMode = isPrestigeDb(req);
         const { category: filterCategory, rating_bifurcation, platform, period_months,
                 date_from, date_to, price_mode, price_min, price_max,
                 is_competitor, sentiment_category, web_pid } = req.query;
@@ -466,7 +525,10 @@ export const getExecutiveHealth = async (req, res) => {
             const cond = buildWebPidCondition(web_pid, 'o.web_pid', queryParams, 'webPid');
             if (cond) baseFilters.push(cond);
         }
-        if (filterCategory) { baseFilters.push(`ilike(o.product_category, {filterCategory:String})`); queryParams.filterCategory = filterCategory; }
+        if (filterCategory) {
+            baseFilters.push(prestigeMode ? `ilike(pm.master_category, {filterCategory:String})` : `ilike(o.product_category, {filterCategory:String})`);
+            queryParams.filterCategory = filterCategory;
+        }
         if (sentiment_category && sentiment_category !== 'all') { baseFilters.push(`ilike(o.sentiment_category, {sentimentCategory:String})`); queryParams.sentimentCategory = sentiment_category; }
         if (price_min !== undefined && price_min !== '') {
             const pe = price_mode === 'rp' ? 'o.price_rp' : 'o.price_sp';
@@ -503,24 +565,30 @@ export const getExecutiveHealth = async (req, res) => {
 
         const sql = `
             WITH -- latest pdp info per product
+            ${prestigeMode ? `${prestigeMasterCteSql()},` : ''}
             product_latest AS (
-                SELECT web_pid, platform,
-                    argMax(pdp_rating, review_date) AS pdp_rating,
-                    argMax(pdp_rating_count, review_date) AS rating_count,
-                    argMax(price_rp, review_date) AS price_rp,
-                    argMax(price_sp, review_date) AS price_sp,
-                    argMax(product_name, review_date) AS product_name,
-                    argMax(product_category, review_date) AS category,
-                    argMax(star_distribution, review_date) AS star_distribution,
+                SELECT o.web_pid AS web_pid, o.platform AS platform,
+                    ${prestigeMode
+                        ? `argMaxIf(o.pdp_rating, o.review_date, isNotNull(o.pdp_rating) AND coalesce(o.pdp_rating_count, 0) > 0) AS pdp_rating,
+                           argMaxIf(o.pdp_rating_count, o.review_date, isNotNull(o.pdp_rating) AND coalesce(o.pdp_rating_count, 0) > 0) AS rating_count,`
+                        : `argMax(o.pdp_rating, o.review_date) AS pdp_rating,
+                           argMax(o.pdp_rating_count, o.review_date) AS rating_count,`
+                    }
+                    argMax(o.price_rp, o.review_date) AS price_rp,
+                    argMax(o.price_sp, o.review_date) AS price_sp,
+                    argMax(o.product_name, o.review_date) AS product_name,
+                    ${prestigeMode ? `argMax(pm.master_category, o.review_date) AS category,` : `argMax(o.product_category, o.review_date) AS category,`}
+                    argMax(o.star_distribution, o.review_date) AS star_distribution,
                     max(${olapParetoPriorityExpr('o', hasPareto)}) AS pareto_prio
                 FROM ${getOlapTable(req)} o
+                ${prestigeMode ? prestigeMasterJoinSql('o') : ''}
                 WHERE ${baseWhere} ${competitorFilter}
                   AND ${reviewScopeFilter}
-                GROUP BY web_pid, platform
+                GROUP BY o.web_pid, o.platform
             ),
             review_stats AS (
                 SELECT
-                    o.web_pid,
+                    o.web_pid AS web_pid,
                     round(avgIf(o.rating, ${primaryReviewFilter}), 2) AS primary_avg_rating,
                     round(avgIf(o.ml_inferred_rating, ${primaryReviewFilter}), 2) AS primary_ml_rating,
                     round(avgIf(o.rating, ${recentReviewFilter}), 2) AS recent_avg_rating,
@@ -530,6 +598,7 @@ export const getExecutiveHealth = async (req, res) => {
                     countIf(${priorReviewFilter}) AS older_review_count,
                     maxIf(o.review_date, ${primaryReviewFilter}) AS latest_review_date
                 FROM ${getOlapTable(req)} o
+                ${prestigeMode ? prestigeMasterJoinSql('o') : ''}
                 WHERE ${baseWhere} ${competitorFilter}
                   AND ${reviewScopeFilter}
                 GROUP BY o.web_pid
@@ -614,9 +683,11 @@ export const getExecutiveHealth = async (req, res) => {
             const totalRatings = skus.reduce((s, x) => s + (x.rating_count || 0), 0);
             const totalReviewCount = skus.reduce((s, x) => s + (x.total_reviews || 0), 0);
             const reviewSkuCount = new Set(skus.filter(x => x.total_reviews > 0).map(x => x.web_pid)).size;
-            const ratedSkus = skus.filter(x => x.pdp_rating !== null && x.pdp_rating !== undefined);
-            const weightedSum = ratedSkus.reduce((s, x) => s + (x.pdp_rating * (x.rating_count || 1)), 0);
-            const weightedDenom = ratedSkus.reduce((s, x) => s + (x.rating_count || 1), 0);
+            const ratedSkus = prestigeMode
+                ? skus.filter(x => x.pdp_rating !== null && x.pdp_rating !== undefined && (x.rating_count || 0) > 0)
+                : skus.filter(x => x.pdp_rating !== null && x.pdp_rating !== undefined);
+            const weightedSum = ratedSkus.reduce((s, x) => s + (x.pdp_rating * (prestigeMode ? x.rating_count : (x.rating_count || 1))), 0);
+            const weightedDenom = ratedSkus.reduce((s, x) => s + (prestigeMode ? x.rating_count : (x.rating_count || 1)), 0);
             const avgPlatformRating = weightedDenom > 0 ? Math.round((weightedSum / weightedDenom) * 100) / 100 : null;
             const reviewWeightedSum = skus.reduce((s, x) => s + ((x.user_rating || 0) * (x.total_reviews || 0)), 0);
             const mlWeightedSum = skus.reduce((s, x) => s + ((x.ml_rating || 0) * (x.total_reviews || 0)), 0);
@@ -974,6 +1045,7 @@ export const getProductHealth = async (req, res) => {
 export const getBenchmarkData = async (req, res) => {
     try {
         console.log('[OLAP] getBenchmarkData CALLED');
+        const prestigeMode = isPrestigeDb(req);
         const { category, platform, date_from, date_to, period_months, price_mode, price_min, price_max, web_pid, sentiment_category } = req.query;
         const db = getTargetDb(req);
         const queryParams = { companyId: String(req.companyId), dbName: db };
@@ -982,7 +1054,10 @@ export const getBenchmarkData = async (req, res) => {
             `(coalesce(o.is_competitor, 0) = 0 OR (isNotNull(o.brand) AND o.brand <> '' AND length(trim(o.brand)) >= 3 AND lower(trim(o.brand)) NOT IN ('the','not','and','gas','extracted','none','null','n/a','other','unknown','etc','for','was','were','our','your','its')))`
         ];
 
-        if (category) { conditions.push(`ilike(trim(o.product_category), {category:String})`); queryParams.category = category; }
+        if (category) {
+            conditions.push(prestigeMode ? `ilike(trim(pm.master_category), {category:String})` : `ilike(trim(o.product_category), {category:String})`);
+            queryParams.category = category;
+        }
         if (platform && platform !== 'all') { conditions.push(`ilike(o.platform, {platform:String})`); queryParams.platform = platform; }
         if (date_from) { conditions.push(`o.review_date >= toDate({dateFrom:String})`); queryParams.dateFrom = date_from; }
         if (date_to) { conditions.push(`o.review_date <= toDate({dateTo:String})`); queryParams.dateTo = date_to; }
@@ -1026,15 +1101,18 @@ export const getBenchmarkData = async (req, res) => {
         }
 
         const sql = `
-            WITH scoped_reviews AS (
+            WITH
+            ${prestigeMode ? `${prestigeMasterCteSql()},` : ''}
+            scoped_reviews AS (
                 SELECT
                     multiIf(coalesce(o.is_competitor, 0) = 0, initcap({dbName:String}), initcap(lower(o.brand))) AS brand,
                     coalesce(o.is_competitor, 0) AS is_competitor,
                     coalesce(nullIf(o.sentiment_category, ''), 'General') AS sentiment_category,
                     o.rating AS rev_rating, o.ml_inferred_rating AS rev_ml_rating, o.sentiment AS rev_sentiment,
-                    o.web_pid AS rev_web_pid, o.platform AS rev_platform,
+                    o.web_pid AS rev_web_pid, o.platform AS rev_platform, o.review_date AS rev_date,
                     o.pdp_rating AS pdp_rating, o.pdp_rating_count AS rating_count
                 FROM ${getOlapTable(req)} o
+                ${prestigeMode ? prestigeMasterJoinSql('o') : ''}
                 WHERE ${conditions.join(' AND ')}
                 ${skuCondition}
             ),
@@ -1049,11 +1127,28 @@ export const getBenchmarkData = async (req, res) => {
                 FROM scoped_reviews GROUP BY brand, is_competitor HAVING count() >= 3
             ),
             brand_listing_metrics AS (
+                ${prestigeMode ? `
+                SELECT sr.brand, sr.is_competitor,
+                    sum(toUInt64(coalesce(sr.sku_rating_count, 0))) AS total_rating_count,
+                    round(sum(toFloat64(coalesce(sr.sku_pdp_rating, 0)) * toFloat64(coalesce(sr.sku_rating_count, 0))) / nullIf(sum(toFloat64(coalesce(sr.sku_rating_count, 0))), 0), 2) AS avg_pdp_rating
+                FROM (
+                    SELECT brand, is_competitor,
+                        lower(trim(rev_web_pid)) AS rev_pid,
+                        lower(trim(coalesce(rev_platform, ''))) AS rev_plat,
+                        argMax(pdp_rating, rev_date) AS sku_pdp_rating,
+                        argMax(rating_count, rev_date) AS sku_rating_count
+                    FROM scoped_reviews
+                    WHERE isNotNull(pdp_rating) AND coalesce(rating_count, 0) > 0
+                    GROUP BY brand, is_competitor, rev_pid, rev_plat
+                ) sr
+                GROUP BY sr.brand, sr.is_competitor
+                ` : `
                 SELECT sr.brand, sr.is_competitor,
                     sum(coalesce(sr.rating_count, 0)) AS total_rating_count,
                     round(sum(coalesce(sr.pdp_rating, 0) * coalesce(sr.rating_count, 0)) / nullIf(sum(coalesce(sr.rating_count, 0)), 0), 2) AS avg_pdp_rating
                 FROM (SELECT DISTINCT brand, is_competitor, rev_web_pid, rev_platform, pdp_rating, rating_count FROM scoped_reviews) sr
                 GROUP BY sr.brand, sr.is_competitor
+                `}
             ),
             category_agg AS (
                 SELECT brand, is_competitor, sentiment_category,
@@ -1103,6 +1198,7 @@ export const getBenchmarkData = async (req, res) => {
 
 export const getCategoryHealth = async (req, res) => {
     try {
+        const prestigeMode = isPrestigeDb(req);
         const { date_from, date_to, platform, brand, period_months, price_mode, price_min, price_max, is_competitor, sentiment_category, category, rating_bifurcation, web_pid, pareto_status } = req.query;
         const trendPeriod = parseInt(period_months) || 3;
         
@@ -1112,37 +1208,40 @@ export const getCategoryHealth = async (req, res) => {
         const hasPareto = await hasParetoStatusColumn(getTargetDb(req), getOlapTable(req));
 
         // Build flat WHERE conditions
-        const baseWhereParts = [`company_id = {companyId:String}`];
+        const baseWhereParts = [`o.company_id = {companyId:String}`];
 
         if (is_competitor === 'true' || is_competitor === 'false') {
-            baseWhereParts.push(`coalesce(is_competitor, 0) = {isCompetitor:UInt8}`);
+            baseWhereParts.push(`coalesce(o.is_competitor, 0) = {isCompetitor:UInt8}`);
             queryParams.isCompetitor = is_competitor === 'true' ? 1 : 0;
         } else if (is_competitor !== 'all') {
-            baseWhereParts.push(`coalesce(is_competitor, 0) = 0`);
+            baseWhereParts.push(`coalesce(o.is_competitor, 0) = 0`);
         }
 
-        if (platform && platform !== 'all') { baseWhereParts.push(`ilike(platform, {platform:String})`); queryParams.platform = platform; }
-        if (brand && brand !== 'all') { baseWhereParts.push(`ilike(brand, {brand:String})`); queryParams.brand = brand; }
-        if (sentiment_category && sentiment_category !== 'all') { baseWhereParts.push(`ilike(sentiment_category, {sentimentCategory:String})`); queryParams.sentimentCategory = sentiment_category; }
-        if (category) { baseWhereParts.push(`ilike(product_category, {category:String})`); queryParams.category = category; }
+        if (platform && platform !== 'all') { baseWhereParts.push(`ilike(o.platform, {platform:String})`); queryParams.platform = platform; }
+        if (brand && brand !== 'all') { baseWhereParts.push(`ilike(o.brand, {brand:String})`); queryParams.brand = brand; }
+        if (sentiment_category && sentiment_category !== 'all') { baseWhereParts.push(`ilike(o.sentiment_category, {sentimentCategory:String})`); queryParams.sentimentCategory = sentiment_category; }
+        if (category) {
+            baseWhereParts.push(prestigeMode ? `ilike(pm.master_category, {category:String})` : `ilike(o.product_category, {category:String})`);
+            queryParams.category = category;
+        }
         if (web_pid) {
-            const cond = buildWebPidCondition(web_pid, 'web_pid', queryParams, 'webPid');
+            const cond = buildWebPidCondition(web_pid, 'o.web_pid', queryParams, 'webPid');
             if (cond) baseWhereParts.push(cond);
         }
         if (price_min !== undefined && price_min !== '') {
-            const pe = price_mode === 'rp' ? 'price_rp' : 'price_sp';
+            const pe = price_mode === 'rp' ? 'o.price_rp' : 'o.price_sp';
             baseWhereParts.push(`${pe} >= {priceMin:Float64}`); queryParams.priceMin = Number(price_min);
         }
         if (price_max !== undefined && price_max !== '') {
-            const pe = price_mode === 'rp' ? 'price_rp' : 'price_sp';
+            const pe = price_mode === 'rp' ? 'o.price_rp' : 'o.price_sp';
             baseWhereParts.push(`${pe} <= {priceMax:Float64}`); queryParams.priceMax = Number(price_max);
         }
-        if (rating_bifurcation === 'NP') baseWhereParts.push(`pdp_rating >= 4.2`);
-        else if (rating_bifurcation === 'Issue') baseWhereParts.push(`pdp_rating < 4.0`);
-        else if (rating_bifurcation === 'NI') baseWhereParts.push(`pdp_rating >= 4.0 AND pdp_rating < 4.2`);
+        if (rating_bifurcation === 'NP') baseWhereParts.push(`o.pdp_rating >= 4.2`);
+        else if (rating_bifurcation === 'Issue') baseWhereParts.push(`o.pdp_rating < 4.0`);
+        else if (rating_bifurcation === 'NI') baseWhereParts.push(`o.pdp_rating >= 4.0 AND o.pdp_rating < 4.2`);
 
         if (pareto_status) {
-            const paretoCond = buildOlapParetoFilter(pareto_status, '', queryParams, hasPareto);
+            const paretoCond = buildOlapParetoFilter(pareto_status, 'o', queryParams, hasPareto);
             if (paretoCond) baseWhereParts.push(paretoCond);
         }
 
@@ -1151,34 +1250,122 @@ export const getCategoryHealth = async (req, res) => {
         if (date_from && date_to) {
             queryParams.dateFrom = date_from; queryParams.dateTo = date_to;
             const midExpr = `(toDate({dateFrom:String}) + toUInt32((toDate({dateTo:String}) - toDate({dateFrom:String})) / 2))`;
-            combinedDateFilter = `review_date >= toDate({dateFrom:String}) AND review_date <= toDate({dateTo:String})`;
+            combinedDateFilter = `o.review_date >= toDate({dateFrom:String}) AND o.review_date <= toDate({dateTo:String})`;
             recentDateFilter = `review_date >= ${midExpr} AND review_date <= toDate({dateTo:String})`;
             priorDateFilter = `review_date >= toDate({dateFrom:String}) AND review_date < ${midExpr}`;
         } else {
             const lookbackMonths = trendPeriod * 2;
-            combinedDateFilter = `review_date >= subtractMonths(today(), ${lookbackMonths})`;
+            combinedDateFilter = `o.review_date >= subtractMonths(today(), ${lookbackMonths})`;
             recentDateFilter = `review_date >= subtractMonths(today(), ${trendPeriod})`;
             priorDateFilter = `review_date >= subtractMonths(today(), ${lookbackMonths}) AND review_date < subtractMonths(today(), ${trendPeriod})`;
         }
 
         const baseWhere = baseWhereParts.join(' AND ');
 
-        // Deduplicate per (category, web_pid) for Pareto/NPD/Non-Pareto counts alongside category metrics
-        const sql = `
+        // Deduplicate per (category, web_pid) for Pareto/NPD/Non-Pareto counts alongside category metrics.
+        // For Prestige: scope SKUs & categories to active master-sheet (rb_sku_platform) and compute
+        // Category PDP Rating as SUM(Rating * No.OfRating) / SUM(No.OfRating) deduplicated per SKU.
+        const sql = prestigeMode ? `
+            WITH ${prestigeMasterCteSql()},
+            base_rows AS (
+                SELECT
+                    pm.master_category AS norm_category,
+                    o.web_pid AS web_pid,
+                    o.platform AS platform,
+                    o.rating AS rating,
+                    o.ml_inferred_rating AS ml_inferred_rating,
+                    o.sentiment AS sentiment,
+                    o.review_date AS review_date,
+                    o.pdp_rating AS pdp_rating,
+                    o.pdp_rating_count AS pdp_rating_count,
+                    ${olapParetoPriorityExpr('o', hasPareto)} AS pareto_prio
+                FROM ${getOlapTable(req)} o
+                ${prestigeMasterJoinSql('o')}
+                WHERE ${baseWhere}
+                  AND ${combinedDateFilter}
+            ),
+            cat_sku_pareto AS (
+                SELECT
+                    norm_category,
+                    web_pid,
+                    max(pareto_prio) AS max_prio
+                FROM base_rows
+                GROUP BY norm_category, web_pid
+            ),
+            cat_pareto_counts AS (
+                SELECT
+                    norm_category,
+                    countIf(max_prio = 3) AS pareto_count,
+                    countIf(max_prio = 2) AS npd_count,
+                    countIf(max_prio = 1) AS non_pareto_count
+                FROM cat_sku_pareto
+                GROUP BY norm_category
+            ),
+            cat_sku_pdp AS (
+                SELECT
+                    norm_category,
+                    lower(trim(web_pid)) AS sku_pid,
+                    lower(trim(coalesce(platform, ''))) AS sku_plat,
+                    argMax(pdp_rating, review_date) AS sku_pdp_rating,
+                    argMax(pdp_rating_count, review_date) AS sku_pdp_rating_count
+                FROM base_rows
+                WHERE isNotNull(pdp_rating) AND coalesce(pdp_rating_count, 0) > 0
+                GROUP BY norm_category, sku_pid, sku_plat
+            ),
+            cat_pdp_metrics AS (
+                SELECT
+                    norm_category AS pdp_category,
+                    toUInt64(sum(toUInt64(sku_pdp_rating_count))) AS total_ratings,
+                    sum(toFloat64(sku_pdp_rating) * toFloat64(sku_pdp_rating_count)) AS weighted_rating_sum,
+                    round(sum(toFloat64(sku_pdp_rating) * toFloat64(sku_pdp_rating_count)) / nullIf(sum(toFloat64(sku_pdp_rating_count)), 0), 2) AS avg_platform_rating
+                FROM cat_sku_pdp
+                GROUP BY norm_category
+            ),
+            cat_metrics AS (
+                SELECT
+                    norm_category AS category,
+                    count() AS review_count,
+                    count(DISTINCT web_pid) AS sku_count,
+                    round(avg(rating), 2) AS avg_review_rating,
+                    round(avg(ml_inferred_rating), 2) AS avg_ml_rating,
+                    countIf(sentiment = 'positive') AS positive_count,
+                    countIf(sentiment = 'negative') AS negative_count,
+                    countIf(sentiment = 'neutral') AS neutral_count,
+                    countIf(${recentDateFilter}) AS recent_reviews,
+                    countIf(${priorDateFilter}) AS prior_reviews,
+                    round(avgIf(rating, ${recentDateFilter}), 2) AS recent_rating,
+                    round(avgIf(rating, ${priorDateFilter}), 2) AS prior_rating
+                FROM base_rows
+                GROUP BY norm_category
+            )
+            SELECT
+                m.*,
+                coalesce(pm_rat.total_ratings, 0) AS total_ratings,
+                coalesce(pm_rat.weighted_rating_sum, 0) AS weighted_rating_sum,
+                pm_rat.avg_platform_rating AS avg_platform_rating,
+                coalesce(p.pareto_count, 0) AS pareto_count,
+                coalesce(p.npd_count, 0) AS npd_count,
+                coalesce(p.non_pareto_count, 0) AS non_pareto_count
+            FROM cat_metrics m
+            LEFT JOIN cat_pdp_metrics pm_rat ON pm_rat.pdp_category = m.category
+            LEFT JOIN cat_pareto_counts p ON p.norm_category = m.category
+            ORDER BY m.review_count DESC
+            SETTINGS max_memory_usage = 2000000000;
+        ` : `
             WITH base_rows AS (
                 SELECT
-                    multiIf(trim(lower(category)) IN ('other','others'), 'Others', initcap(trim(category))) AS norm_category,
-                    web_pid,
-                    rating,
-                    ml_inferred_rating,
-                    sentiment,
-                    review_date,
-                    pdp_rating,
-                    pdp_rating_count,
-                    ${olapParetoPriorityExpr('', hasPareto)} AS pareto_prio
-                FROM ${getOlapTable(req)}
+                    multiIf(trim(lower(o.category)) IN ('other','others'), 'Others', initcap(trim(o.category))) AS norm_category,
+                    o.web_pid AS web_pid,
+                    o.rating AS rating,
+                    o.ml_inferred_rating AS ml_inferred_rating,
+                    o.sentiment AS sentiment,
+                    o.review_date AS review_date,
+                    o.pdp_rating AS pdp_rating,
+                    o.pdp_rating_count AS pdp_rating_count,
+                    ${olapParetoPriorityExpr('o', hasPareto)} AS pareto_prio
+                FROM ${getOlapTable(req)} o
                 WHERE ${baseWhere}
-                  AND category != ''
+                  AND o.category != ''
                   AND ${combinedDateFilter}
             ),
             cat_sku_pareto AS (
@@ -1247,7 +1434,10 @@ export const getCategoryHealth = async (req, res) => {
             totals.paretoCount += paretoCnt;
             totals.nonParetoCount += nonParetoCnt;
             totals.npdCount += npdCnt;
-            if (r.avg_platform_rating !== null && totRat > 0) {
+            if (prestigeMode && totRat > 0) {
+                totals.totalAvgPlatformRatingNumerator += Number(r.weighted_rating_sum || 0);
+                totals.totalAvgPlatformRatingDenominator += totRat;
+            } else if (r.avg_platform_rating !== null && totRat > 0) {
                 totals.totalAvgPlatformRatingNumerator += Number(r.avg_platform_rating) * totRat;
                 totals.totalAvgPlatformRatingDenominator += totRat;
             }
@@ -1266,6 +1456,7 @@ export const getCategoryHealth = async (req, res) => {
                 neutralCount: Number(r.neutral_count || 0),
                 totalRatings: totRat,
                 avgPlatformRating: r.avg_platform_rating !== null ? Number(r.avg_platform_rating) : null,
+                ...(prestigeMode ? { weightedRatingSum: Number(r.weighted_rating_sum || 0) } : {}),
                 paretoCount: paretoCnt, nonParetoCount: nonParetoCnt, npdCount: npdCnt,
                 growthPct: Number(r.prior_reviews) > 0 ? Math.round(((Number(r.recent_reviews) - Number(r.prior_reviews)) / Number(r.prior_reviews)) * 100) : (Number(r.recent_reviews) > 0 ? 100 : 0),
                 recentReviewCount: Number(r.recent_reviews || 0),
@@ -1276,7 +1467,11 @@ export const getCategoryHealth = async (req, res) => {
             };
         });
 
-        totals.avgPlatformRating = totals.totalAvgPlatformRatingDenominator > 0 ? totals.totalAvgPlatformRatingNumerator / totals.totalAvgPlatformRatingDenominator : null;
+        totals.avgPlatformRating = totals.totalAvgPlatformRatingDenominator > 0
+            ? (prestigeMode
+                ? Math.round((totals.totalAvgPlatformRatingNumerator / totals.totalAvgPlatformRatingDenominator) * 100) / 100
+                : totals.totalAvgPlatformRatingNumerator / totals.totalAvgPlatformRatingDenominator)
+            : null;
         delete totals.totalAvgPlatformRatingNumerator;
         delete totals.totalAvgPlatformRatingDenominator;
         res.json({ categories, total: totals });

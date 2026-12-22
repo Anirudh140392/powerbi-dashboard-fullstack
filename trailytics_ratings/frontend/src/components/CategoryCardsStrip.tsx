@@ -528,11 +528,16 @@ const CategoryCardsStrip: React.FC<CategoryCardsStripProps> = ({
     const totalSkusAll = categories.reduce((s, c) => s + (c.catalogueSkuCount ?? c.skuCount), 0);
     const totalReviewsAll = categories.reduce((s, c) => s + c.reviewCount, 0);
     const totalRatingsAll = categories.reduce((s, c) => s + c.totalRatings, 0);
+    const ratedCategories = categories.filter(c => c.avgPlatformRating != null && c.totalRatings > 0);
+    const ratedRatingsAll = ratedCategories.reduce((s, c) => s + c.totalRatings, 0);
     const weightedUser = categories.reduce((s, c) => s + (c.avgReviewRating || 0) * c.reviewCount, 0);
     const weightedMl = categories.reduce((s, c) => s + ((c.avgMlRating ?? 0)) * c.reviewCount, 0);
-    const weightedPdp = categories.reduce((s, c) => s + ((c.avgPlatformRating ?? 0)) * c.totalRatings, 0);
+    const weightedPdp = ratedCategories.reduce(
+        (s, c) => s + (c.weightedRatingSum ?? (c.avgPlatformRating! * c.totalRatings)),
+        0,
+    );
     const allMetrics = createRatingMetrics({
-        pdp_rating: totalRatingsAll > 0 ? weightedPdp / totalRatingsAll : null,
+        pdp_rating: ratedRatingsAll > 0 ? weightedPdp / ratedRatingsAll : null,
         user_rating: totalReviewsAll > 0 ? weightedUser / totalReviewsAll : null,
         ml_rating: totalReviewsAll > 0 ? weightedMl / totalReviewsAll : null,
         review_count: totalReviewsAll,

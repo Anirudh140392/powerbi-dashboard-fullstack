@@ -582,6 +582,7 @@ export interface CategoryHealthItem {
     neutralCount: number;
     totalRatings: number;
     avgPlatformRating: number | null;
+    weightedRatingSum?: number;
     paretoCount: number;
     nonParetoCount: number;
     npdCount: number;
