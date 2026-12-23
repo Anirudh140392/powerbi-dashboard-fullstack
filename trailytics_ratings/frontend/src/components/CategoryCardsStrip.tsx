@@ -29,6 +29,7 @@ import {
 import type { CategoryHealthItem } from '../hooks/useRatingsAPI';
 import { createRatingMetrics } from '../utils/ratingMetrics';
 import { formatCompactCountValue, formatRatingValue } from '../utils/ratingMetrics';
+import { isPrestigeTenant } from '../utils/tenant';
 
 interface CategoryCardsStripProps {
     categories: CategoryHealthItem[];
@@ -231,8 +232,12 @@ function CategoryCard({
                     <RatingColumn label="PDP" value={pdpVal} />
                     <div className="w-px bg-slate-100 dark:bg-slate-800" />
                     <RatingColumn label="User" value={userVal} />
-                    <div className="w-px bg-slate-100 dark:bg-slate-800" />
-                    <RatingColumn label="ML" value={mlVal} />
+                    {!isPrestigeTenant() && (
+                        <>
+                            <div className="w-px bg-slate-100 dark:bg-slate-800" />
+                            <RatingColumn label="ML" value={mlVal} />
+                        </>
+                    )}
                 </div>
 
                 {/* Footer: labelled counts + pareto/npd */}
@@ -242,11 +247,13 @@ function CategoryCard({
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{reviewsFormatted}</span>
                         <span className="text-slate-400">rev</span>
                     </span>
+                    {!isPrestigeTenant() && (
                     <span className="flex items-center gap-1" title={`${totalRatings.toLocaleString()} PDP star ratings (no text)`}>
                         <BarChart3 size={10} />
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{ratingsFormatted}</span>
                         <span className="text-slate-400">rat</span>
                     </span>
+                    )}
                     <span className="flex items-center gap-1.5">
                         {paretoCount > 0 && (
                             <span className="text-indigo-600 dark:text-indigo-400 font-semibold" title={`${paretoCount} Pareto SKUs (top sellers driving 80% of revenue)`}>
@@ -350,8 +357,12 @@ function AllCategoriesCard({
                     <RatingColumn label="PDP" value={pdpAll} />
                     <div className="w-px bg-slate-100 dark:bg-slate-800" />
                     <RatingColumn label="User" value={userAll} />
-                    <div className="w-px bg-slate-100 dark:bg-slate-800" />
-                    <RatingColumn label="ML" value={mlAll} />
+                    {!isPrestigeTenant() && (
+                        <>
+                            <div className="w-px bg-slate-100 dark:bg-slate-800" />
+                            <RatingColumn label="ML" value={mlAll} />
+                        </>
+                    )}
                 </div>
 
                 {/* Footer — same shape as per-category card footer */}
@@ -361,11 +372,13 @@ function AllCategoriesCard({
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{reviewsAll}</span>
                         <span className="text-slate-400">rev</span>
                     </span>
+                    {!isPrestigeTenant() && (
                     <span className="flex items-center gap-1">
                         <BarChart3 size={10} />
                         <span className="font-semibold text-slate-700 dark:text-slate-300">{ratingsAll}</span>
                         <span className="text-slate-400">rat</span>
                     </span>
+                    )}
                     <span className="text-[9px] text-slate-400 font-medium uppercase tracking-wider">
                         All
                     </span>

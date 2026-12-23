@@ -75,7 +75,7 @@ import PlatformOverviewNew from "@/components/ControlTower/WatchTower/PlatformOv
 import { AggregatedViewTable, PerformanceBreakdownProvider } from "@/components/ControlTower/WatchTower/PerformanceBreakdown";
 import { useHelp } from "../../utils/HelpContext";
 import { useAuth } from "../../utils/AuthContext";
-import { isPrestigeAccount, isPrestigeHiddenKpi } from "../../utils/tenantConfig";
+import { isPrestigeAccount, isPrestigeHiddenKpi, isPidiliteAccount, formatCurrencyInLacs } from "../../utils/tenantConfig";
 
 
 export default function WatchTower() {
@@ -83,6 +83,7 @@ export default function WatchTower() {
   const { user } = useAuth();
   const isDrl = user?.dbName?.toLowerCase() === "drl";
   const isPrestige = isPrestigeAccount(user);
+  const isPidilite = isPidiliteAccount(user);
   const [showTrends, setShowTrends] = useState(false);
   const [selectedTrendName, setSelectedTrendName] = useState("All");
   const [selectedTrendLevel, setSelectedTrendLevel] = useState("MRP");
@@ -506,10 +507,11 @@ export default function WatchTower() {
     }
 
     // Fallback: mock data
+    const fallbackOfftakeCr = getJitter(getLogicalKpiValue('offtake', context), 'offtake');
     const fallbackMetrics = [
       {
         id: 'offtake', title: 'Offtakes',
-        value: `₹${getJitter(getLogicalKpiValue('offtake', context), 'offtake')}Cr`,
+        value: isPidilite ? `₹${(Number(fallbackOfftakeCr) * 100).toFixed(2)} Lacs` : `₹${fallbackOfftakeCr}Cr`,
         delta: getJitter(getLogicalKpiValue('offtakedelta', context), 'offtakedelta'),
         deltaLabel: `+₹${(getJitter(getLogicalKpiValue('offtakedelta', context), 'offtakedelta') * 5.8).toFixed(1)} lac`,
         icon: ShoppingCart, gradient: ['#6366f1', '#8b5cf6'],
@@ -554,7 +556,7 @@ export default function WatchTower() {
     return isPrestige
       ? fallbackMetrics.filter(k => !isPrestigeHiddenKpi(k.id) && !isPrestigeHiddenKpi(k.title))
       : fallbackMetrics;
-  }, [dashboardData, selectedChannel, platform, selectedCategory, selectedLocation, timeStart, timeEnd, isPrestige]);
+  }, [dashboardData, selectedChannel, platform, selectedCategory, selectedLocation, timeStart, timeEnd, isPrestige, isPidilite]);
 
   const FORMAT_ROWS = useMemo(() => {
     if (categoryOverview?.length > 0) {
@@ -1032,6 +1034,7 @@ export default function WatchTower() {
                 categoryPlatform={categoryPlatform}
                 setCategoryPlatform={setCategoryPlatform}
                 hasRestrictedPlatforms={hasRestrictedPlatforms}
+                isPidilite={isPidilite}
               />
             </Box>
           )}
@@ -1082,7 +1085,7 @@ export default function WatchTower() {
   );
 }
 
-const FormatPerformanceStudio = ({ rows, loading, openHelpWithMenu, pdpPlatforms, categoryPlatform, setCategoryPlatform, hasRestrictedPlatforms }) => {
+const FormatPerformanceStudio = ({ rows, loading, openHelpWithMenu, pdpPlatforms, categoryPlatform, setCategoryPlatform, hasRestrictedPlatforms, isPidilite = false }) => {
   const [activeName, setActiveName] = useState(rows[0]?.name);
   const [compareName, setCompareName] = useState(null);
 
@@ -1114,9 +1117,12 @@ const FormatPerformanceStudio = ({ rows, loading, openHelpWithMenu, pdpPlatforms
   const visibleItems = rows.slice(0, visibleCount);
   const total = rows.length;
 
-  const formatCurrencyShort = (val) => {
+  const formatCurrencyShort = (val, { allowLacs = false } = {}) => {
     if (val === null || !Number.isFinite(val)) return "N/A";
     if (val === 0) return "0";
+    if (allowLacs && isPidilite) {
+      return formatCurrencyInLacs(val, { prefix: '' });
+    }
     const absVal = Math.abs(val);
     if (absVal >= 10000000) return `${(val / 10000000).toFixed(2)} Cr`;
     if (absVal >= 100000) return `${(val / 100000).toFixed(2)} Lac`;
@@ -1161,7 +1167,7 @@ const FormatPerformanceStudio = ({ rows, loading, openHelpWithMenu, pdpPlatforms
       activeValue: active.offtakes,
       compareValue: compare?.offtakes ?? null,
       max: categoryTotals.offtakes > 0 ? categoryTotals.offtakes : (active.offtakes || 1),
-      format: (v) => `₹${formatCurrencyShort(v)}`,
+      format: (v) => `₹${formatCurrencyShort(v, { allowLacs: true })}`,
     },
     {
       key: "spend",
@@ -1169,7 +1175,7 @@ const FormatPerformanceStudio = ({ rows, loading, openHelpWithMenu, pdpPlatforms
       activeValue: active.spend,
       compareValue: compare?.spend ?? null,
       max: categoryTotals.spend > 0 ? categoryTotals.spend : (active.spend || 1),
-      format: (v) => `₹${formatCurrencyShort(v)}`,
+      format: (v) => `₹${formatCurrencyShort(v, { allowLacs: true })}`,
     },
     {
       key: "roas",
@@ -1185,7 +1191,7 @@ const FormatPerformanceStudio = ({ rows, loading, openHelpWithMenu, pdpPlatforms
       activeValue: active.inorgSalesPct,
       compareValue: compare?.inorgSalesPct ?? null,
       max: categoryTotals.inorgSalesPct > 0 ? categoryTotals.inorgSalesPct : (active.inorgSalesPct || 1),
-      format: (v) => `₹${formatCurrencyShort(v)}`,
+      format: (v) => `₹${formatCurrencyShort(v, { allowLacs: true })}`,
     },
     {
       key: "conversionPct",
@@ -1342,7 +1348,7 @@ const FormatPerformanceStudio = ({ rows, loading, openHelpWithMenu, pdpPlatforms
                           fontSize: "0.75rem",
                         }}
                       >
-                        Offtakes ₹{formatCurrencyShort(f.offtakes)} · ROAS {Number.isFinite(f.roas) ? `${f.roas.toFixed(1)}x` : "N/A"}
+                        Offtakes ₹{formatCurrencyShort(f.offtakes, { allowLacs: true })} · ROAS {Number.isFinite(f.roas) ? `${f.roas.toFixed(1)}x` : "N/A"}
                       </div>
 
                     </div>
@@ -1406,7 +1412,7 @@ const FormatPerformanceStudio = ({ rows, loading, openHelpWithMenu, pdpPlatforms
                 <div className="flex flex-col items-end gap-1 text-right">
                   <div className="text-[10px] text-slate-500">Offtakes</div>
                   <div className="text-base font-semibold">
-                    ₹{formatCurrencyShort(active.offtakes)}
+                    ₹{formatCurrencyShort(active.offtakes, { allowLacs: true })}
                   </div>
                   <div className="mt-1 text-[10px] text-slate-500">
                     Market share

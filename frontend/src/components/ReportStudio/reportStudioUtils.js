@@ -1,5 +1,6 @@
 import dayjs from "dayjs";
 import { formatKpiValue } from "../../utils/formatters";
+import { isPidiliteAccount, formatCurrencyInLacs } from "../../utils/tenantConfig";
 import { FIELD_GROUPS, FIELDS_BY_KEY, SOURCES_BY_ID, UNIT_SUFFIX } from "./reportStudioConfig";
 
 /** Source ids a field can be read from. */
@@ -56,8 +57,14 @@ export const columnLetter = (index) => {
 
 const UNIT_FORMAT_KEY = { currency: "spend", percent: "share", ratio: "roas" };
 
+const isPidiliteLacsField = (fieldKey) => {
+    const key = String(fieldKey || "").toLowerCase();
+    return key.includes("offtake") || key.includes("sales") || key.includes("psl");
+};
+
 /**
  * Preview formatting follows the app's KPI conventions (₹ K/Lacs/Cr, %, x).
+ * For Pidilite DB, Sales / Offtakes / PSL currency fields stay in Lacs.
  * Fields the tenant's data can't supply read NA.
  */
 export const formatCellValue = (field, value) => {
@@ -67,6 +74,9 @@ export const formatCellValue = (field, value) => {
     if (field.group !== FIELD_GROUPS.KPI) return String(value);
     if (field.unit === "number") {
         return Math.abs(value) >= 1000 ? formatKpiValue(value, "count") : String(Math.round(value));
+    }
+    if (field.unit === "currency" && isPidiliteAccount() && isPidiliteLacsField(field.key)) {
+        return formatCurrencyInLacs(value, { prefix: "₹" });
     }
     return formatKpiValue(value, UNIT_FORMAT_KEY[field.unit]);
 };
