@@ -9923,9 +9923,29 @@ const getKpiTrends = async (filters) => {
         return conds;
     };
 
-    // Numerator conditions - use flag=0 for our brands
+    // Numerator conditions - filter by selected brand (or dimension='brand'), else flag=1 for our brands
+    const kwCols = await getTableColumns('rb_kw_olap');
+    const kwBrandCol = columnExists(kwCols, 'brand_name_th')
+        ? resolveColumn(kwCols, 'brand_name_th')
+        : (columnExists(kwCols, 'brand') ? resolveColumn(kwCols, 'brand') : 'brand_name_th');
+    const validSosBrands = (brandArr || []).filter(b => b && b !== 'All');
+    const hasSosBrandArrFilter = validSosBrands.length > 0;
+    const hasSosDimBrandFilter = Boolean(dimension && dimension.toLowerCase() === 'brand' && dimensionValue && dimensionValue !== 'All');
+
     const sosNumConds = buildSosConds();
-    sosNumConds.push(`toString(flag) = '1'`);
+    if (hasSosBrandArrFilter || hasSosDimBrandFilter) {
+        if (hasSosBrandArrFilter) {
+            const brandIn = validSosBrands
+                .map(b => `'${escapeStr(String(b).toLowerCase().trim())}'`)
+                .join(', ');
+            sosNumConds.push(`lower(trim(BOTH '\t\n ' FROM ${kwBrandCol})) IN (${brandIn})`);
+        }
+        if (hasSosDimBrandFilter) {
+            sosNumConds.push(`lower(trim(BOTH '\t\n ' FROM ${kwBrandCol})) = '${escapeStr(String(dimensionValue).toLowerCase().trim())}'`);
+        }
+    } else {
+        sosNumConds.push(`toString(flag) = '1'`);
+    }
     if (hasSkuNameFilter) {
         sosNumConds.push(`(${skuArrArr.map(s => `lower(keyword_search_product) LIKE '%${escapeStr(s.toLowerCase())}%'`).join(' OR ')})`);
     } else if (hasSkuCodeFilter) {
