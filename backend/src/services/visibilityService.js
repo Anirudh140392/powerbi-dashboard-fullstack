@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl } from './pricingAnalysisService.js';
 import { getTier1Cities } from './availabilityService.js';
 
@@ -13,6 +14,52 @@ function cityTierKey(city) {
 }
 
 const escapeCH = (str) => str ? str.replace(/'/g, "''") : '';
+
+const normalizeDateStr = (val) => {
+    if (!val || typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+};
+
+/**
+ * Build a ClickHouse date-range predicate for rb_kw_olap.DATE when startDate/endDate are provided.
+ */
+const buildKwDateCondition = (startDate, endDate, column = 'DATE') => {
+    const start = normalizeDateStr(startDate);
+    const end = normalizeDateStr(endDate);
+    if (start && end) return `${column} BETWEEN '${start}' AND '${end}'`;
+    if (start) return `${column} >= '${start}'`;
+    if (end) return `${column} <= '${end}'`;
+    return '1=1';
+};
+
+/**
+ * Resolve date predicate for rb_kw_olap using explicit startDate/endDate or preset period ('1M','3M','6M','1Y').
+ */
+const resolveKwDateCondition = async ({ startDate = null, endDate = null, period = null, maxAllowedDate = null } = {}, column = 'DATE') => {
+    const explicit = buildKwDateCondition(startDate, endDate, column);
+    if (explicit !== '1=1') return explicit;
+
+    const p = period ? String(period).trim() : '';
+    const periodToDays = { '1M': 30, '3M': 90, '6M': 180, '1Y': 365 };
+    const days = periodToDays[p];
+    if (!days) return '1=1';
+
+    try {
+        const maxDateRes = await queryClickHouse(`SELECT MAX(DATE) as maxDate FROM rb_kw_olap WHERE DATE IS NOT NULL`);
+        const rawMax = maxDateRes[0]?.maxDate;
+        let latest = (rawMax && rawMax !== '0000-00-00' && rawMax !== '1970-01-01') ? dayjs(rawMax) : dayjs();
+        if (maxAllowedDate && latest.isAfter(dayjs(maxAllowedDate))) {
+            latest = dayjs(maxAllowedDate);
+        }
+        const fromStr = latest.subtract(days, 'day').format('YYYY-MM-DD');
+        const toStr = latest.format('YYYY-MM-DD');
+        return `${column} BETWEEN '${fromStr}' AND '${toStr}'`;
+    } catch (err) {
+        console.warn('[VisibilityService] resolveKwDateCondition fallback failed:', err.message);
+        return '1=1';
+    }
+};
 const EXCLUDED_PLATFORMS = ['BigBasket', 'Amazon', 'Flipkart'];
 
 export const isAllValue = (val) => {
@@ -608,16 +655,8 @@ async function getVisibilityOverviewData(filters = {}) {
             }
         }
 
-        // Previous period: use compare dates if provided, else shift back by duration
-        const durationDays = endDate.diff(startDate, 'day') + 1;
-        let prevStart, prevEnd;
-        if (filters.compareStartDate && filters.compareEndDate) {
-            prevStart = dayjs(filters.compareStartDate);
-            prevEnd = dayjs(filters.compareEndDate);
-        } else {
-            prevStart = startDate.subtract(durationDays, 'day');
-            prevEnd = startDate.subtract(1, 'day');
-        }
+        // Previous period: use compare dates if provided, else exact same dates of previous month
+        const { prevStart, prevEnd } = getComparisonPeriodRange(filters, startDate, endDate);
 
         const dateRanges = {
             current: {
@@ -1080,15 +1119,9 @@ class VisibilityService {
             // Fetch previous period dates
             const start = dayjs(startDate);
             const end = dayjs(endDate);
-            const duration = end.diff(start, 'day') + 1;
-            let prevStart, prevEnd;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStart = filters.compareStartDate;
-                prevEnd = filters.compareEndDate;
-            } else {
-                prevStart = start.subtract(duration, 'day').format('YYYY-MM-DD');
-                prevEnd = start.subtract(1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _pStart, prevEnd: _pEnd } = getComparisonPeriodRange(filters, start, end);
+            const prevStart = _pStart.format('YYYY-MM-DD');
+            const prevEnd = _pEnd.format('YYYY-MM-DD');
 
             // Query builder helper for current/prev/sparkline
             const getMatrixQueries = async (dimColumn, dimAlias, filtersToExclude = []) => {
@@ -1631,16 +1664,9 @@ class VisibilityService {
                 let startDate = filters.startDate ? dayjs(filters.startDate).format('YYYY-MM-DD') : maxDate;
                 let endDate = filters.endDate ? dayjs(filters.endDate).format('YYYY-MM-DD') : (filters.maxAllowedDate && dayjs(maxDate).isAfter(dayjs(filters.maxAllowedDate)) ? filters.maxAllowedDate : maxDate);
 
-                const start = dayjs(startDate);
-                const end = dayjs(endDate);
-                const durationDays = end.diff(start, 'day') + 1;
-                let prevStart = start.subtract(durationDays, 'day').format('YYYY-MM-DD');
-                let prevEnd = start.subtract(1, 'day').format('YYYY-MM-DD');
-
-                if (filters.compareStartDate && filters.compareEndDate) {
-                    prevStart = dayjs(filters.compareStartDate).format('YYYY-MM-DD');
-                    prevEnd = dayjs(filters.compareEndDate).format('YYYY-MM-DD');
-                }
+                const { prevStart: _pStart, prevEnd: _pEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+                const prevStart = _pStart.format('YYYY-MM-DD');
+                const prevEnd = _pEnd.format('YYYY-MM-DD');
 
                 let rankCondition = '';
                 if (filters.rank && filters.rank !== 'All') {
@@ -2011,13 +2037,9 @@ class VisibilityService {
 
                 const currStart = start.format('YYYY-MM-DD');
                 const currEnd = end.format('YYYY-MM-DD');
-                let prevStartStr = start.subtract(duration, 'day').format('YYYY-MM-DD');
-                let prevEndStr = start.subtract(1, 'day').format('YYYY-MM-DD');
-
-                if (filters.compareStartDate && filters.compareEndDate) {
-                    prevStartStr = dayjs(filters.compareStartDate).format('YYYY-MM-DD');
-                    prevEndStr = dayjs(filters.compareEndDate).format('YYYY-MM-DD');
-                }
+                const { prevStart: _pStartStr, prevEnd: _pEndStr } = getComparisonPeriodRange(filters, currStart, currEnd);
+                const prevStartStr = _pStartStr.format('YYYY-MM-DD');
+                const prevEndStr = _pEndStr.format('YYYY-MM-DD');
 
                 let rankCondition = '';
                 if (filters.rank && filters.rank !== 'All') {
@@ -2134,27 +2156,17 @@ class VisibilityService {
      * @param {Object} params - { filterType, platform, format, city }
      * @returns {Object} { options: [...] }
      */
-    async getVisibilityFilterOptions({ filterType, platform, format, city, brand, keywordType, keyword, sku, ownBrandsOnly, channel }) {
-        console.log(`[VisibilityService] getVisibilityFilterOptions called: type=${filterType}`);
+    async getVisibilityFilterOptions({ filterType, platform, format, city, brand, keywordType, keyword, sku, ownBrandsOnly, channel, startDate, endDate, period, maxAllowedDate }) {
+        console.log(`[VisibilityService] getVisibilityFilterOptions called: type=${filterType}, period=${period}, startDate=${startDate}, endDate=${endDate}`);
         try {
-            console.log(`[VisibilityService] getVisibilityFilterOptions called: type=${filterType}`);
-
-            // Shared conditions for cascading filters
-            const platformFilter = platform || null;
-            const formatFilter = format || null;
-            const cityFilter = city || null;
-
-            const platformCondition = buildCHCondition(platformFilter, 'platform_name');
-            const formatCondition = buildCHCondition(formatFilter, 'keyword_category');
-            const cityCondition = buildCHCondition(cityFilter, 'location_name');
-            const brandCondition = buildCHCondition(brand || null, 'brand');
+            const dateCondition = await resolveKwDateCondition({ startDate, endDate, period, maxAllowedDate });
 
             // CHANNELS: from rca_sku_dim filtered by platforms in rb_kw_olap
             if (filterType === 'channels' || filterType === 'channel') {
                 const results = await queryClickHouse(`
                         SELECT DISTINCT channel 
                         FROM rca_sku_dim 
-                        WHERE platform IN (SELECT DISTINCT platform_name FROM rb_kw_olap)
+                        WHERE platform IN (SELECT DISTINCT platform_name FROM rb_kw_olap WHERE ${dateCondition})
                         AND channel IS NOT NULL AND channel != '' 
                         ORDER BY channel
                     `);
@@ -2166,6 +2178,7 @@ class VisibilityService {
             if (filterType === 'platforms') {
                 let platformWhere = "WHERE platform_name IS NOT NULL AND platform_name != ''";
                 const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
+                platformWhere += ` AND ${dateCondition}`;
                 platformWhere += ` AND ${channelCondition}`;
                 platformWhere += ` AND ${buildCHCondition(format, 'keyword_category', { isCategory: true })}`;
                 platformWhere += ` AND ${buildCHCondition(city, 'location_name')}`;
@@ -2235,6 +2248,7 @@ class VisibilityService {
             if (filterType === 'formats' || filterType === 'categories') {
                 let formatWhere = "WHERE keyword_category IS NOT NULL AND keyword_category != ''";
                 const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
+                formatWhere += ` AND ${dateCondition}`;
                 formatWhere += ` AND ${channelCondition}`;
                 formatWhere += ` AND ${buildCHCondition(platform, 'platform_name')}`;
                 formatWhere += ` AND ${buildCHCondition(city, 'location_name')}`;
@@ -2257,6 +2271,7 @@ class VisibilityService {
             if (filterType === 'brands') {
                 let brandWhere = "WHERE brand IS NOT NULL AND brand != ''";
                 const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
+                brandWhere += ` AND ${dateCondition}`;
                 brandWhere += ` AND ${channelCondition}`;
                 brandWhere += ` AND ${buildCHCondition(platform, 'platform_name')}`;
                 brandWhere += ` AND ${buildCHCondition(city, 'location_name')}`;
@@ -2281,6 +2296,7 @@ class VisibilityService {
             if (filterType === 'skus') {
                 let skuWhere = "WHERE keyword_search_product IS NOT NULL AND keyword_search_product != ''";
                 const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
+                skuWhere += ` AND ${dateCondition}`;
                 skuWhere += ` AND ${channelCondition}`;
                 skuWhere += ` AND ${buildCHCondition(platform, 'platform_name')}`;
                 skuWhere += ` AND ${buildCHCondition(city, 'location_name')}`;
@@ -2304,6 +2320,7 @@ class VisibilityService {
             if (filterType === 'cities') {
                 let cityWhere = "WHERE location_name IS NOT NULL AND location_name != ''";
                 const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
+                cityWhere += ` AND ${dateCondition}`;
                 cityWhere += ` AND ${channelCondition}`;
                 cityWhere += ` AND ${buildCHCondition(platform, 'platform_name')}`;
                 cityWhere += ` AND ${buildCHCondition(format, 'keyword_category', { isCategory: true })}`;
@@ -2333,32 +2350,10 @@ class VisibilityService {
                 return { options: results.map(r => r.metroFlag).filter(Boolean) };
             }
 
-            // KEYWORD TYPES: from rb_kw_olap.keyword_type
-            if (filterType === 'keywordTypes') {
-                let typeWhere = "WHERE keyword_type IS NOT NULL AND keyword_type != ''";
-                const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
-                typeWhere += ` AND ${channelCondition}`;
-                typeWhere += ` AND ${buildCHCondition(platform, 'platform_name')}`;
-                typeWhere += ` AND ${buildCHCondition(city, 'location_name')}`;
-                typeWhere += ` AND ${buildCHCondition(keyword, 'keyword')}`;
-                typeWhere += ` AND ${buildCHCondition(sku, 'keyword_search_product', { noSplit: true })}`;
-                typeWhere += ` AND ${buildCHCondition(format, 'keyword_category', { isCategory: true })}`;
-                typeWhere += ` AND ${buildCHCondition(brand, 'brand', { isBrand: true })}`;
-                if (ownBrandsOnly) typeWhere += ` AND flag = 1`;
-
-                const results = await queryClickHouse(`
-                        SELECT DISTINCT keyword_type
-                        FROM rb_kw_olap
-                        ${typeWhere}
-                        ORDER BY keyword_type
-                    `);
-                const options = results.map(r => r.keyword_type).filter(Boolean);
-                return { options };
-            }
-
             if (filterType === 'productName' || filterType === 'keywords') {
                 let keywordWhere = "WHERE keyword IS NOT NULL AND keyword != ''";
                 const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
+                keywordWhere += ` AND ${dateCondition}`;
                 keywordWhere += ` AND ${channelCondition}`;
                 keywordWhere += ` AND ${buildCHCondition(platform, 'platform_name')}`;
                 keywordWhere += ` AND ${buildCHCondition(city, 'location_name')}`;
@@ -2382,21 +2377,23 @@ class VisibilityService {
             if (filterType === 'keywordTypes' || filterType === 'keywordType') {
                 let typeWhere = "WHERE keyword_type IS NOT NULL AND keyword_type != ''";
                 const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
+                typeWhere += ` AND ${dateCondition}`;
                 typeWhere += ` AND ${channelCondition}`;
                 typeWhere += ` AND ${buildCHCondition(platform, 'platform_name')}`;
-                typeWhere += ` AND ${buildCHCondition(format, 'keyword_category', { isCategory: true })}`;
                 typeWhere += ` AND ${buildCHCondition(city, 'location_name')}`;
-                typeWhere += ` AND ${buildCHCondition(brand, 'brand', { isBrand: true })}`;
                 typeWhere += ` AND ${buildCHCondition(keyword, 'keyword')}`;
                 typeWhere += ` AND ${buildCHCondition(sku, 'keyword_search_product', { noSplit: true })}`;
+                typeWhere += ` AND ${buildCHCondition(format, 'keyword_category', { isCategory: true })}`;
+                typeWhere += ` AND ${buildCHCondition(brand, 'brand', { isBrand: true })}`;
+                if (ownBrandsOnly && filterType === 'keywordTypes') typeWhere += ` AND flag = 1`;
 
                 const results = await queryClickHouse(`
-                        SELECT DISTINCT keyword_type as type
+                        SELECT DISTINCT keyword_type
                         FROM rb_kw_olap
                         ${typeWhere}
-                        ORDER BY type
+                        ORDER BY keyword_type
                     `);
-                const options = results.map(r => r.type).filter(Boolean);
+                const options = results.map(r => r.keyword_type).filter(Boolean);
                 return { options };
             }
 
@@ -2476,17 +2473,26 @@ class VisibilityService {
         }, CACHE_TTL.ONE_HOUR);
     }
 
-    async getMaxPosition() {
-        console.log('[VisibilityService] getMaxPosition (ClickHouse) called');
+    async getMaxPosition(filters = {}) {
+        const { startDate = null, endDate = null, period = null, maxAllowedDate = null, platform = 'All', channel = 'All' } = filters || {};
+        console.log('[VisibilityService] getMaxPosition (ClickHouse) called', { startDate, endDate, period, platform, channel });
         const dbName = getCurrentDbName();
-        const cacheKey = `visibility_max_position_db_${dbName}`;
+        const cacheKey = generateCacheKey(`visibility_max_position_db_${dbName}`, { startDate, endDate, period, maxAllowedDate, platform, channel });
 
         return await getCachedOrCompute(cacheKey, async () => {
             try {
+                const conds = [`POSITION IS NOT NULL`, `toInt32(POSITION) > 0`];
+                const dateCondition = await resolveKwDateCondition({ startDate, endDate, period, maxAllowedDate });
+                if (dateCondition !== '1=1') conds.push(dateCondition);
+                const channelCondition = await buildChannelCondition(channel, 'platform_name', platform);
+                if (channelCondition !== '1=1') conds.push(channelCondition);
+                const platformCondition = buildCHCondition(platform, 'platform_name');
+                if (platformCondition !== '1=1') conds.push(platformCondition);
+
                 const results = await queryClickHouse(`
                     SELECT MAX(toInt32(POSITION)) as maxPos
                     FROM rb_kw_olap
-                    WHERE POSITION IS NOT NULL AND toInt32(POSITION) > 0
+                    WHERE ${conds.join(' AND ')}
                 `);
                 const maxPos = Number(results[0]?.maxPos) || 0;
                 console.log('[VisibilityService] Found max position (ClickHouse):', maxPos);
@@ -2754,8 +2760,6 @@ class VisibilityService {
 
             const currentEnd = latestDate;
             const currentStart = currentEnd.subtract(days, 'day');
-            let prevEnd = currentStart.subtract(1, 'day');
-            let prevStart = prevEnd.subtract(days, 'day');
 
             let dateFrom = currentStart.format('YYYY-MM-DD');
             let dateTo = currentEnd.format('YYYY-MM-DD');
@@ -2764,18 +2768,11 @@ class VisibilityService {
             if (filters.startDate && filters.endDate) {
                 dateFrom = dayjs(filters.startDate).format('YYYY-MM-DD');
                 dateTo = dayjs(filters.endDate).format('YYYY-MM-DD');
-                const diffDays = dayjs(dateTo).diff(dayjs(dateFrom), 'day') + 1;
-                prevEnd = dayjs(dateFrom).subtract(1, 'day');
-                prevStart = prevEnd.subtract(diffDays - 1, 'day');
             }
 
-            let prevDateFrom = prevStart.format('YYYY-MM-DD');
-            let prevDateTo = prevEnd.format('YYYY-MM-DD');
-
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevDateFrom = dayjs(filters.compareStartDate).format('YYYY-MM-DD');
-                prevDateTo = dayjs(filters.compareEndDate).format('YYYY-MM-DD');
-            }
+            const { prevStart: _prevS, prevEnd: _prevE } = getComparisonPeriodRange(filters, dateFrom, dateTo);
+            const prevDateFrom = _prevS.format('YYYY-MM-DD');
+            const prevDateTo = _prevE.format('YYYY-MM-DD');
 
             // Build conditions
             const platform = filters.platform || null;
@@ -3382,9 +3379,12 @@ class VisibilityService {
     /**
      * Get dynamic categories specifically for Visibility Analysis using keyword_category
      */
-    async getVisibilityCategories(platform) {
+    async getVisibilityCategories(platform, startDate = null, endDate = null, period = null, maxAllowedDate = null) {
         try {
             let conds = [`keyword_category IS NOT NULL`, `keyword_category != ''`];
+            const dateCondition = await resolveKwDateCondition({ startDate, endDate, period, maxAllowedDate });
+            if (dateCondition !== '1=1') conds.push(dateCondition);
+
             const platformCond = buildCHCondition(platform, 'platform_name');
             if (platformCond !== '1=1') {
                 conds.push(platformCond);
@@ -3408,9 +3408,11 @@ class VisibilityService {
     /**
      * Get dynamic keywords specifically for Visibility Analysis
      */
-    async getVisibilityKeywords(platform, category, brand, ownBrandsOnly = false) {
+    async getVisibilityKeywords(platform, category, brand, ownBrandsOnly = false, startDate = null, endDate = null, period = null, maxAllowedDate = null) {
         try {
             let conds = [`keyword IS NOT NULL`, `keyword != ''`];
+            const dateCondition = await resolveKwDateCondition({ startDate, endDate, period, maxAllowedDate });
+            if (dateCondition !== '1=1') conds.push(dateCondition);
 
             const platformCond = buildCHCondition(platform, 'platform_name');
             if (platformCond !== '1=1') conds.push(platformCond);
@@ -3445,9 +3447,11 @@ class VisibilityService {
      * Get dynamic keyword types specifically for Visibility Analysis
      * Fetches distinct keyword_type values from rb_kw_olap table
      */
-    async getVisibilityKeywordTypes(platform) {
+    async getVisibilityKeywordTypes(platform, startDate = null, endDate = null, period = null, maxAllowedDate = null) {
         try {
             let conds = [`keyword_type IS NOT NULL`, `keyword_type != ''`];
+            const dateCondition = await resolveKwDateCondition({ startDate, endDate, period, maxAllowedDate });
+            if (dateCondition !== '1=1') conds.push(dateCondition);
 
             if (platform && platform !== 'All') {
                 const platformArr = Array.isArray(platform) ? platform : platform.split(',').map(p => p.trim()).filter(Boolean);
@@ -3735,16 +3739,10 @@ class VisibilityService {
                 startDate = startDate || maxDate;
             }
 
-            // Compute previous period: use compare dates if provided, else shift back
-            const durationDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-            let prevEnd, prevStart;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStart = filters.compareStartDate;
-                prevEnd = filters.compareEndDate;
-            } else {
-                prevEnd = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                prevStart = dayjs(startDate).subtract(durationDays, 'day').format('YYYY-MM-DD');
-            }
+            // Compute previous period: use compare dates if provided, else exact same dates of previous month
+            const { prevStart: _pS, prevEnd: _pE } = getComparisonPeriodRange(filters, startDate, endDate);
+            const prevStart = _pS.format('YYYY-MM-DD');
+            const prevEnd = _pE.format('YYYY-MM-DD');
 
             // Build filter conditions — same helpers as calculateAllSOS
             const platformCond = buildCHCondition(platform, 'platform_name');
@@ -5078,14 +5076,9 @@ class VisibilityService {
             const dateTo = endDate ? dayjs(endDate).format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD');
 
             // Calculate previous period
-            const diffDays = dayjs(dateTo).diff(dayjs(dateFrom), 'day') + 1;
-            let prevEnd = dayjs(dateFrom).subtract(1, 'day').format('YYYY-MM-DD');
-            let prevStart = dayjs(prevEnd).subtract(diffDays - 1, 'day').format('YYYY-MM-DD');
-
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStart = dayjs(filters.compareStartDate).format('YYYY-MM-DD');
-                prevEnd = dayjs(filters.compareEndDate).format('YYYY-MM-DD');
-            }
+            const { prevStart: _pS, prevEnd: _pE } = getComparisonPeriodRange(filters, dateFrom, dateTo);
+            const prevStart = _pS.format('YYYY-MM-DD');
+            const prevEnd = _pE.format('YYYY-MM-DD');
 
             // Standard conditions to match getSearchTermsPerformance
             const platformCondition = buildCHCondition(platform, 'platform_name');

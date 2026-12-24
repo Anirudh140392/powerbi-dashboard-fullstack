@@ -4,6 +4,7 @@ import { queryClickHouse, getCurrentDbName, calculateConversion } from '../confi
 import dayjs from 'dayjs';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
 import { normalizeFilterArray } from './marketShareHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 
 // Helper to escape strings for ClickHouse
 const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -169,15 +170,7 @@ export const getEcomRcaData = async (filters = {}) => {
         const endStr = endDate.format('YYYY-MM-DD');
 
         // Previous period
-        let prevStartDate, prevEndDate;
-        if (filters.compareStartDate && filters.compareEndDate) {
-            prevStartDate = dayjs(filters.compareStartDate);
-            prevEndDate = dayjs(filters.compareEndDate);
-        } else {
-            const diff = endDate.diff(startDate, 'day') + 1;
-            prevEndDate = startDate.subtract(1, 'day');
-            prevStartDate = prevEndDate.subtract(diff - 1, 'day');
-        }
+        const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
         const prevStartStr = prevStartDate.format('YYYY-MM-DD');
         const prevEndStr = prevEndDate.format('YYYY-MM-DD');
 

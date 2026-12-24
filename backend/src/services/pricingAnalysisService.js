@@ -2,6 +2,7 @@ import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 
 
 // Helper to escape string for SQL
@@ -296,16 +297,9 @@ async function getEcpComparison(filters = {}) {
             const startDate = filters.startDate || dayjs().subtract(15, 'days').format('YYYY-MM-DD');
 
             // Comparison period (previous date range)
-            let compareStartDate, compareEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                compareStartDate = filters.compareStartDate;
-                compareEndDate = filters.compareEndDate;
-            } else {
-                // Auto-calculate previous period of same length
-                const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-                compareEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                compareStartDate = dayjs(compareEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _cStart, prevEnd: _cEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+            const compareStartDate = _cStart.format('YYYY-MM-DD');
+            const compareEndDate = _cEnd.format('YYYY-MM-DD');
 
             const platform = filters.platform || null;
             const location = filters.location || null;
@@ -601,15 +595,9 @@ async function getPricingKpis(filters = {}) {
             const startDate = filters.startDate || dayjs().startOf('month').format('YYYY-MM-DD');
 
             // Comparison period (previous date range)
-            let compareStartDate, compareEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                compareStartDate = filters.compareStartDate;
-                compareEndDate = filters.compareEndDate;
-            } else {
-                const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-                compareEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                compareStartDate = dayjs(compareEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _cStart, prevEnd: _cEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+            const compareStartDate = _cStart.format('YYYY-MM-DD');
+            const compareEndDate = _cEnd.format('YYYY-MM-DD');
 
             const platform = filters.platform || null;
             const location = filters.location || null;
@@ -887,15 +875,9 @@ async function getPricingInsights(filters = {}) {
             const startDate = filters.startDate || dayjs().subtract(15, 'days').format('YYYY-MM-DD');
 
             // Comparison period (previous date range)
-            let compareStartDate, compareEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                compareStartDate = filters.compareStartDate;
-                compareEndDate = filters.compareEndDate;
-            } else {
-                const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-                compareEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                compareStartDate = dayjs(compareEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _cStart, prevEnd: _cEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+            const compareStartDate = _cStart.format('YYYY-MM-DD');
+            const compareEndDate = _cEnd.format('YYYY-MM-DD');
 
             const platform = filters.platform || null;
             const location = filters.location || null;
@@ -955,6 +937,9 @@ async function getPricingInsights(filters = {}) {
                 p.${f.platform} AS Platform,
                 (SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS discount_curr,
                 AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}'
+                    THEN ${f.wSellingPrice}
+                    ELSE NULL END) AS sp_curr,
+                AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}'
                     THEN ${f.wListingPercent}
                     ELSE NULL END) AS listing_curr,
                 (SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' THEN ${f.wNenoOsa} ELSE 0 END) / 
@@ -963,23 +948,34 @@ async function getPricingInsights(filters = {}) {
                 -- Offtakes calculation: SUM(Sales)
                 SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' THEN ${f.wSales} ELSE 0 END) AS offtakes_curr,
                 
-                (SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS discount_prev
+                (SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS discount_prev,
+                AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}'
+                    THEN ${f.wSellingPrice}
+                    ELSE NULL END) AS sp_prev
             FROM ${src.table} p
             WHERE p.${f.date} BETWEEN '${compareStartDate}' AND '${endDate}'
               AND ${whereClause}
             GROUP BY p.${f.brand}, p.${f.product}, Category, p.${f.compFlag}, Platform
-            HAVING discount_curr IS NOT NULL AND discount_prev IS NOT NULL
+            HAVING sp_curr IS NOT NULL AND sp_prev IS NOT NULL AND discount_curr IS NOT NULL AND discount_prev IS NOT NULL
             `;
+
+            const computePricingDeltas = (row) => {
+                const dc = parseFloat(row.discount_curr) || 0;
+                const dp = parseFloat(row.discount_prev) || 0;
+                const spCurr = parseFloat(row.sp_curr) || 0;
+                const spPrev = parseFloat(row.sp_prev) || 0;
+                const discountChange = dc - dp; // positive = discount increased, negative = discount decreased
+                const priceChangePct = (spPrev > 0 && spCurr > 0)
+                    ? ((spCurr - spPrev) / spPrev) * 100
+                    : -discountChange;
+                return { dc, discountChange, priceChangePct };
+            };
 
             console.log('[PricingAnalysisService] Executing Insights query...');
             const results = await queryClickHouse(query);
 
             const processed = (results || []).map(r => {
-                const dc = parseFloat(r.discount_curr) || 0;
-                const dp = parseFloat(r.discount_prev) || 0;
-                // delta represents PRICE change: positive = price went up, negative = price went down
-                // When discount increases (dc > dp), price drops → delta is negative
-                const delta = dp - dc;
+                const { dc, discountChange, priceChangePct } = computePricingDeltas(r);
                 return {
                     brand: r.Brand,
                     title: r.Product,
@@ -987,18 +983,19 @@ async function getPricingInsights(filters = {}) {
                     platform: r.Platform,
                     isMySku: parseInt(r.Comp_flag) === 0,
                     discount: dc,
-                    delta: parseFloat(delta.toFixed(2)),
+                    delta: parseFloat(priceChangePct.toFixed(2)),
+                    discountDelta: parseFloat((-discountChange).toFixed(2)),
                     listing: parseFloat(parseFloat(r.listing_curr || 0).toFixed(1)),
                     osa: parseFloat(parseFloat(r.osa_curr || 0).toFixed(1)),
                     offtakes: parseFloat(parseFloat(r.offtakes_curr || 0).toFixed(0))
                 };
-            }).filter(r => Math.abs(r.delta) >= 0.1); // Only significant changes
+            }).filter(r => Math.abs(r.delta) >= 0.1); // Only significant Selling Price changes
 
-            // Sort by absolute delta
+            // Sort by absolute Selling Price % change
             processed.sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
 
-            // Price Drop = delta < 0 (price decreased / discount increased)
-            // Price Hike = delta > 0 (price increased / discount decreased)
+            // Price Drop = delta < 0 (Selling Price dropped)
+            // Price Hike = delta > 0 (Selling Price increased)
             // Limit to top 5 as requested
             const my_skus_drop = processed.filter(r => r.isMySku && r.delta < 0).slice(0, 5);
             const my_skus_hike = processed.filter(r => r.isMySku && r.delta > 0).slice(0, 5);
@@ -1020,6 +1017,9 @@ async function getPricingInsights(filters = {}) {
                         p.${f.location} as city,
                         (SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS discount_curr,
                         AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}'
+                            THEN ${f.wSellingPrice}
+                            ELSE NULL END) AS sp_curr,
+                        AVG(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}'
                             THEN ${f.wListingPercent}
                             ELSE NULL END) AS listing_curr,
                         (SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' THEN ${f.wNenoOsa} ELSE 0 END) / 
@@ -1028,7 +1028,10 @@ async function getPricingInsights(filters = {}) {
                         -- Offtakes calculation: SUM(Sales)
                         SUM(CASE WHEN p.${f.date} BETWEEN '${startDate}' AND '${endDate}' THEN ${f.wSales} ELSE 0 END) AS offtakes_curr,
 
-                        (SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS discount_prev
+                        (SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END) - SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wSellingPrice} ELSE 0 END)) / NULLIF(SUM(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}' AND ${f.wMrp} > 0 THEN ${f.wMrp} ELSE 0 END), 0) * 100 AS discount_prev,
+                        AVG(CASE WHEN p.${f.date} BETWEEN '${compareStartDate}' AND '${compareEndDate}'
+                            THEN ${f.wSellingPrice}
+                            ELSE NULL END) AS sp_prev
                     FROM ${src.table} p
                     WHERE p.${f.date} BETWEEN '${compareStartDate}' AND '${endDate}'
                       AND p.${f.product} IN (${productEscaped})
@@ -1046,16 +1049,15 @@ async function getPricingInsights(filters = {}) {
                     const product = r.product;
                     const platform = r.platform;
                     const key = `${platform}|${product}`;
-                    const dc = parseFloat(r.discount_curr) || 0;
-                    const dp = parseFloat(r.discount_prev) || 0;
-                    const delta = dp - dc; // delta represents price change
+                    const { dc, discountChange, priceChangePct } = computePricingDeltas(r);
 
                     if (!cityDataMap[key]) cityDataMap[key] = [];
 
                     cityDataMap[key].push({
                         name: r.city,
                         discount: parseFloat(dc.toFixed(2)),
-                        change: parseFloat(delta.toFixed(2)),
+                        change: parseFloat(priceChangePct.toFixed(2)),
+                        discountChange: parseFloat(discountChange.toFixed(2)),
                         listing: parseFloat(parseFloat(r.listing_curr || 0).toFixed(1)),
                         osa: parseFloat(parseFloat(r.osa_curr || 0).toFixed(1)),
                         offtakes: parseFloat(parseFloat(r.offtakes_curr || 0).toFixed(0))
@@ -1074,9 +1076,8 @@ async function getPricingInsights(filters = {}) {
                     ...s,
                     id: `${s.brand}_${s.platform}_${label}_${i}`,
                     badge: `${label} ${i + 1}`,
-                    size: "Mixed",
                     cities: cityDataMap[key] ? cityDataMap[key].slice(0, 20) : [
-                        { name: "Global Avg", discount: s.discount, change: s.delta }
+                        { name: "Global Avg", discount: s.discount, change: s.delta, discountChange: parseFloat((-s.discountDelta).toFixed(2)) }
                     ]
                 };
             });
@@ -1168,15 +1169,9 @@ const getDimensionOverview = async (filters = {}) => {
                     (isLocation ? src.cityNormSql : src.prodCatSql);
 
             // Comparison period (previous date range)
-            let compareStartDate, compareEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                compareStartDate = filters.compareStartDate;
-                compareEndDate = filters.compareEndDate;
-            } else {
-                const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-                compareEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                compareStartDate = dayjs(compareEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _cStart, prevEnd: _cEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+            const compareStartDate = _cStart.format('YYYY-MM-DD');
+            const compareEndDate = _cEnd.format('YYYY-MM-DD');
 
             const platform = filters.platform || null;
             const location = filters.location || null;

@@ -17,6 +17,7 @@ import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
 import customParseFormat from 'dayjs/plugin/customParseFormat.js';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl, getPricingSource, normalizeLocations, normalizeChannels, parseMultiSelectFilter, buildInClause } from './pricingAnalysisService.js';
 
 dayjs.extend(isoWeek);
@@ -805,10 +806,20 @@ const scaleMarsMetrics = (row, key) => {
     return row;
 };
 
-const formatCurrency = (value) => {
+const isPidiliteDb = () => {
+    const db = getCurrentDbName();
+    return typeof db === 'string' && db.trim().toLowerCase() === 'pidilite';
+};
+
+const formatCurrency = (value, { forceLacs = false } = {}) => {
     const val = parseFloat(value);
     if (isNaN(val)) return "₹0";
     if (val < 0.01 && val > -0.01) return "₹0";
+    if (forceLacs) {
+        if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
+        if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
+        return `₹${val.toFixed(2)}`;
+    }
     if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
     if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
     if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -1074,7 +1085,9 @@ const generateKpiColumns = ({
     const wtOsaChange = safeChange(wtOsa, prevWtOsa, calcPPChange);
     const listingPercentChange = safeChange(listingPercent, prevListingPercent, calcPPChange);
 
+    const pidiliteMode = isPidiliteDb();
     const fmtCurr = (v) => isNA(v) ? "N/A" : formatCurrency(v);
+    const fmtCurrSalesOrSpend = (v) => isNA(v) ? "N/A" : formatCurrency(v, { forceLacs: pidiliteMode });
     const fmtPct = (v) => isNA(v) ? "N/A" : `${(parseFloat(v) || 0).toFixed(2)}%`;
     const fmtX = (v) => isNA(v) ? "N/A" : `${(parseFloat(v) || 0).toFixed(2)}x`;
     const fmtRs = (v) => isNA(v) ? "N/A" : `₹${(parseFloat(v) || 0).toFixed(2)}`;
@@ -1089,15 +1102,15 @@ const generateKpiColumns = ({
     };
 
     const cols = [
-        { title: "Offtakes", value: fmtCurr(offtake), change: { text: fmtChg(offtakeChange), positive: offtakeChange >= 0 }, meta: { units: `${formatUnits(offtakeUnits)} units`, change: fmtChg(offtakeChange) }, rawVal: offtake },
-        { title: "SP Offtake", value: fmtCurr(spOfftake), change: { text: fmtChg(spOfftakeChange), positive: spOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(spOfftakeChange) }, rawVal: spOfftake },
-        { title: "MRP Offtake", value: fmtCurr(mrpOfftake), change: { text: fmtChg(mrpOfftakeChange), positive: mrpOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(mrpOfftakeChange) }, rawVal: mrpOfftake },
+        { title: "Offtakes", value: fmtCurrSalesOrSpend(offtake), change: { text: fmtChg(offtakeChange), positive: offtakeChange >= 0 }, meta: { units: `${formatUnits(offtakeUnits)} units`, change: fmtChg(offtakeChange) }, rawVal: offtake },
+        { title: "SP Offtake", value: fmtCurrSalesOrSpend(spOfftake), change: { text: fmtChg(spOfftakeChange), positive: spOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(spOfftakeChange) }, rawVal: spOfftake },
+        { title: "MRP Offtake", value: fmtCurrSalesOrSpend(mrpOfftake), change: { text: fmtChg(mrpOfftakeChange), positive: mrpOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(mrpOfftakeChange) }, rawVal: mrpOfftake },
         { title: "Quantity Sold", value: fmtUnits(offtakeUnits), change: { text: fmtChg(quantitySoldChange), positive: quantitySoldChange >= 0 }, meta: { units: "units", change: fmtChg(quantitySoldChange) }, rawVal: offtakeUnits },
         { title: "Category Size", value: fmtCurr(categorySize), change: { text: fmtChg(categorySizeChange), positive: categorySizeChange >= 0 }, meta: { units: "market", change: fmtChg(categorySizeChange) } },
-        { title: "Spend", value: fmtCurr(spend), change: { text: fmtChg(spendChange), positive: spendChange >= 0 }, meta: { units: "spend", change: fmtChg(spendChange) } },
+        { title: "Spend", value: fmtCurrSalesOrSpend(spend), change: { text: fmtChg(spendChange), positive: spendChange >= 0 }, meta: { units: "spend", change: fmtChg(spendChange) } },
         { title: "TACoS", value: fmtPct(computedTacos), change: { text: fmtChg(tacosChange, true), positive: tacosChange <= 0 }, meta: { units: "Spend / Sales", change: fmtChg(tacosChange, true) } },
         { title: "ROAS", value: fmtX(roas), change: { text: fmtChg(roasChange), positive: roasChange >= 0 }, meta: { units: "return", change: fmtChg(roasChange) } },
-        { title: "Inorg Sales", value: fmtCurr(inorgSales), change: { text: fmtChg(inorgSalesChange), positive: inorgSalesChange >= 0 }, meta: { units: `${formatUnits(inorgUnits)} units`, change: fmtChg(inorgSalesChange) } },
+        { title: "Inorg Sales", value: fmtCurrSalesOrSpend(inorgSales), change: { text: fmtChg(inorgSalesChange), positive: inorgSalesChange >= 0 }, meta: { units: `${formatUnits(inorgUnits)} units`, change: fmtChg(inorgSalesChange) } },
         { title: "Conversion", value: fmtPct(conversion), change: { text: fmtChg(conversionChange, true), positive: conversionChange >= 0 }, meta: { units: "Orders / Clicks", change: fmtChg(conversionChange, true) } },
         { title: "OSA", value: fmtPct(availability), change: { text: fmtChg(availabilityChange, true), positive: availabilityChange >= 0 }, meta: { units: "stores", change: fmtChg(availabilityChange, true) } },
         { title: "Wt OSA", value: fmtPct(wtOsa), change: { text: fmtChg(wtOsaChange, true), positive: wtOsaChange >= 0 }, meta: { units: "OSA × Listing %", change: fmtChg(wtOsaChange, true) } },
@@ -1416,8 +1429,10 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         // Get the optimized data source (Materialized View table or raw table)
         const src = await getWatchtowerSource(filters);
 
+        const pidiliteMode = isPidiliteDb();
+
         // Helper for currency formatting
-        const formatCurrency = (value) => {
+        const formatCurrency = (value, { forceLacs = false } = {}) => {
             if (value === null || value === undefined) return "N/A";
             const val = parseFloat(value);
             if (isNaN(val)) return "N/A";
@@ -1425,6 +1440,11 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             // Return "0" for negligible amounts (less than 1 paisa)
             if (val < 0.01 && val > -0.01) return "₹0";
 
+            if (forceLacs) {
+                if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
+                if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
+                return `₹${val.toFixed(2)}`;
+            }
             if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
             if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -2401,7 +2421,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         }
 
         const offtakeChart = mapToWeeks(offtakeData, weekBuckets, 'total_sales');
-        const formattedOfftake = formatCurrency(totalOfftake);
+        const formattedOfftake = formatCurrency(totalOfftake, { forceLacs: pidiliteMode });
 
         // Calculate Offtake Trend
         let offtakeChange = 0;
@@ -3088,9 +3108,9 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 performanceMetricsKpis.push({
                     id: "inorganic",
                     label: "INORGANIC SALES",
-                    value: currentInorg !== null ? formatCurrency(currentInorg) : "N/A",
-                    prevValue: momInorg !== null ? formatCurrency(momInorg) : "N/A",
-                    organicSales: currentOrganic !== null ? formatCurrency(currentOrganic) : "N/A",
+                    value: currentInorg !== null ? formatCurrency(currentInorg, { forceLacs: pidiliteMode }) : "N/A",
+                    prevValue: momInorg !== null ? formatCurrency(momInorg, { forceLacs: pidiliteMode }) : "N/A",
+                    organicSales: currentOrganic !== null ? formatCurrency(currentOrganic, { forceLacs: pidiliteMode }) : "N/A",
                     unit: "",
                     tag: inorgChange !== null ? `${inorgChange >= 0 ? '+' : ''}${inorgChange.toFixed(2)}%` : "N/A",
                     tagTone: inorgChange !== null ? (inorgChange >= 0 ? "positive" : "warning") : "neutral",
@@ -3104,8 +3124,8 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 performanceMetricsKpis.push({
                     id: "spend",
                     label: "SPEND",
-                    value: currentSpend !== null ? formatCurrency(currentSpend) : "N/A",
-                    prevValue: momSpend !== null ? formatCurrency(momSpend) : "N/A",
+                    value: currentSpend !== null ? formatCurrency(currentSpend, { forceLacs: pidiliteMode }) : "N/A",
+                    prevValue: momSpend !== null ? formatCurrency(momSpend, { forceLacs: pidiliteMode }) : "N/A",
                     unit: "",
                     tag: spendChange !== null ? `${spendChange >= 0 ? '+' : ''}${spendChange.toFixed(2)}%` : "N/A",
                     tagTone: spendChange !== null ? (spendChange >= 0 ? "positive" : "warning") : "neutral",
@@ -3346,13 +3366,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             return filterPrestigeKpiColumns([
                 {
                     title: "Offtakes",
-                    value: formatCurrency(offtake),
+                    value: formatCurrency(offtake, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(offtakeChange), positive: offtakeChange >= 0 },
                     meta: { units: "units", change: formatChange(offtakeChange) }
                 },
                 {
                     title: "Spend",
-                    value: formatCurrency(spend),
+                    value: formatCurrency(spend, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(spendChange), positive: spendChange >= 0 },
                     meta: { units: "₹0", change: formatChange(spendChange) }
                 },
@@ -3364,7 +3384,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 },
                 {
                     title: "Inorg Sales",
-                    value: formatCurrency(inorgSales),
+                    value: formatCurrency(inorgSales, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(inorgSalesChange), positive: inorgSalesChange >= 0 },
                     meta: { units: "sum(Ad_sales)", change: formatChange(inorgSalesChange) }
                 },
@@ -3893,10 +3913,10 @@ const computeSummaryMetrics = async (filters, options = {}) => {
 
         // Generate columns helper for Month Overview (similar to generateColumns but for a single month row)
         const generateMonthColumns = (offtake, availability, sos, marketShare, spend = 0, roas = 0, inorgSales = 0, conversion = 0, cpm = 0, cpc = 0, buyBoxPct = 0) => filterPrestigeKpiColumns([
-            { title: "Offtakes", value: formatCurrency(offtake), meta: { units: "", change: "▲0.0%" } },
-            { title: "Spend", value: formatCurrency(spend), meta: { units: "", change: "▲0.0%" } },
+            { title: "Offtakes", value: formatCurrency(offtake, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
+            { title: "Spend", value: formatCurrency(spend, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
             { title: "ROAS", value: `${roas.toFixed(2)}x`, meta: { units: "", change: "▲0.0%" } },
-            { title: "Inorg Sales", value: formatCurrency(inorgSales), meta: { units: "", change: "▲0.0%" } },
+            { title: "Inorg Sales", value: formatCurrency(inorgSales, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
             { title: "Conversion", value: `${conversion.toFixed(2)}%`, meta: { units: "Orders / Clicks", change: "▲0.0%" } },
             { title: "OSA", value: `${availability.toFixed(2)}%`, meta: { units: "", change: "▲0.0%" } },
             { title: "SOS", value: `${sos.toFixed(2)}%`, meta: { units: "", change: "▲0.0%" } },
@@ -4386,13 +4406,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                     columns: filterPrestigeKpiColumns([
                         {
                             title: "Offtakes",
-                            value: formatCurrency(catOfftake),
+                            value: formatCurrency(catOfftake, { forceLacs: pidiliteMode }),
                             change: { text: "▲0.0%", positive: true }, // Placeholder for change
                             meta: { units: "units", change: "▲0.0%" }
                         },
                         {
                             title: "Spend",
-                            value: formatCurrency(catSpend),
+                            value: formatCurrency(catSpend, { forceLacs: pidiliteMode }),
                             change: { text: "▲0.0%", positive: true },
                             meta: { units: "currency", change: "▲0.0%" }
                         },
@@ -4406,7 +4426,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                             title: "Inorg Sales",
                             value: catOfftake > 0 ? `${((catAdSales / catOfftake) * 100).toFixed(2)}%` : "0%",
                             change: { text: "▲0.0%", positive: true },
-                            meta: { units: formatCurrency(catAdSales), change: "▲0.0%" }
+                            meta: { units: formatCurrency(catAdSales, { forceLacs: pidiliteMode }), change: "▲0.0%" }
                         },
                         {
                             title: "Conversion",
@@ -4908,13 +4928,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 label: brandName,
                 type: "Brand",
                 columns: filterPrestigeKpiColumns([
-                    { title: "Offtakes", value: formatCurrency(currSales), meta: { units: `${(currSales / 100000).toFixed(2)} L`, change: `${salesTrend >= 0 ? '▲' : '▼'}${Math.abs(salesTrend).toFixed(2)}%` } },
-                    { title: "Spend", value: formatCurrency(currSpend), meta: { units: formatCurrency(currSpend), change: `${spendTrend >= 0 ? '▲' : '▼'}${Math.abs(spendTrend).toFixed(2)}%` } },
-                    { title: "ROAS", value: `${currRoas.toFixed(2)}x`, meta: { units: `${formatCurrency(currAdSales)}`, change: `${roasTrend >= 0 ? '▲' : '▼'}${Math.abs(roasTrend).toFixed(2)}%` } },
+                    { title: "Offtakes", value: formatCurrency(currSales, { forceLacs: pidiliteMode }), meta: { units: `${(currSales / 100000).toFixed(2)} L`, change: `${salesTrend >= 0 ? '▲' : '▼'}${Math.abs(salesTrend).toFixed(2)}%` } },
+                    { title: "Spend", value: formatCurrency(currSpend, { forceLacs: pidiliteMode }), meta: { units: formatCurrency(currSpend, { forceLacs: pidiliteMode }), change: `${spendTrend >= 0 ? '▲' : '▼'}${Math.abs(spendTrend).toFixed(2)}%` } },
+                    { title: "ROAS", value: `${currRoas.toFixed(2)}x`, meta: { units: `${formatCurrency(currAdSales, { forceLacs: pidiliteMode })}`, change: `${roasTrend >= 0 ? '▲' : '▼'}${Math.abs(roasTrend).toFixed(2)}%` } },
                     {
                         title: "Inorg Sales",
                         value: `${currInorgPct.toFixed(2)}%`,
-                        meta: { units: formatCurrency(currAdSales), change: `${inorgPctTrend >= 0 ? '▲' : '▼'}${Math.abs(inorgPctTrend).toFixed(2)}%` }
+                        meta: { units: formatCurrency(currAdSales, { forceLacs: pidiliteMode }), change: `${inorgPctTrend >= 0 ? '▲' : '▼'}${Math.abs(inorgPctTrend).toFixed(2)}%` }
                     },
                     { title: "Conversion", value: `${currConv.toFixed(2)}%`, meta: { units: `${(currOrders / 1000).toFixed(2)}k`, change: `${convTrend >= 0 ? '▲' : '▼'}${Math.abs(convTrend).toFixed(2)}%` } },
                     { title: "Availability", value: `${currAvail.toFixed(2)}%`, meta: { units: `${currDeno}`, change: `${availTrend >= 0 ? '▲' : '▼'}${Math.abs(availTrend).toFixed(2)}%` } },
@@ -4949,12 +4969,50 @@ const computeSummaryMetrics = async (filters, options = {}) => {
     }
 };
 
-const getPlatforms = async (channel) => {
+const normalizeDateParam = (val) => {
+    if (!val || typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : null;
+};
+
+const buildDateRangePredicate = (startDate, endDate, maxAllowedDate, colExpr = 'toDate(DATE)') => {
+    let start = normalizeDateParam(startDate);
+    let end = normalizeDateParam(endDate);
+    const maxStr = normalizeDateParam(maxAllowedDate);
+    if (!start && !end) return null;
+    if (maxStr) {
+        if (end && end > maxStr) end = maxStr;
+        if (start && start > maxStr) start = maxStr;
+    }
+    if (start && end) return `${colExpr} BETWEEN '${start}' AND '${end}'`;
+    if (start) return `${colExpr} >= '${start}'`;
+    if (end) return `${colExpr} <= '${end}'`;
+    return null;
+};
+
+const getPlatforms = async (channel, dateFilters = {}) => {
     try {
         const cols = await getTableColumns('rca_sku_dim');
         const platformCol = resolveColumn(cols, 'platform');
         const channelCol = resolveColumn(cols, 'channel');
         const hasChannel = columnExists(cols, 'channel');
+
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        const hasDateScope = Boolean(startDate || endDate);
+        let activePlatformCond = '';
+        let bmDateCond = '';
+        if (hasDateScope) {
+            const src = await getWatchtowerSource();
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            const srcDatePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+            if (srcDatePred) {
+                activePlatformCond = ` AND lower(${platformCol}) IN (SELECT DISTINCT lower(${src.f.platform}) FROM ${src.table} WHERE ${srcDatePred} AND ${src.f.platform} IS NOT NULL AND ${src.f.platform} != '')`;
+            }
+            const rawDatePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+            if (rawDatePred) {
+                bmDateCond = ` AND ${rawDatePred}`;
+            }
+        }
 
         let query;
         if (hasChannel && channel && channel !== 'All') {
@@ -4964,23 +5022,23 @@ const getPlatforms = async (channel) => {
             const isEpharm = channelStr.includes('epharm') || channelStr.includes('e-pharm') || channelStr.includes('pharm');
 
             if (isEpharm) {
-                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND (lower(${channelCol}) LIKE '%pharm%' OR lower(${channelCol}) LIKE '%epharm%' OR lower(${platformCol}) IN ('pharmeasy', 'apollo 247', 'apollo', '1_mg', '1mg', 'tata 1mg', 'netmeds', 'truemeds') OR lower(${platformCol}) LIKE '%pharm%' OR lower(${platformCol}) LIKE '%meds%') ORDER BY platform`;
+                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} AND (lower(${channelCol}) LIKE '%pharm%' OR lower(${channelCol}) LIKE '%epharm%' OR lower(${platformCol}) IN ('pharmeasy', 'apollo 247', 'apollo', '1_mg', '1mg', 'tata 1mg', 'netmeds', 'truemeds') OR lower(${platformCol}) LIKE '%pharm%' OR lower(${platformCol}) LIKE '%meds%') ORDER BY platform`;
             } else if (isEcom) {
-                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND lower(${channelCol}) LIKE '%ecom%' ORDER BY platform`;
+                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} AND lower(${channelCol}) LIKE '%ecom%' ORDER BY platform`;
             } else if (isQcomm) {
-                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND (lower(${channelCol}) LIKE '%quick%' OR lower(${channelCol}) LIKE '%qcomm%') ORDER BY platform`;
+                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} AND (lower(${channelCol}) LIKE '%quick%' OR lower(${channelCol}) LIKE '%qcomm%') ORDER BY platform`;
             } else {
-                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND lower(${channelCol}) LIKE '%${channelStr.replace(/'/g, "''")}%' ORDER BY platform`;
+                query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} AND lower(${channelCol}) LIKE '%${channelStr.replace(/'/g, "''")}%' ORDER BY platform`;
             }
         } else {
-            query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' ORDER BY platform`;
+            query = `SELECT DISTINCT ${platformCol} AS platform FROM rca_sku_dim WHERE ${platformCol} IS NOT NULL AND ${platformCol} != ''${activePlatformCond} ORDER BY platform`;
         }
         const results = await queryClickHouse(query);
         const list = results.map(p => p.platform).filter(Boolean);
 
         if (getCurrentDbName() === 'drl') {
             try {
-                const bmPlats = await queryClickHouse(`SELECT DISTINCT Platform as platform FROM drl.buymore_rb_pdp_olap WHERE Platform IS NOT NULL AND Platform != ''`);
+                const bmPlats = await queryClickHouse(`SELECT DISTINCT Platform as platform FROM drl.buymore_rb_pdp_olap WHERE Platform IS NOT NULL AND Platform != ''${bmDateCond}`);
                 const existingSet = new Set(list.map(p => p.toLowerCase().trim()));
 
                 const channelStr = channel ? (Array.isArray(channel) ? channel.join(',') : String(channel)).toLowerCase() : '';
@@ -5129,7 +5187,7 @@ const getPlatformMetadata = async () => {
 };
 
 
-const getChannels = async () => {
+const getChannels = async (dateFilters = {}) => {
     try {
         const cols = await getTableColumns('rb_pdp_olap');
         const hasChannel = columnExists(cols, 'channel');
@@ -5138,7 +5196,11 @@ const getChannels = async () => {
             return [];
         }
         const channelCol = resolveColumn(cols, 'channel');
-        const query = `SELECT DISTINCT ${channelCol} AS channel FROM rb_pdp_olap WHERE ${channelCol} IS NOT NULL AND ${channelCol} != '' ORDER BY channel`;
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+        const conds = [`${channelCol} IS NOT NULL`, `${channelCol} != ''`];
+        if (datePred) conds.push(datePred);
+        const query = `SELECT DISTINCT ${channelCol} AS channel FROM rb_pdp_olap WHERE ${conds.join(' AND ')} ORDER BY channel`;
         const results = await queryClickHouse(query);
         const seen = new Set();
         const deduped = [];
@@ -5156,7 +5218,7 @@ const getChannels = async () => {
     }
 };
 
-const getPdpPlatforms = async (channel) => {
+const getPdpPlatforms = async (channel, dateFilters = {}) => {
     try {
         const cols = await getTableColumns('rb_pdp_olap');
         const hasPlatform = columnExists(cols, 'platform');
@@ -5167,8 +5229,11 @@ const getPdpPlatforms = async (channel) => {
         const platformCol = resolveColumn(cols, 'platform');
         const channelCol = resolveColumn(cols, 'channel');
         const hasChannel = columnExists(cols, 'channel');
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+        const conds = [`${platformCol} IS NOT NULL`, `${platformCol} != ''`];
+        if (datePred) conds.push(datePred);
 
-        let query;
         if (hasChannel && channel && channel !== 'All') {
             const channelStr = (Array.isArray(channel) ? channel.join(',') : String(channel)).toLowerCase().trim();
             const isEcom = channelStr.includes('ecom') || channelStr.includes('e-com');
@@ -5185,10 +5250,9 @@ const getPdpPlatforms = async (channel) => {
             } else {
                 channelCondition = `(lower(${channelCol}) = '${channelStr.replace(/'/g, "''")}' OR lower(${channelCol}) LIKE '%${channelStr.replace(/'/g, "''")}%')`;
             }
-            query = `SELECT DISTINCT ${platformCol} AS platform FROM rb_pdp_olap WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' AND ${channelCondition} ORDER BY platform`;
-        } else {
-            query = `SELECT DISTINCT ${platformCol} AS platform FROM rb_pdp_olap WHERE ${platformCol} IS NOT NULL AND ${platformCol} != '' ORDER BY platform`;
+            conds.push(channelCondition);
         }
+        const query = `SELECT DISTINCT ${platformCol} AS platform FROM rb_pdp_olap WHERE ${conds.join(' AND ')} ORDER BY platform`;
         const results = await queryClickHouse(query);
         return results.map(r => r.platform).filter(Boolean).sort();
     } catch (error) {
@@ -5212,6 +5276,20 @@ const getCrossPlatformPricing = async (filters = {}) => {
     const nenoOsaCol = resolveColumn(cols, 'neno_osa');
     const imgCol = resolveColumn(cols, 'image_url');
     const compFlagCol = resolveColumn(cols, 'comp_flag') || resolveColumn(cols, 'Comp_flag');
+    const channelCol = columnExists(cols, 'channel') ? resolveColumn(cols, 'channel') : null;
+
+    const escapeSqlStr = (s) => String(s || '').replace(/'/g, "''");
+    const PAN_INDIA_LOCATIONS = ['pan india', 'pan_india', 'pan-india', 'panindia', 'nation', 'national'];
+    const panIndiaLocClause = PAN_INDIA_LOCATIONS.map(l => `'${l}'`).join(', ');
+    const ECOM_CHANNELS_CLAUSE = "'ecommerce', 'e-commerce', 'ecom'";
+    const isEcomChannelVal = (ch) => {
+        const c = String(ch || '').trim().toLowerCase();
+        return c === 'ecommerce' || c === 'e-commerce' || c === 'ecom' || c.includes('ecom');
+    };
+    const isEcomPlatformFallback = (p) => {
+        const low = String(p || '').trim().toLowerCase();
+        return ['amazon', 'flipkart', 'bigbasket', 'jiomart', 'meesho', 'myntra', 'shopify', 'first cry', 'firstcry', 'nykaa'].includes(low);
+    };
 
     // 1. Fetch Tier 1 Cities from rb_location_darkstore
     let tier1CityNames = [];
@@ -5232,124 +5310,186 @@ const getCrossPlatformPricing = async (filters = {}) => {
         tier1CityNames = ['ahmedabad', 'bengaluru', 'chennai', 'delhi', 'hyderabad', 'kolkata', 'mumbai', 'pune'];
     }
 
-    // 2. Build date & comp_flag filter clauses
-    const dateConditions = [];
-    if (startDate) dateConditions.push(`DATE >= '${startDate}'`);
-    if (endDate) dateConditions.push(`DATE <= '${endDate}'`);
-    if (compFlagCol) dateConditions.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
-    const dateWhere = dateConditions.length > 0 ? `WHERE ${dateConditions.join(' AND ')}` : '';
+    // 2. Build base date & comp_flag filter conditions
+    const baseCompConds = [];
+    if (compFlagCol) baseCompConds.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
 
-    // 3. Fetch distinct platforms from rb_pdp_olap
-    let platforms = [];
+    const baseDateConds = [...baseCompConds];
+    if (startDate) baseDateConds.push(`DATE >= '${startDate}'`);
+    if (endDate) baseDateConds.push(`DATE <= '${endDate}'`);
+
+    // 3. Fetch distinct platforms & detect Ecommerce channel platforms from rb_pdp_olap
+    let allPlatforms = [];
+    const ecomPlatformSet = new Set();
     try {
-        const platConditions = [`${platformCol} IS NOT NULL`, `${platformCol} != ''`];
-        if (compFlagCol) platConditions.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
-        const platQuery = `SELECT DISTINCT ${platformCol} AS platform FROM rb_pdp_olap WHERE ${platConditions.join(' AND ')} ORDER BY platform`;
+        const platConditions = [`${platformCol} IS NOT NULL`, `${platformCol} != ''`, ...baseCompConds];
+        const platSelect = channelCol
+            ? `SELECT DISTINCT ${platformCol} AS platform, lower(trim(toString(${channelCol}))) AS channel_val`
+            : `SELECT DISTINCT ${platformCol} AS platform, '' AS channel_val`;
+        const platQuery = `${platSelect} FROM rb_pdp_olap WHERE ${platConditions.join(' AND ')} ORDER BY platform`;
         const platRows = await queryClickHouse(platQuery);
-        platforms = platRows.map(r => r.platform).filter(Boolean);
+
+        const seenPlatforms = new Set();
+        platRows.forEach(r => {
+            const rawP = String(r.platform || '').trim();
+            if (!rawP) return;
+            const lowP = rawP.toLowerCase();
+            if (!seenPlatforms.has(lowP)) {
+                seenPlatforms.add(lowP);
+                allPlatforms.push(rawP);
+            }
+            if (channelCol ? isEcomChannelVal(r.channel_val) : isEcomPlatformFallback(rawP)) {
+                ecomPlatformSet.add(lowP);
+            }
+        });
     } catch (e) {
         console.error("Error fetching platforms for cross platform pricing:", e);
     }
 
-    if (platforms.length === 0) {
-        platforms = ['Blinkit', 'Instamart', 'Zepto'];
+    if (allPlatforms.length === 0) {
+        allPlatforms = ['Blinkit', 'Instamart', 'Zepto'];
     }
 
-    // 4. Fetch summary of breaches per Tier 1 City from rb_pdp_olap
-    const tier1LocationClause = tier1CityNames.map(c => `'${c.toLowerCase()}'`).join(',');
-    let cityBreaches = [];
-    try {
-        const cityQuery = `
-            SELECT 
-                ${locationCol} as location_raw,
-                countDistinct(${productCol}) as total_skus,
-                countIf(${mrpCol} > 0 AND ${spCol} > 0 AND (((${mrpCol} - ${spCol}) / ${mrpCol} * 100) > 20 OR ((${mrpCol} - ${spCol}) / ${mrpCol} * 100) <= 0)) as breach_count
-            FROM (
+    const ecomPlatforms = allPlatforms.filter(p => ecomPlatformSet.has(p.toLowerCase()));
+    const nonEcomPlatforms = allPlatforms.filter(p => !ecomPlatformSet.has(p.toLowerCase()));
+    const hasEcomPlatforms = ecomPlatforms.length > 0;
+
+    const ecomPlatformClause = ecomPlatforms.map(p => `'${escapeSqlStr(p.toLowerCase())}'`).join(', ');
+    const nonEcomPlatformClause = nonEcomPlatforms.map(p => `'${escapeSqlStr(p.toLowerCase())}'`).join(', ');
+
+    const normalizedReqLoc = String(location || '').trim().toLowerCase();
+    const isRequestedPanIndia = PAN_INDIA_LOCATIONS.includes(normalizedReqLoc);
+    const isDefaultToPanIndia = (!location || location === 'All') && hasEcomPlatforms;
+    const isPanIndiaActive = hasEcomPlatforms && (isRequestedPanIndia || isDefaultToPanIndia);
+
+    // Show ONLY Ecommerce platforms on Pan India, and ONLY non-Ecommerce platforms on city tabs
+    const platforms = isPanIndiaActive ? ecomPlatforms : nonEcomPlatforms;
+
+    // Helper for breach summary queries with automatic date fallback
+    const queryBreaches = async (extraConds, includeLocationGroup = true) => {
+        const runQuery = async (conds) => {
+            const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+            const locSelect = includeLocationGroup ? `${locationCol} as location_raw,` : '';
+            const locInnerGroup = includeLocationGroup ? `${locationCol}, ` : '';
+            const outerGroup = includeLocationGroup ? 'GROUP BY location_raw' : '';
+            const sql = `
                 SELECT 
-                    ${locationCol}, 
-                    ${productCol}, 
-                    ${platformCol},
-                    max(${mrpCol}) as ${mrpCol}, 
-                    min(${spCol}) as ${spCol}
-                FROM rb_pdp_olap
-                ${dateWhere}
-                GROUP BY ${locationCol}, ${productCol}, ${platformCol}
-            )
-            WHERE lower(${locationCol}) IN (${tier1LocationClause})
-            GROUP BY location_raw
-            ORDER BY breach_count DESC
-        `;
-        let cityRows = await queryClickHouse(cityQuery);
-        if (cityRows.length === 0 && (startDate || endDate)) {
-            const fallbackCityWhere = compFlagCol ? `WHERE (toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)` : '';
-            const fallbackCityQuery = `
-                SELECT 
-                    ${locationCol} as location_raw,
+                    ${locSelect}
                     countDistinct(${productCol}) as total_skus,
                     countIf(${mrpCol} > 0 AND ${spCol} > 0 AND (((${mrpCol} - ${spCol}) / ${mrpCol} * 100) > 20 OR ((${mrpCol} - ${spCol}) / ${mrpCol} * 100) <= 0)) as breach_count
                 FROM (
                     SELECT 
-                        ${locationCol}, 
+                        ${locInnerGroup}
                         ${productCol}, 
                         ${platformCol},
                         max(${mrpCol}) as ${mrpCol}, 
                         min(${spCol}) as ${spCol}
                     FROM rb_pdp_olap
-                    ${fallbackCityWhere}
-                    GROUP BY ${locationCol}, ${productCol}, ${platformCol}
+                    ${whereSql}
+                    GROUP BY ${locInnerGroup}${productCol}, ${platformCol}
                 )
-                WHERE lower(${locationCol}) IN (${tier1LocationClause})
-                GROUP BY location_raw
-                ORDER BY breach_count DESC
+                ${outerGroup}
+                ${includeLocationGroup ? 'ORDER BY breach_count DESC' : ''}
             `;
-            cityRows = await queryClickHouse(fallbackCityQuery);
-        }
-        const breachMap = new Map();
-        cityRows.forEach(r => {
-            if (r.location_raw) {
-                breachMap.set(r.location_raw.toLowerCase().trim(), Number(r.breach_count || 0));
-            }
-        });
+            return await queryClickHouse(sql);
+        };
 
-        cityBreaches = tier1CityNames.map(rawName => {
-            const norm = rawName.toLowerCase().trim();
-            let displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
-            if (norm === 'bengaluru') displayName = 'Bangalore';
-            return {
-                name: displayName,
-                rawName: norm,
-                breaches: breachMap.get(norm) || 0
-            };
+        let rows = await runQuery([...baseDateConds, ...extraConds]);
+        if (rows.length === 0 && (startDate || endDate)) {
+            rows = await runQuery([...baseCompConds, ...extraConds]);
+        }
+        return rows;
+    };
+
+    // 4. Fetch breach summaries for Pan India (if Ecommerce present) & Tier 1 Cities
+    const tier1LocationClause = tier1CityNames.map(c => `'${escapeSqlStr(c.toLowerCase())}'`).join(',');
+    let citiesList = [];
+
+    if (hasEcomPlatforms) {
+        let panIndiaBreaches = 0;
+        try {
+            const panConds = [
+                `lower(trim(${locationCol})) IN (${panIndiaLocClause})`,
+                `lower(${platformCol}) IN (${ecomPlatformClause})`
+            ];
+            if (channelCol) panConds.push(`lower(trim(toString(${channelCol}))) IN (${ECOM_CHANNELS_CLAUSE})`);
+            const panRows = await queryBreaches(panConds, false);
+            panIndiaBreaches = Number(panRows?.[0]?.breach_count || 0);
+        } catch (e) {
+            console.error("Error fetching Pan India breaches for cross platform pricing:", e);
+        }
+        citiesList.push({
+            name: 'Pan India',
+            rawName: 'pan india',
+            breaches: panIndiaBreaches
         });
-    } catch (e) {
-        console.error("Error fetching city breaches for cross platform pricing:", e);
-        cityBreaches = tier1CityNames.map(rawName => ({
-            name: rawName.charAt(0).toUpperCase() + rawName.slice(1),
-            rawName: rawName.toLowerCase(),
-            breaches: 0
-        }));
+    }
+
+    if (nonEcomPlatforms.length > 0) {
+        let cityBreaches = [];
+        try {
+            const cityConds = [`lower(${locationCol}) IN (${tier1LocationClause})`];
+            if (hasEcomPlatforms) {
+                cityConds.push(`lower(${platformCol}) IN (${nonEcomPlatformClause})`);
+            }
+            const cityRows = await queryBreaches(cityConds, true);
+            const breachMap = new Map();
+            cityRows.forEach(r => {
+                if (r.location_raw) {
+                    breachMap.set(r.location_raw.toLowerCase().trim(), Number(r.breach_count || 0));
+                }
+            });
+
+            cityBreaches = tier1CityNames.map(rawName => {
+                const norm = rawName.toLowerCase().trim();
+                let displayName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+                if (norm === 'bengaluru') displayName = 'Bangalore';
+                return {
+                    name: displayName,
+                    rawName: norm,
+                    breaches: breachMap.get(norm) || 0
+                };
+            });
+        } catch (e) {
+            console.error("Error fetching city breaches for cross platform pricing:", e);
+            cityBreaches = tier1CityNames.map(rawName => ({
+                name: rawName.charAt(0).toUpperCase() + rawName.slice(1),
+                rawName: rawName.toLowerCase(),
+                breaches: 0
+            }));
+        }
+        citiesList = [...citiesList, ...cityBreaches];
     }
 
     // 5. Fetch main table SKU pricing data for selected location from rb_pdp_olap
-    const conditions = [`${productCol} IS NOT NULL`, `${productCol} != ''`];
-    if (compFlagCol) conditions.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
-    if (startDate) conditions.push(`DATE >= '${startDate}'`);
-    if (endDate) conditions.push(`DATE <= '${endDate}'`);
+    const scopeConditions = [`${productCol} IS NOT NULL`, `${productCol} != ''`, ...baseCompConds];
 
-    let targetCityRaw = (location && location !== 'All') ? location.toLowerCase().trim() : '';
-    if (targetCityRaw === 'bangalore') targetCityRaw = 'bengaluru';
+    if (isPanIndiaActive) {
+        scopeConditions.push(`lower(trim(${locationCol})) IN (${panIndiaLocClause})`);
+        scopeConditions.push(`lower(${platformCol}) IN (${ecomPlatformClause})`);
+        if (channelCol) {
+            scopeConditions.push(`lower(trim(toString(${channelCol}))) IN (${ECOM_CHANNELS_CLAUSE})`);
+        }
+    } else {
+        let targetCityRaw = (location && location !== 'All') ? normalizedReqLoc : '';
+        if (targetCityRaw === 'bangalore') targetCityRaw = 'bengaluru';
 
-    if (targetCityRaw) {
-        conditions.push(`lower(${locationCol}) = '${targetCityRaw}'`);
-    } else if (tier1CityNames.length > 0) {
-        conditions.push(`lower(${locationCol}) IN (${tier1LocationClause})`);
+        if (targetCityRaw) {
+            scopeConditions.push(`lower(${locationCol}) = '${escapeSqlStr(targetCityRaw)}'`);
+        } else if (tier1CityNames.length > 0) {
+            scopeConditions.push(`lower(${locationCol}) IN (${tier1LocationClause})`);
+        }
+
+        if (nonEcomPlatforms.length > 0) {
+            scopeConditions.push(`lower(${platformCol}) IN (${nonEcomPlatformClause})`);
+        } else {
+            scopeConditions.push('1 = 0');
+        }
     }
 
-    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-    let skus = [];
-    try {
-        const skuQuery = `
+    const fetchSkuRows = async (conds) => {
+        const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+        const sql = `
             SELECT 
                 ${productCol} as product_name,
                 ${weightCol} as weight,
@@ -5360,39 +5500,25 @@ const getCrossPlatformPricing = async (filters = {}) => {
                 max(${discountCol}) as discount_val,
                 max(${nenoOsaCol}) as neno_osa
             FROM rb_pdp_olap
-            ${whereClause}
+            ${whereSql}
             GROUP BY product_name, weight, platform
             ORDER BY product_name ASC, weight ASC, platform ASC
             LIMIT 1000
         `;
-        let rows = await queryClickHouse(skuQuery);
-        
+        return await queryClickHouse(sql);
+    };
+
+    const dateRangeConds = [];
+    if (startDate) dateRangeConds.push(`DATE >= '${startDate}'`);
+    if (endDate) dateRangeConds.push(`DATE <= '${endDate}'`);
+
+    let skus = [];
+    try {
+        let rows = await fetchSkuRows([...scopeConditions, ...dateRangeConds]);
+
         if (rows.length === 0 && (startDate || endDate)) {
             console.log("[getCrossPlatformPricing] Date filter returned 0 rows, executing fallback query...");
-            const fallbackConditions = [`${productCol} IS NOT NULL`, `${productCol} != ''`];
-            if (compFlagCol) fallbackConditions.push(`(toString(${compFlagCol}) = '0' OR ${compFlagCol} = 0)`);
-            if (targetCityRaw) {
-                fallbackConditions.push(`lower(${locationCol}) = '${targetCityRaw}'`);
-            } else if (tier1CityNames.length > 0) {
-                fallbackConditions.push(`lower(${locationCol}) IN (${tier1LocationClause})`);
-            }
-            const fallbackWhere = `WHERE ${fallbackConditions.join(' AND ')}`;
-            const fallbackSkuQuery = `
-                SELECT 
-                    ${productCol} as product_name,
-                    ${weightCol} as weight,
-                    any(${imgCol}) as image_url,
-                    ${platformCol} as platform,
-                    max(${mrpCol}) as mrp,
-                    min(${spCol}) as selling_price,
-                    max(${discountCol}) as discount_val,
-                    max(${nenoOsaCol}) as neno_osa
-                FROM rb_pdp_olap
-                ${fallbackWhere}
-                GROUP BY product_name, weight, platform
-                LIMIT 1000
-            `;
-            rows = await queryClickHouse(fallbackSkuQuery);
+            rows = await fetchSkuRows(scopeConditions);
         }
 
         const skuMap = new Map();
@@ -5472,7 +5598,7 @@ const getCrossPlatformPricing = async (filters = {}) => {
     }
 
     return {
-        cities: cityBreaches,
+        cities: citiesList,
         platforms: platforms.map(p => p.charAt(0).toUpperCase() + p.slice(1)),
         skus: skus
     };
@@ -5483,8 +5609,26 @@ const getSummaryMetrics = async (filters) => {
     return await computeSummaryMetrics(filters);
 };
 
-const getBrands = async (platform, includeCompetitors = false) => {
+const getBrands = async (platform, includeCompetitors = false, dateFilters = {}) => {
     try {
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        if (startDate || endDate) {
+            const src = await getWatchtowerSource();
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+            if (datePred) {
+                const conditions = [`${src.f.brand} IS NOT NULL`, `${src.f.brand} != ''`, datePred];
+                const platCond = buildPlatformChannelCond(platform, null, src.f.platform);
+                if (platCond) conditions.push(platCond);
+                if (!includeCompetitors) {
+                    conditions.push(`toString(${src.f.compFlag}) = '0'`);
+                }
+                const query = `SELECT DISTINCT ${src.f.brand} as brand FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY brand`;
+                const results = await queryClickHouse(query);
+                return results.map(r => r.brand).filter(Boolean);
+            }
+        }
+
         const brandCol = await getRcaSkuDimBrandColumn();
         const conditions = [`${brandCol} IS NOT NULL`, `${brandCol} != ''`];
         if (platform && platform !== 'All') {
@@ -5525,8 +5669,32 @@ const getKeywords = async (brand) => {
     }
 };
 
-const getLocations = async (platform, brand, includeCompetitors = false) => {
+const getLocations = async (platform, brand, includeCompetitors = false, dateFilters = {}) => {
     try {
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        if (startDate || endDate) {
+            const src = await getWatchtowerSource();
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+            if (datePred) {
+                const conditions = [`${src.f.location} IS NOT NULL`, `${src.f.location} != ''`, datePred];
+                const platCond = buildPlatformChannelCond(platform, null, src.f.platform);
+                if (platCond) conditions.push(platCond);
+                if (brand && brand !== 'All') {
+                    const brandArr = normalizeFilterArray(brand);
+                    if (brandArr.length > 0) {
+                        conditions.push(`lower(${src.f.brand}) IN (${brandArr.map(b => `'${escapeStr(b.toLowerCase())}'`).join(', ')})`);
+                    }
+                }
+                if (!includeCompetitors) {
+                    conditions.push(`toString(${src.f.compFlag}) = '0'`);
+                }
+                const query = `SELECT DISTINCT ${src.f.location} as location FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY location`;
+                const results = await queryClickHouse(query);
+                return results.map(l => l.location).filter(Boolean);
+            }
+        }
+
         const conditions = [`location IS NOT NULL`, `location != ''`];
         if (platform && platform !== 'All') {
             const platArr = normalizeFilterArray(platform);
@@ -5969,8 +6137,24 @@ const getTrendData = async (filters) => {
     return await computeTrendData(filters);
 };
 
-const getBrandCategories = async (platform) => {
+const getBrandCategories = async (platform, dateFilters = {}) => {
     try {
+        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        if (startDate || endDate) {
+            const src = await getWatchtowerSource();
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+            const catCol = src.f.categoryCol || 'Category';
+            if (datePred) {
+                const conditions = [`${catCol} IS NOT NULL`, `${catCol} != ''`, `${catCol} != 'Others'`, datePred];
+                const platCond = buildPlatformChannelCond(platform, null, src.f.platform);
+                if (platCond) conditions.push(platCond);
+                const query = `SELECT DISTINCT ${catCol} as category FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY category ASC`;
+                const rows = await queryClickHouse(query);
+                return rows.map(r => r.category).filter(Boolean);
+            }
+        }
+
         const conditions = [`category IS NOT NULL`, `category != ''`, `category != 'Others'`];
         const platArr = normalizeFilterArray(platform);
         if (platArr && platArr.length > 0) {
@@ -7990,9 +8174,8 @@ const getMonthOverview = async (filters) => {
 };
 
 const overviewComparisonDates = (filters, startDate, endDate) => {
-    const durationDays = endDate.diff(startDate, 'day');
-    let momEnd = startDate.clone().subtract(1, 'day').endOf('day');
-    let momStart = momEnd.clone().subtract(durationDays, 'day').startOf('day');
+    let momStart = startDate.clone().subtract(1, 'month').startOf('day');
+    let momEnd = endDate.clone().subtract(1, 'month').endOf('day');
     if (filters.compareStartDate && filters.compareEndDate) {
         const requestedStart = dayjs(filters.compareStartDate);
         const requestedEnd = dayjs(filters.compareEndDate);
@@ -9740,9 +9923,29 @@ const getKpiTrends = async (filters) => {
         return conds;
     };
 
-    // Numerator conditions - use flag=0 for our brands
+    // Numerator conditions - filter by selected brand (or dimension='brand'), else flag=1 for our brands
+    const kwCols = await getTableColumns('rb_kw_olap');
+    const kwBrandCol = columnExists(kwCols, 'brand_name_th')
+        ? resolveColumn(kwCols, 'brand_name_th')
+        : (columnExists(kwCols, 'brand') ? resolveColumn(kwCols, 'brand') : 'brand_name_th');
+    const validSosBrands = (brandArr || []).filter(b => b && b !== 'All');
+    const hasSosBrandArrFilter = validSosBrands.length > 0;
+    const hasSosDimBrandFilter = Boolean(dimension && dimension.toLowerCase() === 'brand' && dimensionValue && dimensionValue !== 'All');
+
     const sosNumConds = buildSosConds();
-    sosNumConds.push(`toString(flag) = '1'`);
+    if (hasSosBrandArrFilter || hasSosDimBrandFilter) {
+        if (hasSosBrandArrFilter) {
+            const brandIn = validSosBrands
+                .map(b => `'${escapeStr(String(b).toLowerCase().trim())}'`)
+                .join(', ');
+            sosNumConds.push(`lower(trim(BOTH '\t\n ' FROM ${kwBrandCol})) IN (${brandIn})`);
+        }
+        if (hasSosDimBrandFilter) {
+            sosNumConds.push(`lower(trim(BOTH '\t\n ' FROM ${kwBrandCol})) = '${escapeStr(String(dimensionValue).toLowerCase().trim())}'`);
+        }
+    } else {
+        sosNumConds.push(`toString(flag) = '1'`);
+    }
     if (hasSkuNameFilter) {
         sosNumConds.push(`(${skuArrArr.map(s => `lower(keyword_search_product) LIKE '%${escapeStr(s.toLowerCase())}%'`).join(' OR ')})`);
     } else if (hasSkuCodeFilter) {
@@ -10487,8 +10690,7 @@ const getCompetitionData = async (filters = {}) => {
         if (filters.maxAllowedDate && startDate.isAfter(dayjs(filters.maxAllowedDate).endOf('day'))) {
             startDate = dayjs(filters.maxAllowedDate).endOf('day');
         }
-        const momStartDate = startDate.clone().subtract(days, 'days');
-        const momEndDate = startDate.clone().subtract(1, 'day');
+        const { prevStart: momStartDate, prevEnd: momEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
 
         // Helper to escape strings for ClickHouse
         const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -10608,8 +10810,7 @@ const getCompetitionData = async (filters = {}) => {
             }
         }
 
-        const msMomStartDate = msStartDate.clone().subtract(days, 'days');
-        const msMomEndDate = msStartDate.clone().subtract(1, 'day');
+        const { prevStart: msMomStartDate, prevEnd: msMomEndDate } = getComparisonPeriodRange(filters, msStartDate, msEndDate);
 
         // Build Market Share conditions for rb_brand_ms
         const buildMsConds = (startDt = msStartDate, endDt = msEndDate, includeBrandFilter = false) => {
@@ -12841,16 +13042,7 @@ const getRcaData = async (filters = {}) => {
         const endStr = endDate.format('YYYY-MM-DD');
 
         // Previous period for delta calculation
-        let prevStartDate, prevEndDate;
-        if (filters.compareStartDate && filters.compareEndDate) {
-            prevStartDate = dayjs(filters.compareStartDate);
-            prevEndDate = dayjs(filters.compareEndDate);
-        } else {
-            // Shift back by the same duration
-            const diff = endDate.diff(startDate, 'day') + 1;
-            prevEndDate = startDate.subtract(1, 'day');
-            prevStartDate = prevEndDate.subtract(diff - 1, 'day');
-        }
+        const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
         const prevStartStr = prevStartDate.format('YYYY-MM-DD');
         const prevEndStr = prevEndDate.format('YYYY-MM-DD');
 
@@ -13643,6 +13835,11 @@ const getRcaData = async (filters = {}) => {
 
         // Formatting helpers
         const formatLac = (val) => {
+            if (isPidiliteDb()) {
+                if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} Lacs`;
+                if (val >= 1000) return `₹ ${(val / 1000).toFixed(2)} K`;
+                return `₹ ${val.toFixed(0)} `;
+            }
             if (val >= 10000000) return `₹ ${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} lac`;
             if (val >= 1000) return `₹ ${(val / 1000).toFixed(2)} K`;
@@ -14116,10 +14313,10 @@ const getSkuOverview = async (filters) => {
         if (startDate.isAfter(maxAllowedDay)) startDate = maxAllowedDay;
     }
 
-    // Comparison period logic (MoM / same duration)
-    const diff = endDate.diff(startDate, 'day') + 1;
-    const prevEndDate = startDate.subtract(1, 'day').endOf('day');
-    const prevStartDate = prevEndDate.subtract(diff - 1, 'day').startOf('day');
+    // Comparison period logic (exact previous month dates or explicit compare range)
+    const { prevStart: rawPrevStart, prevEnd: rawPrevEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+    const prevStartDate = rawPrevStart.startOf('day');
+    const prevEndDate = rawPrevEnd.endOf('day');
 
     const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
 
@@ -14821,8 +15018,7 @@ const getCityOverview = async (filters) => {
             ${citySkuMasterJoin}
             WHERE ${currCityConds} AND ${src.isAgg ? 'location' : 'Location'} IS NOT NULL AND ${src.isAgg ? 'location' : 'Location'} != ''
             GROUP BY Location
-            ORDER BY total_sales DESC
-            LIMIT 50
+            ORDER BY total_sales DESC, Location ASC
                 `),
         queryClickHouse(`
             SELECT ${src.isAgg ? 'location' : 'Location'} as Location,
@@ -15846,15 +16042,22 @@ const getProductsWithSap = async (filters = {}) => {
 
 const getProductCategories = async (filters = {}) => {
     try {
-        const { platform } = filters;
-        const channel = extractChannel(filters);
+        const { platform, startDate, endDate, maxAllowedDate } = filters;
+        const conditions = [`Product_type IS NOT NULL`, `Product_type != ''`];
+        if (platform && platform !== 'All') {
+            const platArr = normalizeFilterArray(platform);
+            if (platArr && platArr.length > 0) {
+                conditions.push(`lower(Platform) IN (${platArr.map(p => `'${escapeStr(p.toLowerCase())}'`).join(',')})`);
+            }
+        }
+        const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+        if (datePred) conditions.push(datePred);
         const query = `
             SELECT DISTINCT Product_type as category
             FROM rb_pdp_olap
-            WHERE Product_type IS NOT NULL AND Product_type != ''
-            ${platform ? `AND Platform = '${escapeStr(platform)}'` : ''}
+            WHERE ${conditions.join(' AND ')}
             ORDER BY category
-                `;
+        `;
         const results = await queryClickHouse(query);
         return results.map(r => r.category).filter(Boolean);
     } catch (error) {
@@ -15865,23 +16068,38 @@ const getProductCategories = async (filters = {}) => {
 
 const getWatchTowerCascadedFilters = async (filters) => {
     try {
-        const { platform, category, brand, location, state, startDate, endDate, sapCode } = filters;
+        const { platform, category, brand, location, state, startDate, endDate, maxAllowedDate, sapCode, subBrand } = filters;
         const channel = extractChannel(filters);
 
-        const cols = await getTableColumns('rca_sku_dim');
-        const hasChannel = columnExists(cols, 'channel');
-
-        const channelCol = hasChannel ? resolveColumn(cols, 'channel') : null;
-        const platformCol = resolveColumn(cols, 'platform');
-        const categoryCol = resolveColumn(cols, 'category');
-        const brandCol = cols.has('brand_name') ? resolveColumn(cols, 'brand_name') : resolveColumn(cols, 'brand');
-        const locationCol = cols.has('location_name') ? resolveColumn(cols, 'location_name') : resolveColumn(cols, 'location');
-
         const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
+        const hasDateScope = Boolean(startDate || endDate);
+
+        let src = null;
+        let datePred = null;
+        if (hasDateScope) {
+            src = await getWatchtowerSource({ msl: filters.msl, subBrand, ...(sapCode && sapCode !== 'All' ? { msl: '__raw__' } : {}) });
+            const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
+            datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, srcDateCol);
+        }
+
+        const useFactSource = Boolean(hasDateScope && datePred && src);
+        const targetTable = useFactSource ? src.table : 'rca_sku_dim';
+        const cols = await getTableColumns(targetTable);
+
+        const hasChannel = useFactSource ? Boolean(src.f.channel) : columnExists(cols, 'channel');
+        const channelCol = useFactSource ? src.f.channel : (hasChannel ? resolveColumn(cols, 'channel') : null);
+        const platformCol = useFactSource ? src.f.platform : resolveColumn(cols, 'platform');
+        const categoryCol = useFactSource ? (src.f.categoryCol || resolveColumn(cols, 'Category')) : resolveColumn(cols, 'category');
+        const brandCol = useFactSource ? src.f.brand : (cols.has('brand_name') ? resolveColumn(cols, 'brand_name') : resolveColumn(cols, 'brand'));
+        const locationCol = useFactSource ? src.f.location : (cols.has('location_name') ? resolveColumn(cols, 'location_name') : resolveColumn(cols, 'location'));
+        const compFlagCol = useFactSource ? src.f.compFlag : (columnExists(cols, 'comp_flag') ? resolveColumn(cols, 'comp_flag') : null);
 
         // Helper to get conditions excluding a specific field
         const getConditions = (excludeField) => {
             const conds = [];
+            if (useFactSource && datePred) {
+                conds.push(datePred);
+            }
 
             // 1. Channel & Platform filters
             const targetPlatform = excludeField === 'platform' ? null : platform;
@@ -15935,8 +16153,7 @@ const getWatchTowerCascadedFilters = async (filters) => {
             }
 
             // Always exclude competitors for these lists
-            if (columnExists(cols, 'comp_flag')) {
-                const compFlagCol = resolveColumn(cols, 'comp_flag');
+            if (compFlagCol) {
                 conds.push(`toString(${compFlagCol}) = '0'`);
             }
 
@@ -15952,11 +16169,31 @@ const getWatchTowerCascadedFilters = async (filters) => {
                     conds.push(`${colName} != 'Others'`);
                 }
                 const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
-                const query = `SELECT DISTINCT ${colName} AS val FROM rca_sku_dim ${whereClause} ORDER BY val`;
+                const query = `SELECT DISTINCT ${colName} AS val FROM ${targetTable} ${whereClause} ORDER BY val`;
                 const results = await queryClickHouse(query);
                 return results.map(r => r.val).filter(Boolean);
             } catch (err) {
                 console.error(`[getWatchTowerCascadedFilters] Error for field ${field}:`, err);
+                return [];
+            }
+        };
+
+        const runChannelsQuery = async () => {
+            if (channelCol) return runQuery('channel', channelCol);
+            try {
+                const conds = getConditions('channel');
+                const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+                const query = `
+                    SELECT DISTINCT channel AS val
+                    FROM rca_sku_dim
+                    WHERE channel IS NOT NULL AND channel != ''
+                      AND lower(platform) IN (SELECT DISTINCT lower(${platformCol}) FROM ${targetTable} ${whereClause})
+                    ORDER BY val
+                `;
+                const results = await queryClickHouse(query);
+                return results.map(r => r.val).filter(Boolean);
+            } catch (err) {
+                console.error(`[getWatchTowerCascadedFilters] Error for channels fallback:`, err);
                 return [];
             }
         };
@@ -15969,7 +16206,7 @@ const getWatchTowerCascadedFilters = async (filters) => {
                     SELECT DISTINCT lower(d.location_state) AS val 
                     FROM rb_location_darkstore d
                     WHERE lower(d.location) IN (
-                        SELECT DISTINCT ${locationCol} FROM rca_sku_dim ${whereClause}
+                        SELECT DISTINCT lower(${locationCol}) FROM ${targetTable} ${whereClause}
                     )
                     AND d.location_state IS NOT NULL AND d.location_state != ''
                     ORDER BY val
@@ -16025,7 +16262,7 @@ const getWatchTowerCascadedFilters = async (filters) => {
         };
 
         const [channelsList, platformsList, categoriesList, brandsList, statesList, locationsList, grammagesList, subBrandsList] = await Promise.all([
-            runQuery('channel', channelCol),
+            runChannelsQuery(),
             runQuery('platform', platformCol),
             runQuery('category', categoryCol),
             runQuery('brand', brandCol),
@@ -16062,7 +16299,7 @@ const getWatchTowerCascadedFilters = async (filters) => {
 
 const getMsls = async (filters = {}) => {
     try {
-        const { platform, brand, category, subBrand } = filters;
+        const { platform, brand, category, subBrand, startDate, endDate, maxAllowedDate } = filters;
         const platArr = normalizeFilterArray(platform);
         const brandArr = normalizeFilterArray(brand);
         const catArr = normalizeFilterArray(category);
@@ -16093,6 +16330,8 @@ const getMsls = async (filters = {}) => {
         if (subBrandArr && subBrandArr.length > 0 && columnExists(cols, 'sub_brand')) {
             conditions.push(`lower(sub_brand) IN (${subBrandArr.map(s => `'${escapeStr(s.toLowerCase())}'`).join(',')})`);
         }
+        const datePred = buildDateRangePredicate(startDate, endDate, maxAllowedDate, 'toDate(DATE)');
+        if (datePred) conditions.push(datePred);
 
         const query = `
             SELECT DISTINCT ${mslCol} AS msl_val

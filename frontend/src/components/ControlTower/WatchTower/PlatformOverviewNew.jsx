@@ -217,7 +217,7 @@ const citySummaryKpis = [
 ]
 const summaryKpis = [...citySummaryKpis, { key: 'spend', label: 'Ad Spend' }]
 
-// spOfftake and mrpOfftake remain available in Filters but are deselected by default
+// spOfftake, mrpOfftake, and overall_sov remain available in Filters but are deselected by default
 const BASE_DEFAULT_KPI_KEYS = [
     'offtakes',
     'quantitySold',
@@ -227,7 +227,6 @@ const BASE_DEFAULT_KPI_KEYS = [
     'wtOsa',
     'asp',
     'listingPercent',
-    'overall_sov',
     'ad_sov',
     'organic_sov',
     'shareOfVolume',

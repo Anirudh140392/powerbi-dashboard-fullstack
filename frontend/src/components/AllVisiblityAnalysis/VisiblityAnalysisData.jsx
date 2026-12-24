@@ -60,8 +60,11 @@ const NoDataAvailable = ({ title = 'No data available' }) => (
 
 // ---------------- TABBED HEATMAP TABLE COMPONENT ----------------
 // Isolates 'Advanced Filter' logic to only this segment
-const TabbedHeatmapTable = ({ apiMatrixData, filters }) => {
+const TabbedHeatmapTable = ({ apiMatrixData, filters, isEcommerceChannel = false }) => {
   const [activeTab, setActiveTab] = useState("platform");
+
+  const chanStr = (Array.isArray(filters?.channel) ? filters.channel.join(',') : String(filters?.channel || '')).toLowerCase();
+  const isEcommerce = isEcommerceChannel || ['ecommerce', 'e-commerce', 'ecom'].some(c => chanStr.includes(c));
 
   // 2. Local State for Matrix
   const [localMatrixFilters, setLocalMatrixFilters] = useState(filters);
@@ -239,7 +242,7 @@ const TabbedHeatmapTable = ({ apiMatrixData, filters }) => {
               dynamicKey="visibility"
               data={active.data}
               title={active.label}
-              titleAction={activeTab !== 'platform' && (
+              titleAction={activeTab !== 'platform' && !isEcommerce && (
                 <VisibilityPlatformComparison
                   key={active.key}
                   dimension={active.label}
@@ -1113,7 +1116,7 @@ const VisiblityAnalysisData = ({
           ) : (loading?.matrix || apiData?.matrix === undefined) ? (
             <TabbedHeatmapTableSkeleton />
           ) : (
-            <TabbedHeatmapTable apiMatrixData={apiData?.matrix} filters={parentFilters} />
+            <TabbedHeatmapTable apiMatrixData={apiData?.matrix} filters={parentFilters} isEcommerceChannel={isEcommerceChannel} />
           )}
           {/* PULSEBOARD */}
           {/* <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

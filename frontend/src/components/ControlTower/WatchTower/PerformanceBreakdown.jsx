@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Layers, ChevronDown, ChevronRight, Download, LayoutGrid, Sparkles, Calendar, Info, Filter, X, Check, Target, FolderTree, Plus, ArrowUp, ArrowDown } from "lucide-react";
 import ErrorRetryOverlay from "../../CommonLayout/ErrorRetryOverlay";
 import { FilterContext } from "../../../utils/FilterContext";
+import { isPidiliteAccount, formatCurrencyInLacs } from "../../../utils/tenantConfig";
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || "";
 const AUTH_TOKEN_KEY = "token";
@@ -747,8 +748,13 @@ export function AggregatedViewTable() {
 
     const totalCols = tableHeaders.length + 1;
 
+    const isPidilite = isPidiliteAccount();
     const formatNumber = (num) => { if (num === null || num === undefined) return "—"; if (num >= 10000000) return `${(num / 10000000).toFixed(2)} Cr`; if (num >= 100000) return `${(num / 100000).toFixed(2)} Lac`; if (num >= 1000) return `${(num / 1000).toFixed(1)} K`; return num.toLocaleString("en-IN"); };
     const formatCurrency = (num) => (num === null || num === undefined ? "—" : `₹${formatNumber(num)}`);
+    const formatSpendOrSalesCurrency = (num) => {
+        if (num === null || num === undefined || isNaN(num)) return "—";
+        return isPidilite ? formatCurrencyInLacs(num, { prefix: "₹" }) : formatCurrency(num);
+    };
     const getPeriodData = (tag, periodKey) => {
         if (!periodComparison || !periodComparison[periodKey]) return null;
         const clean = String(tag || '').trim().toLowerCase();
@@ -1236,7 +1242,7 @@ export function AggregatedViewTable() {
                                 </td>
                                 <td className="px-2 py-2.5 text-right">
                                     <div className="flex flex-col items-end justify-center">
-                                        <span className={`text-sm font-semibold leading-tight ${darkMode ? "text-white" : "text-slate-900"}`}>{formatCurrency(totals.spends)}</span>
+                                        <span className={`text-sm font-semibold leading-tight ${darkMode ? "text-white" : "text-slate-900"}`}>{formatSpendOrSalesCurrency(totals.spends)}</span>
                                         {activeComparePeriod && renderDelta(totalsDeltas?.spends)}
                                     </div>
                                 </td>
@@ -1266,7 +1272,7 @@ export function AggregatedViewTable() {
                                 </td>
                                 <td className="px-2 py-2.5 text-right">
                                     <div className="flex flex-col items-end justify-center">
-                                        <span className={`text-sm font-semibold leading-tight ${darkMode ? "text-white" : "text-slate-900"}`}>{formatCurrency(totals.sales)}</span>
+                                        <span className={`text-sm font-semibold leading-tight ${darkMode ? "text-white" : "text-slate-900"}`}>{formatSpendOrSalesCurrency(totals.sales)}</span>
                                         {activeComparePeriod && renderDelta(totalsDeltas?.sales)}
                                     </div>
                                 </td>
@@ -1312,12 +1318,12 @@ export function AggregatedViewTable() {
                                 rowCells.push(
                                     { formatted: formatPercent(row.ctr), delta: calculateDelta(row.ctr, pdCtr) },
                                     { formatted: `${(row.spend_percent_share || 0).toFixed(1)}%`, delta: calculateDelta(row.spend_percent_share, pdSpendShare) },
-                                    { formatted: formatCurrency(row.spends), delta: calculateDelta(row.spends, pd?.spends) },
+                                    { formatted: formatSpendOrSalesCurrency(row.spends), delta: calculateDelta(row.spends, pd?.spends) },
                                     { formatted: formatCurrency(row.cpc), delta: calculateDelta(row.cpc, pdCpc), isInverse: true },
                                     { formatted: formatNumber(row.orders), delta: calculateDelta(row.orders, pd?.orders) },
                                     { formatted: formatCurrency(row.aov), delta: calculateDelta(row.aov, pdAov) },
                                     { formatted: formatPercent(row.cvr), delta: calculateDelta(row.cvr, pdCvr) },
-                                    { formatted: formatCurrency(row.sales), delta: calculateDelta(row.sales, pd?.sales) }
+                                    { formatted: formatSpendOrSalesCurrency(row.sales), delta: calculateDelta(row.sales, pd?.sales) }
                                 );
                                 const spendShareIdx = (showClicks && showAtc) ? 4 : 3;
 
@@ -1352,7 +1358,7 @@ export function AggregatedViewTable() {
                                                 periodValues.push(
                                                     pd?.ctr ? formatPercent(pd.ctr) : (pd?.impressions > 0 ? formatPercent((pdTotalClicks / pd.impressions) * 100) : "—"),
                                                     pd?.spend_percent_share !== undefined ? `${pd.spend_percent_share.toFixed(1)}%` : "—",
-                                                    pd ? formatCurrency(pd.spends) : "—",
+                                                    pd ? formatSpendOrSalesCurrency(pd.spends) : "—",
                                                     pd?.cpc ? formatCurrency(pd.cpc) : (pd && pdTotalClicks > 0 ? formatCurrency(pd.spends / pdTotalClicks) : "—"),
                                                     pd ? formatNumber(pd.orders) : "—",
                                                     pd?.aov ? formatCurrency(pd.aov) : (pd?.orders > 0 ? formatCurrency(pd.sales / pd.orders) : "—"),
@@ -1361,7 +1367,7 @@ export function AggregatedViewTable() {
                                                         : (pd && (useImpressionsConversion ? pd.impressions > 0 : pdTotalClicks > 0)
                                                             ? formatPercent((pd.orders / (useImpressionsConversion ? pd.impressions : pdTotalClicks)) * 100)
                                                             : "—"),
-                                                    pd ? formatCurrency(pd.sales) : "—"
+                                                    pd ? formatSpendOrSalesCurrency(pd.sales) : "—"
                                                 );
 
                                                 return (

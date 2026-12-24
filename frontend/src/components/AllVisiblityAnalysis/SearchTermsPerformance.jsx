@@ -1,20 +1,24 @@
-import React, { useState, useEffect, useCallback, useContext, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useContext, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { FilterContext } from "../../utils/FilterContext";
 import { fetchSearchTermsPerformance, fetchSearchTermsLocations, fetchSearchTermsBrandBreakdown, fetchVisibilityFilterOptions } from "../../api/visibilityService";
 import { useAuth } from "../../utils/AuthContext";
 import { motion, AnimatePresence } from "framer-motion";
-import { Download, Search, X, Filter, ChevronRight, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar } from "lucide-react";
+import { Download, Search, X, Filter, ChevronRight, TrendingUp, ExternalLink, SlidersHorizontal, Check, PieChart, Calendar, Info } from "lucide-react";
 import VisibilityTrendsCompetitionDrawer from "./VisibilityTrendsCompetitionDrawer";
 
 const ALL_KPIS = [
   { id: "searchVolume", label: "Search Volume", group: "Volume", description: "Search query volume for keyword", keywordOnly: true },
   { id: "leadingBrand", label: "Leading Brand", group: "Brand", description: "Top ranking brand by Overall SOS", keywordOnly: true, hideIfSugar: true },
-  { id: "overallSOS", label: "Overall SOS", group: "SOS", description: "Share of Search across all positions" },
+  { id: "overallSOS", label: "Overall SOS", group: "SOS", description: "Share of Search across all positions", hideInSku: true },
   { id: "overallSOV", label: "Overall SOV", group: "SOV", description: "Share of Voice based on weighted impressions", keywordOnly: true },
-  { id: "organicSOS", label: "Organic SOS", group: "SOS", description: "Organic (non-sponsored) Share of Search" },
+  { id: "organicSOS", label: "Organic SOS", group: "SOS", description: "Organic (non-sponsored) Share of Search", hideInSku: true },
   { id: "organicSOV", label: "Organic SOV", group: "SOV", description: "Organic Share of Voice based on weighted impressions", keywordOnly: true },
-  { id: "paidSOS", label: "Paid SOS", group: "SOS", description: "Paid (sponsored) Share of Search" },
+  { id: "paidSOS", label: "Paid SOS", group: "SOS", description: "Paid (sponsored) Share of Search", hideInSku: true },
   { id: "adSOV", label: "Ad SOV", group: "SOV", description: "Ad (sponsored) Share of Voice based on weighted impressions", keywordOnly: true },
+  { id: "adPosition", label: "Ad Position", group: "Position", description: "Average sponsored search ranking position", skuOnly: true },
+  { id: "organicPosition", label: "Organic Position", group: "Position", description: "Average organic search ranking position", skuOnly: true },
+  { id: "shelfPresence", label: "# Shelf Presence", group: "Shelf Presence", description: "Days the SKU held Top 5, Top 10, and Top 20 search slots", skuOnly: true },
 ];
 
 const DEFAULT_VISIBLE_KPIS = {
@@ -26,8 +30,181 @@ const DEFAULT_VISIBLE_KPIS = {
   organicSOV: true,
   paidSOS: true,
   adSOV: true,
+  adPosition: true,
+  organicPosition: true,
+  shelfPresence: true,
 };
 
+
+const SHELF_PRESENCE_TOOLTIPS = {
+  summary: {
+    title: "# Shelf Presence",
+    badge: "Days Count",
+    description: "Number of distinct days the SKU appeared within top search result positions over the selected period.",
+    items: [
+      { label: "Top 5", badge: "Ranks 1–5", detail: "High-visibility prime slots" },
+      { label: "Top 10", badge: "Ranks 1–10", detail: "First-fold shelf visibility" },
+      { label: "Top 20", badge: "Ranks 1–20", detail: "Extended top search coverage" },
+    ],
+  },
+  top5: {
+    title: "Top 5 Shelf Presence",
+    badge: "Ranks 1–5",
+    description: "Number of distinct days the SKU ranked within positions 1–5 in search results over the selected period.",
+  },
+  top10: {
+    title: "Top 10 Shelf Presence",
+    badge: "Ranks 1–10",
+    description: "Number of distinct days the SKU ranked within positions 1–10 in search results over the selected period.",
+  },
+  top20: {
+    title: "Top 20 Shelf Presence",
+    badge: "Ranks 1–20",
+    description: "Number of distinct days the SKU ranked within positions 1–20 in search results over the selected period.",
+  },
+  adPos: {
+    title: "Ad. Position",
+    badge: "Sponsored",
+    description: "Average search ranking position across sponsored (paid) search placements for relevant keywords.",
+  },
+  organicPos: {
+    title: "Organic Position",
+    badge: "Non-Paid",
+    description: "Average search ranking position across organic (non-paid) search placements for relevant keywords.",
+  },
+};
+
+/**
+ * Floating viewport-clamped hover tooltip rendered via portal so table overflow containers never clip it.
+ */
+const InfoTooltip = ({ title, badge, description, items, size = 12 }) => {
+  const triggerRef = useRef(null);
+  const [pos, setPos] = useState(null);
+
+  const openTooltip = () => {
+    if (!triggerRef.current) return;
+    const rect = triggerRef.current.getBoundingClientRect();
+    const tooltipW = items ? 292 : 264;
+    const margin = 12;
+    const centerX = rect.left + rect.width / 2;
+    const clampedLeft = Math.max(margin, Math.min(window.innerWidth - tooltipW - margin, centerX - tooltipW / 2));
+    const showBelow = rect.top < (items ? 210 : 140);
+    setPos({
+      width: tooltipW,
+      left: clampedLeft,
+      top: showBelow ? rect.bottom + 8 : rect.top - 8,
+      showBelow,
+      arrowOffset: Math.max(14, Math.min(tooltipW - 14, centerX - clampedLeft)),
+    });
+  };
+
+  const closeTooltip = () => setPos(null);
+
+  return (
+    <>
+      <span
+        ref={triggerRef}
+        tabIndex={0}
+        aria-label={title}
+        onMouseEnter={openTooltip}
+        onMouseLeave={closeTooltip}
+        onFocus={openTooltip}
+        onBlur={closeTooltip}
+        style={{
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          verticalAlign: "middle",
+          marginLeft: 3,
+          padding: 2,
+          borderRadius: "999px",
+          cursor: "help",
+          color: pos ? "#2563eb" : "#94a3b8",
+          background: pos ? "#eff6ff" : "transparent",
+          transition: "all 0.15s ease",
+          outline: "none",
+        }}
+      >
+        <Info size={size} strokeWidth={2.1} />
+      </span>
+      {pos && typeof document !== "undefined" && createPortal(
+        <div
+          role="tooltip"
+          style={{
+            position: "fixed",
+            left: pos.left,
+            top: pos.top,
+            width: pos.width,
+            transform: pos.showBelow ? "translateY(0)" : "translateY(-100%)",
+            zIndex: 10050,
+            pointerEvents: "none",
+            background: "linear-gradient(145deg, #0f172a 0%, #1e293b 100%)",
+            color: "#f8fafc",
+            borderRadius: 12,
+            border: "1px solid rgba(148, 163, 184, 0.24)",
+            boxShadow: "0 20px 35px -8px rgba(15, 23, 42, 0.38), 0 6px 14px -3px rgba(15, 23, 42, 0.22)",
+            padding: "11px 13px",
+            fontFamily: "'Inter', sans-serif",
+            textAlign: "left",
+            textTransform: "none",
+            letterSpacing: "normal",
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 6 }}>
+            <span style={{ fontSize: 12, fontWeight: 700, color: "#f8fafc", lineHeight: 1.25 }}>{title}</span>
+            {badge && (
+              <span style={{
+                fontSize: 10,
+                fontWeight: 600,
+                color: "#93c5fd",
+                background: "rgba(59, 130, 246, 0.18)",
+                border: "1px solid rgba(96, 165, 250, 0.3)",
+                borderRadius: 999,
+                padding: "2px 7px",
+                whiteSpace: "nowrap",
+              }}>
+                {badge}
+              </span>
+            )}
+          </div>
+          {description && (
+            <p style={{ margin: 0, fontSize: 11.5, fontWeight: 400, color: "#cbd5e1", lineHeight: 1.48 }}>
+              {description}
+            </p>
+          )}
+          {items && items.length > 0 && (
+            <div style={{ marginTop: 9, paddingTop: 8, borderTop: "1px solid rgba(148, 163, 184, 0.18)", display: "flex", flexDirection: "column", gap: 6 }}>
+              {items.map((tier) => (
+                <div key={tier.label} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, fontSize: 11 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                    <span style={{ fontWeight: 700, color: "#f1f5f9", minWidth: 44 }}>{tier.label}</span>
+                    <span style={{ color: "#94a3b8" }}>{tier.detail}</span>
+                  </div>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#7dd3fc", background: "rgba(56, 189, 248, 0.12)", borderRadius: 4, padding: "1px 6px", whiteSpace: "nowrap" }}>
+                    {tier.badge}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          <div
+            style={{
+              position: "absolute",
+              left: pos.arrowOffset - 5,
+              ...(pos.showBelow
+                ? { top: -5, borderTop: "1px solid rgba(148, 163, 184, 0.24)", borderLeft: "1px solid rgba(148, 163, 184, 0.24)", background: "#0f172a" }
+                : { bottom: -5, borderRight: "1px solid rgba(148, 163, 184, 0.24)", borderBottom: "1px solid rgba(148, 163, 184, 0.24)", background: "#1e293b" }),
+              width: 9,
+              height: 9,
+              transform: "rotate(45deg)",
+            }}
+          />
+        </div>,
+        document.body
+      )}
+    </>
+  );
+};
 
 const sosColor = (val) => {
   if (val === 0) return "#94a3b8";
@@ -130,9 +307,12 @@ const DrilldownModal = ({
   const downloadModalCSV = () => {
     if (!items || items.length === 0) return;
     const isKeyword = type === "keyword";
+    const isSkuModal = type === "sku";
     const headers = isKeyword
       ? ["Keyword", "Ad Position", "Organic Position", "Top 5 Days", "Top 10 Days", "Top 20 Days"]
-      : [type === "sku" ? "SKU" : "Keyword", "Ad Position", "Organic Position", "Overall SOS", "Organic SOS", "Paid SOS"];
+      : isSkuModal
+        ? ["SKU", "Ad Position", "Organic Position"]
+        : ["Keyword", "Ad Position", "Organic Position", "Overall SOS", "Organic SOS", "Paid SOS"];
     
     if (showWeightedMetrics) headers.push(...weightedSkuColumns.map(column => column.label));
     const rows = items.map(it => isKeyword ? [
@@ -142,6 +322,11 @@ const DrilldownModal = ({
       it.top5Days || 0,
       it.top10Days || 0,
       it.top20Days || 0,
+    ] : isSkuModal ? [
+      `"${(it.name || "").replace(/"/g, '""')}"`,
+      it.adPosition || "",
+      it.organicPosition || "",
+      ...(showWeightedMetrics ? weightedSkuColumns.map(({ key }) => weightedValue(it[key])) : []),
     ] : [
       `"${(it.name || "").replace(/"/g, '""')}"`,
       it.adPosition || "",
@@ -250,13 +435,16 @@ const DrilldownModal = ({
                 </th>
                 {type === "keyword" ? (
                   <th colSpan={3} style={{ textAlign: "center", padding: "8px 12px 4px", color: "#0f172a", fontWeight: 700, fontSize: 12, fontFamily: "'Inter', sans-serif", borderBottom: "1px solid #e2e8f0", letterSpacing: "-0.01em", background: "#f8fafc" }}>
-                    # Shelf Presence
+                    <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                      # Shelf Presence
+                      <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.summary} size={12} />
+                    </span>
                   </th>
-                ) : (
+                ) : type !== "sku" ? (
                   <th colSpan={3} style={{ textAlign: "center", padding: "8px 12px 4px", color: "#0f172a", fontWeight: 700, fontSize: 12, fontFamily: "'Inter', sans-serif", borderBottom: "1px solid #e2e8f0", letterSpacing: "-0.01em", background: "#f8fafc" }}>
                     Share of Search (SOS)
                   </th>
-                )}
+                ) : null}
                 {showWeightedMetrics && weightedSkuColumns.map(column => (
                   <th key={column.key} rowSpan={2} scope="col" title={column.formula}
                     className="w-24 border-b-2 border-slate-200 bg-slate-50 px-3 py-2 text-center align-middle text-xs font-bold text-slate-700">
@@ -266,30 +454,45 @@ const DrilldownModal = ({
               </tr>
               <tr style={{ borderBottom: "2px solid #e2e8f0" }}>
                 <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                  Ad. <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="The average search ranking position of a brand’s products across sponsored or paid search results for relevant keywords.">ⓘ</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Ad.
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.adPos} size={11} />
+                  </span>
                 </th>
                 <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                  Organic <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="The average search ranking position of a brand’s products across organic (non-paid) search results for relevant keywords.">ⓘ</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Organic
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.organicPos} size={11} />
+                  </span>
                 </th>
                 {type === "keyword" ? (
                   <>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                      Top 5 <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="Number of days the SKU held a top 5 search slot over the selected period">ⓘ</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                        Top 5
+                        <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top5} size={11} />
+                      </span>
                     </th>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                      Top 10 <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="Number of days the SKU held a top 10 search slot over the selected period">ⓘ</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                        Top 10
+                        <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top10} size={11} />
+                      </span>
                     </th>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>
-                      Top 20 <span style={{ color: "#94a3b8", fontWeight: 400, fontSize: 10, cursor: "help" }} title="Number of days the SKU held a top 20 search slot over the selected period">ⓘ</span>
+                      <span style={{ display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                        Top 20
+                        <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top20} size={11} />
+                      </span>
                     </th>
                   </>
-                ) : (
+                ) : type !== "sku" ? (
                   <>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>Overall</th>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>Organic</th>
                     <th style={{ textAlign: "center", padding: "8px 12px", color: "#64748b", fontWeight: 600, fontSize: 11, textTransform: "uppercase", letterSpacing: "0.06em", fontFamily: "'Inter', sans-serif", background: "#f8fafc", borderBottom: "2px solid #e2e8f0" }}>Paid</th>
                   </>
-                )}
+                ) : null}
               </tr>
             </thead>
             <tbody>
@@ -400,13 +603,13 @@ const DrilldownModal = ({
                           </div>
                         </td>
                       </>
-                    ) : (
+                    ) : type !== "sku" ? (
                       <>
                         <td style={{ textAlign: "center", padding: "12px" }}><SOSValue value={item.overallSOS} /></td>
                         <td style={{ textAlign: "center", padding: "12px" }}><SOSValue value={item.organicSOS} /></td>
                         <td style={{ textAlign: "center", padding: "12px" }}><SOSValue value={item.paidSOS} /></td>
                       </>
-                    )}
+                    ) : null}
                     {showWeightedMetrics && <WeightedSkuCells metrics={item} />}
                   </tr>
                   
@@ -470,13 +673,13 @@ const DrilldownModal = ({
                             </div>
                           </td>
                         </>
-                      ) : (
+                      ) : type !== "sku" ? (
                         <>
                           <td style={{ textAlign: "center", padding: "8px" }}><SOSValue value={loc.overallSOS} fontSize={12} /></td>
                           <td style={{ textAlign: "center", padding: "8px" }}><SOSValue value={loc.organicSOS} fontSize={12} /></td>
                           <td style={{ textAlign: "center", padding: "8px" }}><SOSValue value={loc.paidSOS} fontSize={12} /></td>
                         </>
-                      )}
+                      ) : null}
                       {showWeightedMetrics && <WeightedSkuCells metrics={item.weightedByCity?.[loc.city?.trim().toLowerCase()]} />}
                     </tr>
                   ))}
@@ -615,6 +818,8 @@ export default function SearchTermsPerformance() {
   const activeKpis = useMemo(() => {
     return ALL_KPIS.filter(kpi => {
       if (activeView !== "keyword" && kpi.keywordOnly) return false;
+      if (activeView !== "sku" && kpi.skuOnly) return false;
+      if (activeView === "sku" && kpi.hideInSku) return false;
       if (kpi.hideIfSugar && isSugarUser) return false;
       return visibleKpis[kpi.id] !== false;
     });
@@ -623,6 +828,8 @@ export default function SearchTermsPerformance() {
   const availableKpisForModal = useMemo(() => {
     return ALL_KPIS.filter(kpi => {
       if (activeView !== "keyword" && kpi.keywordOnly) return false;
+      if (activeView !== "sku" && kpi.skuOnly) return false;
+      if (activeView === "sku" && kpi.hideInSku) return false;
       if (kpi.hideIfSugar && isSugarUser) return false;
       return true;
     });
@@ -648,6 +855,23 @@ export default function SearchTermsPerformance() {
     if (!val || val === "All" || (Array.isArray(val) && val.length === 0)) return "All";
     return Array.isArray(val) ? val.join(',') : String(val);
   };
+
+  const isEcommerce = useMemo(() => {
+    const chanStr = normalize(selectedChannel).toLowerCase();
+    if (['ecommerce', 'e-commerce', 'ecom'].some(c => chanStr.includes(c))) {
+      return true;
+    }
+    const activePlat = normalize(
+      localFilters.platform.length > 0
+        ? localFilters.platform
+        : (activeView === "sku" ? currentSkuPlatform : globalPlatform)
+    ).toLowerCase();
+    if (!activePlat || activePlat === "all") return false;
+    const plats = activePlat.split(",").map(s => s.trim()).filter(Boolean);
+    return plats.length > 0 && plats.every(p =>
+      p.includes("ecom") || p.includes("e-com") || p.includes("amazon") || p.includes("flipkart") || p.includes("myntra") || p.includes("nykaa")
+    );
+  }, [selectedChannel, localFilters.platform, activeView, currentSkuPlatform, globalPlatform]);
 
   const filterParams = useMemo(() => {
     if (activeView === "banner") return null;
@@ -943,23 +1167,26 @@ export default function SearchTermsPerformance() {
     const headers = [
       activeView === "keyword" ? "Keyword" : (activeView === "brand" ? "Brand" : "SKU"),
       ...(isSku ? ["Offtake Share"] : []),
-      ...activeKpis.map(k => k.label)
+      ...activeKpis.flatMap(k => k.id === "shelfPresence" ? ["Shelf Presence (Top 5)", "Shelf Presence (Top 10)", "Shelf Presence (Top 20)"] : [k.label])
     ];
       
     const rows = items.map(item => {
       const row = [
         `"${(item.name || "").replace(/"/g, '""')}"`,
         ...(isSku ? [`"${item.offtakeShare != null ? Number(item.offtakeShare).toFixed(2) + '%' : '—'}"`] : []),
-        ...activeKpis.map(k => {
-          if (k.id === "searchVolume") return `"${item.searchVolume != null ? item.searchVolume : 0}"`;
-          if (k.id === "leadingBrand") return `"${(item.leadingBrand || "").replace(/"/g, '""')}"`;
-          if (k.id === "overallSOS") return `"${(item.overallSOS || 0).toFixed(2)}%"`;
-          if (k.id === "overallSOV") return `"${item.overallSOV != null ? item.overallSOV.toFixed(2) + '%' : '—'}"`;
-          if (k.id === "organicSOS") return `"${(item.organicSOS || 0).toFixed(2)}%"`;
-          if (k.id === "organicSOV") return `"${item.organicSOV != null ? item.organicSOV.toFixed(2) + '%' : '—'}"`;
-          if (k.id === "paidSOS") return `"${(item.paidSOS || 0).toFixed(2)}%"`;
-          if (k.id === "adSOV") return `"${item.adSOV != null ? item.adSOV.toFixed(2) + '%' : '—'}"`;
-          return '""';
+        ...activeKpis.flatMap(k => {
+          if (k.id === "searchVolume") return [`"${item.searchVolume != null ? item.searchVolume : 0}"`];
+          if (k.id === "leadingBrand") return [`"${(item.leadingBrand || "").replace(/"/g, '""')}"`];
+          if (k.id === "overallSOS") return [`"${(item.overallSOS || 0).toFixed(2)}%"`];
+          if (k.id === "overallSOV") return [`"${item.overallSOV != null ? item.overallSOV.toFixed(2) + '%' : '—'}"`];
+          if (k.id === "organicSOS") return [`"${(item.organicSOS || 0).toFixed(2)}%"`];
+          if (k.id === "organicSOV") return [`"${item.organicSOV != null ? item.organicSOV.toFixed(2) + '%' : '—'}"`];
+          if (k.id === "paidSOS") return [`"${(item.paidSOS || 0).toFixed(2)}%"`];
+          if (k.id === "adSOV") return [`"${item.adSOV != null ? item.adSOV.toFixed(2) + '%' : '—'}"`];
+          if (k.id === "adPosition") return [`"${item.adPosition || '—'}"`];
+          if (k.id === "organicPosition") return [`"${item.organicPosition || '—'}"`];
+          if (k.id === "shelfPresence") return [`"${item.top5Days ?? 0}d"`, `"${item.top10Days ?? 0}d"`, `"${item.top20Days ?? 0}d"`];
+          return ['""'];
         })
       ];
       return row;
@@ -1001,6 +1228,7 @@ export default function SearchTermsPerformance() {
     const colWidths = activeKpis.map(kpi => {
       if (kpi.id === "searchVolume") return "110px";
       if (kpi.id === "leadingBrand") return "125px";
+      if (kpi.id === "shelfPresence") return "240px";
       return activeKpis.length <= 4 ? "120px" : "95px";
     });
     return [firstCol, ...colWidths].join(" ");
@@ -1214,8 +1442,29 @@ export default function SearchTermsPerformance() {
             }))
           ].map((h, i) => (
             <div key={h.id || i} style={{ textAlign: i === 0 ? "left" : "center" }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.07em" }}>{h.label}</div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: "#475569", textTransform: "uppercase", letterSpacing: "0.07em", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                {h.label}
+                {h.id === "shelfPresence" && (
+                  <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.summary} size={12} />
+                )}
+              </div>
               {h.sub && <div style={{ fontSize: 10, fontWeight: 500, color: "#94a3b8", marginTop: 1 }}>{h.sub}</div>}
+              {h.id === "shelfPresence" && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", marginTop: 6, paddingTop: 4, borderTop: "1px solid #e2e8f0" }}>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Top 5
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top5} size={11} />
+                  </span>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Top 10
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top10} size={11} />
+                  </span>
+                  <span style={{ fontSize: 10, fontWeight: 600, color: "#64748b", textTransform: "uppercase", letterSpacing: "0.05em", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
+                    Top 20
+                    <InfoTooltip {...SHELF_PRESENCE_TOOLTIPS.top20} size={11} />
+                  </span>
+                </div>
+              )}
             </div>
           ))}
         </div>
@@ -1625,23 +1874,55 @@ export default function SearchTermsPerformance() {
                     </div>
                   )}
 
-                  {visibleKpis.overallSOS && (
+                  {visibleKpis.overallSOS && activeView !== "sku" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.overallSOS} /></div>
                   )}
                   {visibleKpis.overallSOV && activeView === "keyword" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.overallSOV} /></div>
                   )}
-                  {visibleKpis.organicSOS && (
+                  {visibleKpis.organicSOS && activeView !== "sku" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.organicSOS} /></div>
                   )}
                   {visibleKpis.organicSOV && activeView === "keyword" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.organicSOV} /></div>
                   )}
-                  {visibleKpis.paidSOS && (
+                  {visibleKpis.paidSOS && activeView !== "sku" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.paidSOS} /></div>
                   )}
                   {visibleKpis.adSOV && activeView === "keyword" && (
                     <div style={{ textAlign: "center" }}><SOSValue value={row.adSOV} /></div>
+                  )}
+                  {visibleKpis.adPosition !== false && activeView === "sku" && (
+                    <div style={{ textAlign: "center" }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: row.adPosition ? "#0f172a" : "#94a3b8", fontFamily: "'Inter', sans-serif" }}>
+                        {row.adPosition || "—"}
+                      </span>
+                    </div>
+                  )}
+                  {visibleKpis.organicPosition !== false && activeView === "sku" && (
+                    <div style={{ textAlign: "center" }}>
+                      <span style={{ fontSize: 14, fontWeight: 700, color: row.organicPosition ? "#0f172a" : "#94a3b8", fontFamily: "'Inter', sans-serif" }}>
+                        {row.organicPosition || "—"}
+                      </span>
+                    </div>
+                  )}
+                  {visibleKpis.shelfPresence !== false && activeView === "sku" && (
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", alignItems: "center", textAlign: "center" }}>
+                      {[
+                        { val: row.top5Days || 0, label: "Top 5" },
+                        { val: row.top10Days || 0, label: "Top 10" },
+                        { val: row.top20Days || 0, label: "Top 20" },
+                      ].map((sp, spIdx) => (
+                        <div key={spIdx} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4 }}>
+                          <span style={{ fontSize: 13, fontWeight: 700, color: sp.val > 0 ? "#0f172a" : "#94a3b8", fontFamily: "'Inter', sans-serif" }}>
+                            {sp.val}
+                          </span>
+                          <span title={`${sp.val} days in ${sp.label}`} style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 17, height: 17, borderRadius: 4, border: "1px solid #bfdbfe", background: "#eff6ff", color: "#2563eb" }}>
+                            <Calendar size={10} />
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
 
@@ -1654,12 +1935,21 @@ export default function SearchTermsPerformance() {
                         <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Search Volume</div>
                       )}
                       {visibleKpis.leadingBrand && activeView === "keyword" && !isSugarUser && <div />}
-                      {visibleKpis.overallSOS && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Overall SOS</div>}
+                      {visibleKpis.overallSOS && activeView !== "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Overall SOS</div>}
                       {visibleKpis.overallSOV && activeView === "keyword" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Overall SOV</div>}
-                      {visibleKpis.organicSOS && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Organic SOS</div>}
+                      {visibleKpis.organicSOS && activeView !== "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Organic SOS</div>}
                       {visibleKpis.organicSOV && activeView === "keyword" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Organic SOV</div>}
-                      {visibleKpis.paidSOS && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Paid SOS</div>}
+                      {visibleKpis.paidSOS && activeView !== "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Paid SOS</div>}
                       {visibleKpis.adSOV && activeView === "keyword" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Ad SOV</div>}
+                      {visibleKpis.adPosition !== false && activeView === "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Ad Position</div>}
+                      {visibleKpis.organicPosition !== false && activeView === "sku" && <div style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em", textAlign: "center" }}>Organic Position</div>}
+                      {visibleKpis.shelfPresence !== false && activeView === "sku" && (
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", textAlign: "center" }}>
+                          <span style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>Top 5</span>
+                          <span style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>Top 10</span>
+                          <span style={{ fontSize: 10, fontWeight: 600, color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.06em" }}>Top 20</span>
+                        </div>
+                      )}
                     </div>
 
                     {locationLoading[row.name] ? (
@@ -1683,17 +1973,34 @@ export default function SearchTermsPerformance() {
                             </div>
                           )}
                           {visibleKpis.leadingBrand && activeView === "keyword" && !isSugarUser && <div />}
-                          {visibleKpis.overallSOS && <div style={{ textAlign: "center" }}><SOSValue value={loc.overallSOS} /></div>}
+                          {visibleKpis.overallSOS && activeView !== "sku" && <div style={{ textAlign: "center" }}><SOSValue value={loc.overallSOS} /></div>}
                           {visibleKpis.overallSOV && activeView === "keyword" && (
                             <div style={{ textAlign: "center" }}><SOSValue value={loc.overallSOV} /></div>
                           )}
-                          {visibleKpis.organicSOS && <div style={{ textAlign: "center" }}><SOSValue value={loc.organicSOS} /></div>}
+                          {visibleKpis.organicSOS && activeView !== "sku" && <div style={{ textAlign: "center" }}><SOSValue value={loc.organicSOS} /></div>}
                           {visibleKpis.organicSOV && activeView === "keyword" && (
                             <div style={{ textAlign: "center" }}><SOSValue value={loc.organicSOV} /></div>
                           )}
-                          {visibleKpis.paidSOS && <div style={{ textAlign: "center" }}><SOSValue value={loc.paidSOS} /></div>}
+                          {visibleKpis.paidSOS && activeView !== "sku" && <div style={{ textAlign: "center" }}><SOSValue value={loc.paidSOS} /></div>}
                           {visibleKpis.adSOV && activeView === "keyword" && (
                             <div style={{ textAlign: "center" }}><SOSValue value={loc.adSOV} /></div>
+                          )}
+                          {visibleKpis.adPosition !== false && activeView === "sku" && (
+                            <div style={{ textAlign: "center", fontSize: 13, fontWeight: 700, color: loc.paidRank ? "#0f172a" : "#94a3b8" }}>
+                              {loc.paidRank || "—"}
+                            </div>
+                          )}
+                          {visibleKpis.organicPosition !== false && activeView === "sku" && (
+                            <div style={{ textAlign: "center", fontSize: 13, fontWeight: 700, color: loc.organicRank ? "#0f172a" : "#94a3b8" }}>
+                              {loc.organicRank || "—"}
+                            </div>
+                          )}
+                          {visibleKpis.shelfPresence !== false && activeView === "sku" && (
+                            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", textAlign: "center" }}>
+                              <span style={{ fontSize: 13, fontWeight: 700, color: (loc.top5Days || 0) > 0 ? "#0f172a" : "#94a3b8" }}>{loc.top5Days || 0}</span>
+                              <span style={{ fontSize: 13, fontWeight: 700, color: (loc.top10Days || 0) > 0 ? "#0f172a" : "#94a3b8" }}>{loc.top10Days || 0}</span>
+                              <span style={{ fontSize: 13, fontWeight: 700, color: (loc.top20Days || 0) > 0 ? "#0f172a" : "#94a3b8" }}>{loc.top20Days || 0}</span>
+                            </div>
                           )}
                         </div>
                       ))
@@ -1742,7 +2049,7 @@ export default function SearchTermsPerformance() {
             setExpandedKeywordLocations({});
             setKeywordLocationLoading({});
           }} 
-          onToggleLocations={toggleKeywordLocations}
+          onToggleLocations={isEcommerce ? undefined : toggleKeywordLocations}
           expandedLocs={expandedKeywordLocations}
           locsLoading={keywordLocationLoading}
         />

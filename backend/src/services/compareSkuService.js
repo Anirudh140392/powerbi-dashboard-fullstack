@@ -6,6 +6,7 @@
 import { queryClickHouse, calculateConversion } from '../config/clickhouse.js';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
 import { normalizeFilterArray } from './marketShareHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 import dayjs from 'dayjs';
 
 // ─── Helper: escape strings for ClickHouse ─────────────────────────
@@ -353,10 +354,10 @@ export const getCompareSkuMetrics = async (filters = {}) => {
             startDate = dayjs(filters.maxAllowedDate).endOf('day');
         }
 
-        // Previous period (same duration)
-        const diff = endDate.diff(startDate, 'day') + 1;
-        const prevEndDate = startDate.subtract(1, 'day').endOf('day');
-        const prevStartDate = prevEndDate.subtract(diff - 1, 'day').startOf('day');
+        // Previous period (explicit compare dates or exact same dates of previous month)
+        const { prevStart: rawPrevStart, prevEnd: rawPrevEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+        const prevStartDate = rawPrevStart.startOf('day');
+        const prevEndDate = rawPrevEnd.endOf('day');
 
         // Platform/Brand/Category/Location filters
         const platArr = normalizeFilterArray(filters.platforms);

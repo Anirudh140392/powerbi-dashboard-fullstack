@@ -6,6 +6,7 @@
 
 import { queryClickHouse } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 
 /**
  * Helper to escape ClickHouse strings
@@ -30,16 +31,10 @@ async function getVisibilitySignals(filters = {}) {
         const endDate = filters.endDate || dayjs().format('YYYY-MM-DD');
         const startDate = filters.startDate || dayjs().subtract(30, 'days').format('YYYY-MM-DD');
 
-        // Use compare dates if provided, otherwise auto-calculate previous period
-        let prevStartDate, prevEndDate;
-        if (filters.compareStartDate && filters.compareEndDate) {
-            prevStartDate = filters.compareStartDate;
-            prevEndDate = filters.compareEndDate;
-        } else {
-            const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-            prevEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-            prevStartDate = dayjs(prevEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-        }
+        // Use compare dates if provided, otherwise exact same dates of previous month
+        const { prevStart: _pS, prevEnd: _pE } = getComparisonPeriodRange(filters, startDate, endDate);
+        const prevStartDate = _pS.format('YYYY-MM-DD');
+        const prevEndDate = _pE.format('YYYY-MM-DD');
 
         // Build WHERE clauses for ClickHouse
         let whereConditions = [`toDate(DATE) BETWEEN '${startDate}' AND '${endDate}'`, `POSITION < 11`];

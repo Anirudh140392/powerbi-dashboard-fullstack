@@ -18,9 +18,21 @@ export const GetInventoryOverview = async (req, res) => {
 /**
  * Get available channels for inventory analysis filters
  */
+const extractInvDateFilters = (req) => {
+    const hasStart = Boolean(req.query.startDate);
+    const hasEnd = Boolean(req.query.endDate);
+    if (!hasStart && !hasEnd) return { startDate: null, endDate: null };
+    const dated = applyQcDateFilter({ startDate: req.query.startDate || null, endDate: req.query.endDate || null }, req);
+    return {
+        startDate: hasStart ? (dated.startDate || null) : null,
+        endDate: dated.endDate || null,
+    };
+};
+
 export const GetInventoryChannels = async (req, res) => {
     try {
-        const channels = await inventoryAnalysisService.getChannels();
+        const dateFilters = extractInvDateFilters(req);
+        const channels = await inventoryAnalysisService.getChannels(dateFilters);
         res.json(channels);
     } catch (error) {
         console.error('Error fetching inventory channels:', error);
@@ -34,7 +46,8 @@ export const GetInventoryChannels = async (req, res) => {
 export const GetInventoryPlatforms = async (req, res) => {
     try {
         const { channel, productType } = req.query;
-        const platforms = await inventoryAnalysisService.getPlatforms(channel, productType);
+        const dateFilters = extractInvDateFilters(req);
+        const platforms = await inventoryAnalysisService.getPlatforms(channel, productType, dateFilters);
         res.json(platforms);
     } catch (error) {
         console.error('Error fetching inventory platforms:', error);
@@ -48,7 +61,8 @@ export const GetInventoryPlatforms = async (req, res) => {
 export const GetInventoryBrands = async (req, res) => {
     try {
         const { channel, platform, category, productType } = req.query;
-        const brands = await inventoryAnalysisService.getBrands(channel, platform, category, productType);
+        const dateFilters = extractInvDateFilters(req);
+        const brands = await inventoryAnalysisService.getBrands(channel, platform, category, productType, dateFilters);
         res.json(brands);
     } catch (error) {
         console.error('Error fetching inventory brands:', error);
@@ -62,7 +76,8 @@ export const GetInventoryBrands = async (req, res) => {
 export const GetInventoryCategories = async (req, res) => {
     try {
         const { channel, platform, productType } = req.query;
-        const categories = await inventoryAnalysisService.getCategories(channel, platform, productType);
+        const dateFilters = extractInvDateFilters(req);
+        const categories = await inventoryAnalysisService.getCategories(channel, platform, productType, dateFilters);
         res.json(categories);
     } catch (error) {
         console.error('Error fetching inventory categories:', error);
@@ -76,7 +91,8 @@ export const GetInventoryCategories = async (req, res) => {
 export const GetInventoryLocations = async (req, res) => {
     try {
         const { channel, platform, brand, category, productType } = req.query;
-        const locations = await inventoryAnalysisService.getLocations(channel, platform, brand, category, productType);
+        const dateFilters = extractInvDateFilters(req);
+        const locations = await inventoryAnalysisService.getLocations(channel, platform, brand, category, productType, dateFilters);
         res.json(locations);
     } catch (error) {
         console.error('Error fetching inventory locations:', error);
@@ -90,7 +106,8 @@ export const GetInventoryLocations = async (req, res) => {
 export const GetInventoryMsls = async (req, res) => {
     try {
         const { channel, platform, category, brand, location, productType } = req.query;
-        const msls = await inventoryAnalysisService.getMsls(channel, platform, category, brand, location, productType);
+        const dateFilters = extractInvDateFilters(req);
+        const msls = await inventoryAnalysisService.getMsls(channel, platform, category, brand, location, productType, dateFilters);
         res.json(msls);
     } catch (error) {
         console.error('Error fetching inventory MSL values:', error);

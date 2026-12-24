@@ -864,6 +864,19 @@ const RANK_OPTIONS = [
   { label: 'Top 40', value: 'Top 40' },
 ];
 
+const hasActiveFilterValue = (val) => {
+  if (!val) return false;
+  if (Array.isArray(val)) {
+    const active = val.filter((v) => {
+      const s = String(v).trim().toLowerCase();
+      return s !== "" && s !== "all" && s !== "none";
+    });
+    return active.length > 0;
+  }
+  const str = String(val).trim().toLowerCase();
+  return str !== "" && str !== "all" && str !== "none";
+};
+
 const TrendView = ({ mode, filters, city, onBackToTable, onSwitchToKpi, competitionBrands = [] }) => {
   // ✅ single selected KPI
   const [activeMetric, setActiveMetric] = useState("overall_sos");
@@ -906,31 +919,31 @@ const TrendView = ({ mode, filters, city, onBackToTable, onSwitchToKpi, competit
   }, [globalRank]);
 
   const hasKeywordFilter = useMemo(() => {
-    const isNotAll = (val) => {
-      if (!val) return false;
-      if (Array.isArray(val)) {
-        if (val.length === 0) return false;
-        return !val.some(v => String(v).toLowerCase() === 'all');
-      }
-      return String(val).toLowerCase() !== 'all';
-    };
-    return mode === 'keyword' || isNotAll(filters?.productNames) || isNotAll(filters?.keywordType);
+    return mode === 'keyword' || hasActiveFilterValue(filters?.productNames) || hasActiveFilterValue(filters?.keywordType);
+  }, [mode, filters]);
+
+  const hasSkuFilter = useMemo(() => {
+    return mode === 'sku' || hasActiveFilterValue(filters?.skus);
   }, [mode, filters]);
 
   const activeKpiKeys = useMemo(() => {
-    const keys = [...BASE_KPI_KEYS];
+    const keys = BASE_KPI_KEYS.map((k) => ({ ...k, disabled: hasSkuFilter }));
     if (!hasKeywordFilter) {
-      keys.push(...OFFTAKE_KPI_KEYS);
+      keys.push(...OFFTAKE_KPI_KEYS.map((k) => ({ ...k, disabled: false })));
     }
-    keys.push({ ...SEARCH_RANK_KPI_KEY, disabled: !hasKeywordFilter });
+    keys.push({ ...SEARCH_RANK_KPI_KEY, disabled: !hasKeywordFilter && !hasSkuFilter });
     return keys;
-  }, [hasKeywordFilter]);
+  }, [hasKeywordFilter, hasSkuFilter]);
 
   useEffect(() => {
-    if (!hasKeywordFilter && activeMetric === "search_rank") {
+    if (hasSkuFilter && BASE_KPI_KEYS.some((k) => k.key === activeMetric)) {
+      setActiveMetric("search_rank");
+    } else if (!hasKeywordFilter && !hasSkuFilter && activeMetric === "search_rank") {
       setActiveMetric("overall_sos");
+    } else if (hasKeywordFilter && activeMetric === "offtake") {
+      setActiveMetric(hasSkuFilter ? "search_rank" : "overall_sos");
     }
-  }, [hasKeywordFilter, activeMetric]);
+  }, [hasKeywordFilter, hasSkuFilter, activeMetric]);
 
   const metricMeta =
     activeKpiKeys.find((m) => m.key === activeMetric) || activeKpiKeys[0];
@@ -1105,7 +1118,7 @@ const TrendView = ({ mode, filters, city, onBackToTable, onSwitchToKpi, competit
                 color={m.color}
                 active={activeMetric === m.key && !m.disabled}
                 disabled={m.disabled}
-                onClick={() => setActiveMetric(m.key)}
+                onClick={() => !m.disabled && setActiveMetric(m.key)}
               />
             ))}
           </Box>
@@ -2289,7 +2302,8 @@ export const VisibilityKpiTrendShowcase = ({ competitionData = { brands: [], sku
       <CrossPlatformMatrixModal
         open={isCrossPlatformOpen}
         onClose={() => setIsCrossPlatformOpen(false)}
-        initialLevel={tab === 'sku' ? 'sku' : 'brand'}
+        initialLevel="brand"
+        hideSkuTab={true}
         enableSubCategoryFilter={true}
         initialFilters={{ categories: filters?.categories || filters?.formats || [] }}
         kpiColumns={VISIBILITY_KPI_COLUMNS}

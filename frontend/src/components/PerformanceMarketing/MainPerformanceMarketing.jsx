@@ -15,7 +15,7 @@ import MetricCardContainer from "../CommonLayout/MetricCardContainer";
 
 export default function MainPerformanceMarketings() {
   const {
-    timeStart, timeEnd, comparisonLabel,
+    timeStart, timeEnd, compareStart, compareEnd, comparisonLabel,
     channels, selectedChannel,
     locations, selectedLocation, setLocations, setSelectedLocation,
     platforms, platform, setPlatforms, setPlatform,
@@ -151,7 +151,9 @@ export default function MainPerformanceMarketings() {
           location: Array.isArray(selectedLocation) ? selectedLocation.join(',') : selectedLocation,
           productCategory: Array.isArray(selectedProductCategory) ? selectedProductCategory.join(',') : selectedProductCategory,
           startDate: timeStart?.format("YYYY-MM-DD"),
-          endDate: timeEnd?.format("YYYY-MM-DD")
+          endDate: timeEnd?.format("YYYY-MM-DD"),
+          ...(compareStart ? { compareStartDate: compareStart.format("YYYY-MM-DD") } : {}),
+          ...(compareEnd ? { compareEndDate: compareEnd.format("YYYY-MM-DD") } : {})
         }
         const response = await axiosInstance.get("/performance-marketing", {
           params
@@ -214,7 +216,7 @@ export default function MainPerformanceMarketings() {
     if (timeStart && timeEnd) {
       fetchPerformanceData();
     }
-  }, [timeStart, timeEnd, selectedChannel, platform, selectedCategory, selectedBrand, selectedLocation, selectedProductCategory]); // Updated dependencies
+  }, [timeStart, timeEnd, compareStart, compareEnd, selectedChannel, platform, selectedCategory, selectedBrand, selectedLocation, selectedProductCategory]); // Updated dependencies
 
   return (
     <Box>

@@ -4,6 +4,8 @@ import { Skeleton, Tooltip, Typography, Box } from '@mui/material'
 import { motion } from 'framer-motion'
 import { useHelp } from "../../utils/HelpContext";
 import { FilterContext } from '../../utils/FilterContext'
+import { useAuth } from '../../utils/AuthContext'
+import { isPrestigeAccount } from '../../utils/tenantConfig'
 import {
     TrendingUp,
     TrendingDown,
@@ -93,13 +95,24 @@ const LatestOverivewCatCity = ({
     loading = false,
 }) => {
     const { openHelpWithMenu } = useHelp();
-    const kpis = useMemo(() => propKpis.length > 0 ? propKpis : [
-        { key: 'discount', label: 'Discount %' },
-        { key: 'ppu', label: 'PPU (Price Per Unit)', infoTooltip: 'PPU = Offtakes Sales / Quantity Sold' },
-        { key: 'ppg', label: 'PPG (Price Per Gram)', infoTooltip: 'PPG = Price / Weight (gram or ml)' },
-        { key: 'asp', label: 'Average Selling Price' },
-        { key: 'mrp', label: 'MRP' },
-    ], [propKpis]);
+    const { user } = useAuth();
+    const isPrestige = isPrestigeAccount(user);
+    const defaultKpiKeys = useMemo(
+        () => isPrestige ? ['discount', 'asp', 'mrp'] : ['discount', 'ppu', 'ppg', 'asp', 'mrp'],
+        [isPrestige]
+    );
+    const kpis = useMemo(() => {
+        const baseKpis = propKpis.length > 0 ? propKpis : [
+            { key: 'discount', label: 'Discount %' },
+            { key: 'ppu', label: 'PPU (Price Per Unit)', infoTooltip: 'PPU = Offtakes Sales / Quantity Sold' },
+            { key: 'ppg', label: 'PPG (Price Per Gram)', infoTooltip: 'PPG = Price / Weight (gram or ml)' },
+            { key: 'asp', label: 'Average Selling Price' },
+            { key: 'mrp', label: 'MRP' },
+        ];
+        return isPrestige
+            ? baseKpis.filter(k => k.key !== 'ppu' && k.key !== 'ppg')
+            : baseKpis;
+    }, [propKpis, isPrestige]);
 
     const {
         selectedChannel,
@@ -122,7 +135,7 @@ const LatestOverivewCatCity = ({
 
     // ✅ Dimension + Tier State
     const [dimension, setDimension] = useState('platform')
-    const [glanceKpis, setGlanceKpis] = useState(['discount', 'ppu', 'ppg', 'asp', 'mrp'])
+    const [glanceKpis, setGlanceKpis] = useState(defaultKpiKeys)
     const [isFilterModalOpen, setIsFilterModalOpen] = useState(false)
 
     const [advancedFilters, setAdvancedFilters] = useState({
@@ -134,9 +147,20 @@ const LatestOverivewCatCity = ({
         grammages: [],
         dateFrom: '',
         dateTo: '',
-        kpis: ['discount', 'ppu', 'ppg', 'asp', 'mrp'],
+        kpis: defaultKpiKeys,
         filterLogic: 'OR',
     })
+
+    // Keep selected KPIs aligned if workspace switches to/from Prestige
+    useEffect(() => {
+        if (isPrestige) {
+            setGlanceKpis(prev => prev.filter(k => k !== 'ppu' && k !== 'ppg'));
+            setAdvancedFilters(prev => ({
+                ...prev,
+                kpis: (prev.kpis || defaultKpiKeys).filter(k => k !== 'ppu' && k !== 'ppg'),
+            }));
+        }
+    }, [isPrestige, defaultKpiKeys]);
 
     // Reset advanced/local filters when global filters are reset to defaults
     useEffect(() => {
@@ -155,11 +179,11 @@ const LatestOverivewCatCity = ({
                 grammages: [],
                 dateFrom: '',
                 dateTo: '',
-                kpis: ['discount', 'ppu', 'ppg', 'asp', 'mrp'],
+                kpis: defaultKpiKeys,
                 filterLogic: 'OR',
             });
         }
-    }, [globalPlatform, selectedBrand, selectedCategory, selectedLocation]);
+    }, [globalPlatform, selectedBrand, selectedCategory, selectedLocation, defaultKpiKeys]);
 
     const [apiData, setApiData] = useState([])
     const [isLoading, setIsLoading] = useState(true)

@@ -90,3 +90,16 @@ export const fetchSecondarySalesTimeline = async (params = {}) => {
         throw error;
     }
 };
+
+/**
+ * Fetch platform-wise MRP / Units sales timeline data
+ */
+export const fetchSecondaryPlatformTrend = async (params = {}) => {
+    try {
+        const response = await axiosInstance.get("/secondary-sales/platform-trend", { params: formatParams(params) });
+        return response.data;
+    } catch (error) {
+        console.error("fetchSecondaryPlatformTrend error:", error);
+        throw error;
+    }
+};

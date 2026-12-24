@@ -131,7 +131,7 @@ const DARK_CHECKBOX_SX = {
   },
 };
 
-export default function CrossPlatformMatrixModal({ open, onClose, initialFilters = DEFAULT_FILTERS, initialLevel = "brand", kpiColumns = DEFAULT_KPI_COLUMNS, enableSubCategoryFilter = true }) {
+export default function CrossPlatformMatrixModal({ open, onClose, initialFilters = DEFAULT_FILTERS, initialLevel = "brand", kpiColumns = DEFAULT_KPI_COLUMNS, enableSubCategoryFilter = true, hideSkuTab = false }) {
   const isPrestige = isPrestigeAccount();
   const rawKpiColumns = kpiColumns || DEFAULT_KPI_COLUMNS;
   const activeKpiColumns = isPrestige
@@ -140,7 +140,8 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState({ platforms: [], matrix: [] });
   const [showFilters, setShowFilters] = useState(false);
-  const [matrixLevel, setMatrixLevel] = useState(initialLevel || "brand");
+  const resolvedInitialLevel = hideSkuTab ? "brand" : (initialLevel || "brand");
+  const [matrixLevel, setMatrixLevel] = useState(resolvedInitialLevel);
 
   // Filter state
   const [selectedPlatforms, setSelectedPlatforms] = useState([]);
@@ -181,7 +182,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
 
   useEffect(() => {
     if (open) {
-      setMatrixLevel(initialLevel || "brand");
+      setMatrixLevel(hideSkuTab ? "brand" : (initialLevel || "brand"));
       if (filterStartDate && filterEndDate) {
         setDateRange("Custom");
         setCustomStartDate(filterStartDate);
@@ -199,7 +200,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
       setSelectedSubCategories(nextSubCats);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialLevel, filterStartDate, filterEndDate, filterMonths, initCatsKey, initSubCatsKey, enableSubCategoryFilter]);
+  }, [open, initialLevel, hideSkuTab, filterStartDate, filterEndDate, filterMonths, initCatsKey, initSubCatsKey, enableSubCategoryFilter]);
 
   // Fetch initial filter options when modal opens (and platforms for Prestige)
   useEffect(() => {
@@ -674,7 +675,7 @@ export default function CrossPlatformMatrixModal({ open, onClose, initialFilters
             }}
           >
             <ToggleButton value="brand">Brand</ToggleButton>
-            <ToggleButton value="sku">SKUs</ToggleButton>
+            {!hideSkuTab && <ToggleButton value="sku">SKUs</ToggleButton>}
           </ToggleButtonGroup>
 
           {/* Date Range Selector: 1M, 3M, 6M, Custom */}

@@ -118,9 +118,27 @@ function TabsHeader({ active, onChange, tabs }) {
     );
 }
 
-function CardMinimal({ item, tabKey, onSelected }) {
+const ECOM_PLATFORMS = new Set([
+    "amazon",
+    "flipkart",
+    "bigbasket",
+    "jiomart",
+    "meesho",
+    "myntra",
+    "shopify",
+    "first cry",
+    "firstcry",
+    "nykaa",
+]);
+
+function isEcommerceCard(itemPlatform, isEcommerceChannel) {
+    if (isEcommerceChannel) return true;
+    const plat = String(itemPlatform || "").trim().toLowerCase();
+    return ECOM_PLATFORMS.has(plat);
+}
+
+function CardMinimal({ item, tabKey, onSelected, isEcommerce = false }) {
     const tone = badgeTone(tabKey);
-    const changeTone = cityChangeTone(tabKey);
 
     return (
         <div className="w-[360px] shrink-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -142,55 +160,65 @@ function CardMinimal({ item, tabKey, onSelected }) {
                     </div>
 
                     <div className="mt-2 flex flex-wrap items-center gap-2">
-                        <Pill tone="blue">{item.size}</Pill>
+                        {item.size && item.size.toLowerCase() !== "mixed" && (
+                            <Pill tone="blue">{item.size}</Pill>
+                        )}
                         <Delta value={item.delta} />
                     </div>
                 </div>
             </div>
 
-            <div className="mt-4 rounded-xl border border-slate-200">
-                <div className="flex items-center justify-between px-3 py-2 text-[12px] font-semibold text-slate-500">
-                    <span>Top impacted cities</span>
-                    <span>Discount %</span>
-                </div>
-
-                <div className="divide-y divide-slate-200">
-                    {item.cities
-                        .filter(c => {
-                            if (tabKey.startsWith('pd')) return c.change < 0;
-                            if (tabKey.startsWith('pi')) return c.change > 0;
-                            return true;
-                        })
-                        .slice(0, 2).map((c) => (
-                        <div
-                            key={c.name}
-                            className="flex items-center justify-between px-3 py-2"
-                        >
-                            <span className="text-sm font-medium text-slate-800">{c.name}</span>
-                            <span className="text-sm font-semibold text-slate-900">
-                                {c.discount.toFixed(1)}
-                                <span
-                                    className={cn(
-                                        "ml-2 text-[12px] font-semibold",
-                                        c.change >= 0 ? "text-emerald-600" : "text-rose-600"
-                                    )}
-                                >
-                                    {c.change > 0 ? "+" : ""}{c.change.toFixed(1)}%
-                                </span>
-                            </span>
+            {!isEcommerce && (
+                <>
+                    <div className="mt-4 rounded-xl border border-slate-200">
+                        <div className="flex items-center justify-between px-3 py-2 text-[12px] font-semibold text-slate-500">
+                            <span>Top impacted cities</span>
+                            <span>Discount %</span>
                         </div>
-                    ))}
-                </div>
-            </div>
-            
-            <button
-                onClick={() => {
-                    onSelected(item);
-                }}
-                className="mt-3 w-full rounded-xl border border-slate-200 py-2 text-[13px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
-            >
-                Know More
-            </button>
+
+                        <div className="divide-y divide-slate-200">
+                            {item.cities
+                                .filter(c => {
+                                    if (tabKey.startsWith('pd')) return c.change < 0;
+                                    if (tabKey.startsWith('pi')) return c.change > 0;
+                                    return true;
+                                })
+                                .slice(0, 2).map((c) => {
+                                    const discountDelta = c.discountChange ?? -c.change;
+                                    const isDiscountUp = discountDelta >= 0;
+                                    return (
+                                        <div
+                                            key={c.name}
+                                            className="flex items-center justify-between px-3 py-2"
+                                        >
+                                            <span className="text-sm font-medium text-slate-800">{c.name}</span>
+                                            <span className="text-sm font-semibold text-slate-900">
+                                                {c.discount.toFixed(1)}
+                                                <span
+                                                    className={cn(
+                                                        "ml-2 text-[12px] font-semibold",
+                                                        isDiscountUp ? "text-emerald-600" : "text-rose-600"
+                                                    )}
+                                                >
+                                                    {discountDelta > 0 ? "+" : ""}{discountDelta.toFixed(1)}%
+                                                </span>
+                                            </span>
+                                        </div>
+                                    );
+                                })}
+                        </div>
+                    </div>
+                    
+                    <button
+                        onClick={() => {
+                            onSelected(item);
+                        }}
+                        className="mt-3 w-full rounded-xl border border-slate-200 py-2 text-[13px] font-semibold text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
+                    >
+                        Know More
+                    </button>
+                </>
+            )}
         </div>
     );
 }
@@ -282,6 +310,14 @@ export default function InsightsPricingView({ loading = false }) {
 
     const data = useMemo(() => insightsData[activeTab] || [], [activeTab, insightsData]);
 
+    const isEcommerceChannel = useMemo(() => {
+        const chanStr = (Array.isArray(selectedChannel) ? selectedChannel.join(',') : String(selectedChannel || '')).toLowerCase();
+        if (['ecommerce', 'e-commerce', 'ecom'].some(c => chanStr.includes(c))) return true;
+        const platStr = (Array.isArray(globalPlatform) ? globalPlatform.join(',') : String(globalPlatform || '')).toLowerCase();
+        const plats = platStr.split(',').map(s => s.trim()).filter(Boolean);
+        return plats.length > 0 && plats.every(p => ECOM_PLATFORMS.has(p));
+    }, [selectedChannel, globalPlatform]);
+
     // Use dynamic tabs configuration based on counts
     const dynamicTabs = [
         { key: "pd_my", label: "Price Drop (my SKUs)", count: insightsData.pd_my.length },
@@ -332,7 +368,8 @@ export default function InsightsPricingView({ loading = false }) {
                                         <CardMinimal 
                                             key={it.id} 
                                             item={it} 
-                                            tabKey={activeTab} 
+                                            tabKey={activeTab}
+                                            isEcommerce={isEcommerceCard(it.platform, isEcommerceChannel)}
                                             onSelected={(sku) => setSelectedSku(sku)}
                                         />
                                     ))}

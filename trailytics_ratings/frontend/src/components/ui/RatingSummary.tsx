@@ -2,7 +2,7 @@ import React from 'react';
 import { BarChart3, MessageSquare, Sparkles, Star } from 'lucide-react';
 import type { RatingMetrics } from '../../types/ratingMetrics';
 import { formatCompactCountValue, formatCountValue, formatRatingValue } from '../../utils/ratingMetrics';
-import { getActiveBrandName } from '../../utils/tenant';
+import { getActiveBrandName, isPrestigeTenant } from '../../utils/tenant';
 
 type RatingSummaryInlineProps = {
     metrics: RatingMetrics | null;
@@ -92,11 +92,13 @@ function DenseRatingSummary({
     const reviewValue = formatCompactCountValue(metrics?.review_count ?? 0);
     const ratingValue = formatCompactCountValue(metrics?.rating_count ?? 0);
 
+    const hideMl = isPrestigeTenant();
+
     return (
         <div className={`rounded-xl border border-slate-200/80 bg-white/90 p-1.5 shadow-sm dark:border-slate-700/50 dark:bg-slate-900/65 ${className}`.trim()}>
-            <div className="grid grid-cols-2 gap-1.5">
+            <div className={`grid ${hideMl ? 'grid-cols-1' : 'grid-cols-2'} gap-1.5`}>
                 <SummaryValue label="PDP" value={pdpValue} icon={Star} tone="pdp" large />
-                <SummaryValue label="ML" value={mlValue} icon={Sparkles} tone="ml" large />
+                {!hideMl && <SummaryValue label="ML" value={mlValue} icon={Sparkles} tone="ml" large />}
             </div>
             <div className="mt-1.5 grid grid-cols-3 gap-1.5">
                 <SummaryMini label="User" value={userValue} icon={Star} />
@@ -140,7 +142,9 @@ export const RatingSummaryInline: React.FC<RatingSummaryInlineProps> = ({
         <div className={`flex flex-wrap items-center gap-2 ${className}`.trim()}>
             <Chip label="PDP Rating" value={formatRatingValue(metrics?.pdp_rating ?? null)} icon={Star} tone="pdp" />
             <Chip label="User Rating" value={formatRatingValue(metrics?.user_rating ?? null)} icon={Star} tone="user" />
-            <Chip label="ML Rating" value={formatRatingValue(metrics?.ml_rating ?? null)} icon={Sparkles} tone="ml" />
+            {!isPrestigeTenant() && (
+                <Chip label="ML Rating" value={formatRatingValue(metrics?.ml_rating ?? null)} icon={Sparkles} tone="ml" />
+            )}
             <Chip label="Review Count" value={formatCountValue(metrics?.review_count ?? 0)} icon={MessageSquare} tone="neutral" />
             <Chip label="Rating Count" value={formatCountValue(metrics?.rating_count ?? 0)} icon={BarChart3} tone="neutral" />
         </div>

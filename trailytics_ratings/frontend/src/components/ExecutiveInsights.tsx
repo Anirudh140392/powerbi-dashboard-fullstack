@@ -848,7 +848,7 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                                                         {[
                                                             { label: 'PDP', value: bucket.avgPlatformRating },
                                                             { label: 'User', value: bucket.userRating },
-                                                            { label: 'ML', value: bucket.mlRating },
+                                                            ...(!isPrestige ? [{ label: 'ML', value: bucket.mlRating }] : []),
                                                         ].map((m, i) => (
                                                             <React.Fragment key={m.label}>
                                                                 {i > 0 && <div className="w-px bg-slate-100 dark:bg-slate-800" />}

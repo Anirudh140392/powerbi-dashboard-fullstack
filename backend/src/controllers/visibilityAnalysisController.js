@@ -170,9 +170,36 @@ export const getVisibilityKeywordsAtGlance = async (req, res) => {
  * Get Filter Options for Advanced Filters modal (cascading filters)
  * Returns: Dynamic options based on selected filters
  */
+const extractVisibilityDateParams = (req) => {
+    const hasStart = Boolean(req.query.startDate);
+    const hasEnd = Boolean(req.query.endDate);
+    const rawPeriod = req.query.period && req.query.period !== 'Custom' && req.query.period !== 'All'
+        ? String(req.query.period).trim()
+        : null;
+    const dated = applyQcDateFilter({
+        startDate: req.query.startDate || null,
+        endDate: req.query.endDate || null,
+    }, req);
+    if (!hasStart && !hasEnd) {
+        return {
+            startDate: null,
+            endDate: null,
+            period: rawPeriod,
+            maxAllowedDate: dated.maxAllowedDate || null,
+        };
+    }
+    return {
+        startDate: hasStart ? (dated.startDate || null) : null,
+        endDate: dated.endDate || null,
+        period: rawPeriod,
+        maxAllowedDate: dated.maxAllowedDate || null,
+    };
+};
+
 export const getVisibilityFilterOptions = async (req, res) => {
     const startTime = Date.now();
     try {
+        const { startDate, endDate, period, maxAllowedDate } = extractVisibilityDateParams(req);
         const params = applyQcDateFilter({
             filterType: req.query.filterType,
             platform: req.query.platform || 'All',
@@ -186,6 +213,10 @@ export const getVisibilityFilterOptions = async (req, res) => {
             ownBrandsOnly: req.query.ownBrandsOnly === 'true' || req.query.ownOnly === 'true',
             channel: req.query.channel || 'All'
         }, req);
+        params.startDate = startDate;
+        params.endDate = endDate;
+        params.period = period;
+        params.maxAllowedDate = maxAllowedDate;
         console.log('\n========== VISIBILITY FILTER OPTIONS API ==========');
         console.log('[REQUEST] Params:', JSON.stringify(params, null, 2));
 
@@ -469,7 +500,8 @@ export const getBrandComparisonTrends = async (req, res) => {
 export const getVisibilityCategories = async (req, res) => {
     try {
         const { platform } = req.query;
-        const categories = await visibilityService.getVisibilityCategories(platform);
+        const { startDate, endDate, period, maxAllowedDate } = extractVisibilityDateParams(req);
+        const categories = await visibilityService.getVisibilityCategories(platform, startDate, endDate, period, maxAllowedDate);
         res.json(categories);
     } catch (error) {
         console.error('[ERROR] Visibility Categories:', error);
@@ -483,7 +515,17 @@ export const getVisibilityCategories = async (req, res) => {
 export const getVisibilityKeywords = async (req, res) => {
     try {
         const { platform, category, brand, ownBrandsOnly } = req.query;
-        const keywords = await visibilityService.getVisibilityKeywords(platform, category, brand, ownBrandsOnly === 'true');
+        const { startDate, endDate, period, maxAllowedDate } = extractVisibilityDateParams(req);
+        const keywords = await visibilityService.getVisibilityKeywords(
+            platform,
+            category,
+            brand,
+            ownBrandsOnly === 'true',
+            startDate,
+            endDate,
+            period,
+            maxAllowedDate
+        );
         res.json(keywords);
     } catch (error) {
         console.error('[ERROR] Visibility Keywords:', error);
@@ -498,7 +540,8 @@ export const getVisibilityKeywords = async (req, res) => {
 export const getVisibilityKeywordTypes = async (req, res) => {
     try {
         const { platform } = req.query;
-        const keywordTypes = await visibilityService.getVisibilityKeywordTypes(platform);
+        const { startDate, endDate, period, maxAllowedDate } = extractVisibilityDateParams(req);
+        const keywordTypes = await visibilityService.getVisibilityKeywordTypes(platform, startDate, endDate, period, maxAllowedDate);
         res.json(keywordTypes);
     } catch (error) {
         console.error('[ERROR] Visibility Keyword Types:', error);
@@ -851,9 +894,13 @@ export const getVisibilityMaxPosition = async (req, res) => {
     const startTime = Date.now();
     try {
         console.log('\n========== VISIBILITY MAX POSITION API ==========');
-        const cacheKey = generateCacheKey('visibility_max_position', {});
+        const { startDate, endDate, period, maxAllowedDate } = extractVisibilityDateParams(req);
+        const platform = req.query.platform || 'All';
+        const channel = req.query.channel || 'All';
+        const filterParams = { startDate, endDate, period, maxAllowedDate, platform, channel };
+        const cacheKey = generateCacheKey('visibility_max_position', filterParams);
         const data = await getCachedOrCompute(cacheKey, async () => {
-            return await visibilityService.getMaxPosition();
+            return await visibilityService.getMaxPosition(filterParams);
         }, CACHE_TTL.SHORT);
         console.log('[RESPONSE] Max Position:', data.maxPos, 'Duration:', Date.now() - startTime, 'ms');
         res.json(data);

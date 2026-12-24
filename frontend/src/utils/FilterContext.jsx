@@ -86,7 +86,7 @@ export const FilterProvider = ({ children }) => {
     // Date Ranges
     const [timeStart, setTimeStart] = useState(dayjs().startOf('month'));
     const [timeEnd, setTimeEnd] = useState(dayjs());
-    const [compareStart, setCompareStart] = useState(dayjs().subtract(1, 'month').startOf('month'));
+    const [compareStart, setCompareStart] = useState(dayjs().startOf('month').subtract(1, 'month'));
     const [compareEnd, setCompareEnd] = useState(dayjs().subtract(1, 'month'));
     const [comparisonLabel, setComparisonLabel] = useState("VS PREV. PERIOD");
     const [maxDate, setMaxDate] = useState(dayjs());
@@ -286,10 +286,9 @@ export const FilterProvider = ({ children }) => {
                             setUserSetDate(false);
                         }
 
-                        // Simple Previous period comparison (aligned with the length of the current period)
-                        const periodDays = lEnd.diff(lStart, 'day') + 1;
-                        const prevEnd = lStart.subtract(1, 'day');
-                        const prevStart = prevEnd.subtract(periodDays - 1, 'day');
+                        // Exact same period back of last month (e.g., 1-10 Dec -> 1-10 Nov)
+                        const prevStart = lStart.subtract(1, 'month');
+                        const prevEnd = lEnd.subtract(1, 'month');
                         setCompareEnd(prevEnd);
                         setCompareStart(prevStart);
 
@@ -315,11 +314,22 @@ export const FilterProvider = ({ children }) => {
         refreshDates();
     }, [refreshDates, currentPath]);
 
-    // ====== FETCH CHANNELS FROM DB (on mount) ======
+    // ====== FETCH CHANNELS FROM DB (on mount / date change) ======
+    const fullRoutePath = currentPath + (typeof window !== 'undefined' ? window.location.hash : '');
+    const isVisibilityPath = fullRoutePath.includes('/visibility-analysis') || fullRoutePath.includes('/visibility-anlysis');
+    const isMarketSharePath = fullRoutePath.includes('/market-share');
+    const activeStartDate = datesFetched && timeStart ? dayjs(timeStart).format('YYYY-MM-DD') : null;
+    const activeEndDate = datesFetched && timeEnd ? dayjs(timeEnd).format('YYYY-MM-DD') : null;
+
     const fetchChannels = useCallback(async () => {
-        if (!isAuthenticated) return;
+        if (!isAuthenticated || !datesFetched) return;
         try {
-            const res = await axiosInstance.get("/watchtower/channels");
+            const res = await axiosInstance.get("/watchtower/channels", {
+                params: {
+                    startDate: activeStartDate || undefined,
+                    endDate: activeEndDate || undefined
+                }
+            });
             if (res.data && Array.isArray(res.data) && res.data.length > 0) {
                 console.log("[FilterContext] Fetched channels from DB:", res.data);
                 setChannels(res.data);
@@ -367,18 +377,14 @@ export const FilterProvider = ({ children }) => {
             console.warn("[FilterContext] Failed to fetch channels, using fallback:", err.message);
             setChannels(FALLBACK_CHANNELS);
         }
-    }, [isAuthenticated, currentPath]);
-
-    useEffect(() => {
-        fetchChannels();
-    }, [fetchChannels]);
+    }, [isAuthenticated, currentPath, datesFetched, activeStartDate, activeEndDate]);
 
     const prevChannelRef = useRef(selectedChannel);
     const activePlatformReq = useRef(0);
 
-    // ====== FETCH PLATFORMS FROM DB (based on channel) ======
+    // ====== FETCH PLATFORMS FROM DB (based on channel and time period) ======
     const fetchPlatformsFromDb = useCallback(async () => {
-        if (!isAuthenticated) return;
+        if (!isAuthenticated || !datesFetched) return;
 
         const channelChanged = prevChannelRef.current !== selectedChannel;
         prevChannelRef.current = selectedChannel;
@@ -386,12 +392,16 @@ export const FilterProvider = ({ children }) => {
         setPlatformsFetched(false);
         try {
             // If we are on the Market Share page, fetch all top filters from rb_ms_olap
-            const isMarketShare = (currentPath + window.location.hash).includes('/market-share');
+            const isMarketShare = isMarketSharePath;
 
             if (isMarketShare) {
-                console.log("[FilterContext] Fetching Market Share top filters from rb_ms_olap for channel:", selectedChannel);
+                console.log("[FilterContext] Fetching Market Share top filters from rb_ms_olap for channel:", selectedChannel, "dates:", activeStartDate, "to", activeEndDate);
                 const res = await axiosInstance.get("/market-share/top-filter-options", {
-                    params: { channel: selectedChannel === "All" ? undefined : selectedChannel }
+                    params: {
+                        channel: selectedChannel === "All" ? undefined : selectedChannel,
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
                 });
                 if (res.data) {
                     const newPlatforms = res.data.platforms || [];
@@ -475,14 +485,16 @@ export const FilterProvider = ({ children }) => {
                         return valid.length === 1 ? valid[0] : valid;
                     });
                 }
-            } else if ((currentPath + window.location.hash).includes('/visibility-analysis') || (currentPath + window.location.hash).includes('/visibility-anlysis')) {
-                console.log("[FilterContext] Fetching Visibility Analysis dynamic filters for channel:", selectedChannel);
+            } else if (isVisibilityPath) {
+                console.log("[FilterContext] Fetching Visibility Analysis dynamic filters for channel:", selectedChannel, "dates:", activeStartDate, "to", activeEndDate);
                 
-                // Fetch platforms specifically for Visibility Analysis
+                // Fetch platforms specifically for Visibility Analysis scoped to selected time period
                 const platRes = await axiosInstance.get("/visibility-analysis/filter-options", {
                     params: { 
                         filterType: 'platforms', 
-                        channel: selectedChannel === "All" ? undefined : selectedChannel 
+                        channel: selectedChannel === "All" ? undefined : selectedChannel,
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
                     }
                 });
 
@@ -507,10 +519,13 @@ export const FilterProvider = ({ children }) => {
                     setPlatform("");
                 }
 
-                // IMPORTANT: Fetch channels specifically for Visibility Analysis to ensure they refresh 
-                // when switching from other restricted pages (like Market Share)
+                // IMPORTANT: Fetch channels specifically for Visibility Analysis scoped to selected time period
                 const chanRes = await axiosInstance.get("/visibility-analysis/filter-options", {
-                    params: { filterType: 'channels' }
+                    params: {
+                        filterType: 'channels',
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
                 });
                 if (chanRes.data && chanRes.data.options) {
                     const newChannels = chanRes.data.options;
@@ -559,7 +574,11 @@ export const FilterProvider = ({ children }) => {
                 }
 
                 const res = await axiosInstance.get("/content-analysis/platforms", {
-                    params: { channel: effectiveChannel }
+                    params: {
+                        channel: effectiveChannel,
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
                 });
                 if (reqId !== activePlatformReq.current) {
                     console.log("[FilterContext] Ignoring stale platforms response for", effectiveChannel);
@@ -595,13 +614,21 @@ export const FilterProvider = ({ children }) => {
                 }
 
                 let res = await axiosInstance.get("/watchtower/pdp-platforms", {
-                    params: { channel: effectiveChannel }
+                    params: {
+                        channel: effectiveChannel,
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
                 });
                 if (reqId !== activePlatformReq.current) return;
                 // If pdp-platforms returned empty, fall back to /watchtower/platforms
                 if (!res.data || !Array.isArray(res.data) || res.data.length === 0) {
                     res = await axiosInstance.get("/watchtower/platforms", {
-                        params: { channel: effectiveChannel }
+                        params: {
+                            channel: effectiveChannel,
+                            startDate: activeStartDate || undefined,
+                            endDate: activeEndDate || undefined
+                        }
                     });
                     if (reqId !== activePlatformReq.current) return;
                 }
@@ -635,7 +662,11 @@ export const FilterProvider = ({ children }) => {
                 }
 
                 const res = await axiosInstance.get("/watchtower/platforms", {
-                    params: { channel: effectiveChannel }
+                    params: {
+                        channel: effectiveChannel,
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
                 });
                 if (reqId !== activePlatformReq.current) {
                     console.log("[FilterContext] Ignoring stale platforms response for", effectiveChannel || selectedChannel);
@@ -665,7 +696,13 @@ export const FilterProvider = ({ children }) => {
         } finally {
             setPlatformsFetched(true);
         }
-    }, [isAuthenticated, selectedChannel, fetchChannels, currentPath]);
+    }, [isAuthenticated, selectedChannel, fetchChannels, currentPath, isVisibilityPath, isMarketSharePath, datesFetched, activeStartDate, activeEndDate]);
+
+    useEffect(() => {
+        if (!isVisibilityPath) {
+            fetchChannels();
+        }
+    }, [fetchChannels, isVisibilityPath]);
 
     useEffect(() => {
         fetchPlatformsFromDb();
@@ -690,17 +727,19 @@ export const FilterProvider = ({ children }) => {
         };
         fetchPlatformMetadata();
     }, [isAuthenticated, currentPath]);
-    // ====== FETCH MARKET SHARE CASCADED FILTERS (when platform changes) ======
+    // ====== FETCH MARKET SHARE CASCADED FILTERS (when platform or time period changes) ======
     useEffect(() => {
         const fetchMsCascaded = async () => {
-            if (!isAuthenticated) return;
-            if (!(currentPath + window.location.hash).includes('/market-share')) return;
+            if (!isAuthenticated || !datesFetched) return;
+            if (!isMarketSharePath) return;
             
             try {
                 const res = await axiosInstance.get("/market-share/cascaded-filters", {
                     params: {
                         platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform),
-                        channel: selectedChannel === "All" ? undefined : selectedChannel
+                        channel: selectedChannel === "All" ? undefined : selectedChannel,
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
                     }
                 });
                 if (res.data) {
@@ -750,26 +789,30 @@ export const FilterProvider = ({ children }) => {
             }
         };
         // Ensure this only runs if platforms are already fetched to prevent resetting the state prematurely
-        if (platformsFetched) {
+        if (platformsFetched && datesFetched) {
             fetchMsCascaded();
         }
-    }, [platform, selectedChannel, isAuthenticated, currentPath, platformsFetched]);
+    }, [platform, selectedChannel, isAuthenticated, currentPath, isMarketSharePath, platformsFetched, datesFetched, activeStartDate, activeEndDate]);
     // refreshFilters — can be called by child components to re-fetch filter options
     const refreshFilters = useCallback(() => {
         fetchPlatformsFromDb();
     }, [fetchPlatformsFromDb]);
 
-    // ====== FETCH CATEGORIES & BRANDS FROM DB (when platform changes) ======
+    // ====== FETCH CATEGORIES & BRANDS FROM DB (when platform or time period changes) ======
     useEffect(() => {
         const fetchCategories = async () => {
-            if (!isAuthenticated) return;
-            // Skip generic category fetch if on Market Share page
-            if ((currentPath + window.location.hash).includes('/market-share')) return;
+            if (!isAuthenticated || !datesFetched) return;
+            // Skip generic WatchTower category fetch on Market Share or Visibility Analysis
+            if (isMarketSharePath || isVisibilityPath) return;
             try {
                 const res = await axiosInstance.get("/watchtower/categories", {
-                    params: { platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform) }
+                    params: {
+                        platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform),
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
                 });
-                if (res.data && Array.isArray(res.data) && res.data.length > 0) {
+                if (res.data && Array.isArray(res.data)) {
                     console.log("[FilterContext] Fetched categories from DB:", res.data);
                     const cats = [...res.data.filter(c => c !== "All")];
                     setCategories(cats);
@@ -792,18 +835,33 @@ export const FilterProvider = ({ children }) => {
         };
 
         const fetchVisibilityCategories = async () => {
-            if (!isAuthenticated) return;
+            if (!isAuthenticated || !datesFetched) return;
             // Skip generic category fetch if on Market Share page
-            if ((currentPath + window.location.hash).includes('/market-share')) return;
+            if (isMarketSharePath) return;
             try {
                 const res = await axiosInstance.get("/visibility-analysis/categories", {
-                    params: { platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform) }
+                    params: {
+                        platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform),
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
                 });
                 if (res.data && Array.isArray(res.data) && res.data.length > 0) {
                     const cats = [...res.data.filter(c => c !== "All")];
                     setVisibilityCategories(cats);
+                    if (isVisibilityPath) {
+                        setSelectedCategory(prevCat => {
+                            if (prevCat === "All") return "All";
+                            const currentList = Array.isArray(prevCat) ? prevCat : [prevCat];
+                            const validList = currentList.filter(c => cats.includes(c));
+                            if (validList.length === 0) return (Array.isArray(prevCat) && prevCat.length === 0) ? [] : "All";
+                            if (validList.length === cats.length && cats.length > 0) return "All";
+                            return validList.length === 1 ? validList[0] : validList;
+                        });
+                    }
                 } else {
-                    setVisibilityCategories(FALLBACK_CATEGORIES);
+                    setVisibilityCategories(isVisibilityPath ? [] : FALLBACK_CATEGORIES);
+                    if (isVisibilityPath) setSelectedCategory("All");
                 }
             } catch (err) {
                 console.warn("[FilterContext] Failed to fetch visibility categories:", err.message);
@@ -813,18 +871,21 @@ export const FilterProvider = ({ children }) => {
 
         fetchCategories();
         fetchVisibilityCategories();
-    }, [platform, isAuthenticated]);
+    }, [platform, isAuthenticated, currentPath, isVisibilityPath, isMarketSharePath, datesFetched, activeStartDate, activeEndDate]);
 
-    // ====== FETCH PRODUCT CATEGORIES FROM DB (when platform or brand changes) ======
+    // ====== FETCH PRODUCT CATEGORIES FROM DB (when platform, brand, or time period changes) ======
     useEffect(() => {
         const fetchProductCategories = async () => {
-            if (!isAuthenticated) return;
+            if (!isAuthenticated || !datesFetched) return;
+            if (isMarketSharePath) return;
             setProductCategoriesFetched(false);
             try {
                 const res = await axiosInstance.get("/watchtower/product-categories", {
                     params: {
                         platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform),
-                        brand: selectedBrand === "All" ? undefined : (Array.isArray(selectedBrand) ? selectedBrand.join(",") : selectedBrand)
+                        brand: selectedBrand === "All" ? undefined : (Array.isArray(selectedBrand) ? selectedBrand.join(",") : selectedBrand),
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
                     }
                 });
                 if (res.data && Array.isArray(res.data) && res.data.length > 0) {
@@ -853,21 +914,42 @@ export const FilterProvider = ({ children }) => {
             }
         };
         fetchProductCategories();
-    }, [platform, selectedBrand, isAuthenticated]);
+    }, [platform, selectedBrand, isAuthenticated, isMarketSharePath, datesFetched, activeStartDate, activeEndDate]);
 
-    // ====== FETCH LOCATIONS FROM DB (when platform changes) ======
+    // ====== FETCH LOCATIONS FROM DB (when platform or time period changes) ======
     useEffect(() => {
         const fetchLocations = async () => {
-            if (!isAuthenticated) return;
+            if (!isAuthenticated || !datesFetched) return;
             // Skip generic location fetch if on Market Share page
-            if ((currentPath + window.location.hash).includes('/market-share')) return;
+            if (isMarketSharePath) return;
             try {
-                const res = await axiosInstance.get("/watchtower/locations", {
-                    params: { platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform) }
-                });
-                if (res.data && Array.isArray(res.data) && res.data.length > 0) {
-                    console.log("[FilterContext] Fetched locations from DB:", res.data);
-                    const locs = [...res.data.filter(l => l !== "All")];
+                const platformParam = platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform);
+                let rawLocs = null;
+                if (isVisibilityPath) {
+                    const res = await axiosInstance.get("/visibility-analysis/filter-options", {
+                        params: {
+                            filterType: 'cities',
+                            channel: selectedChannel === "All" ? undefined : selectedChannel,
+                            platform: platformParam,
+                            startDate: activeStartDate || undefined,
+                            endDate: activeEndDate || undefined
+                        }
+                    });
+                    rawLocs = Array.isArray(res.data?.options) ? res.data.options : [];
+                } else {
+                    const res = await axiosInstance.get("/watchtower/locations", {
+                        params: {
+                            platform: platformParam,
+                            startDate: activeStartDate || undefined,
+                            endDate: activeEndDate || undefined
+                        }
+                    });
+                    rawLocs = Array.isArray(res.data) ? res.data : [];
+                }
+
+                if (Array.isArray(rawLocs)) {
+                    console.log("[FilterContext] Fetched locations from DB:", rawLocs);
+                    const locs = [...rawLocs.filter(l => l !== "All")];
                     setLocations(locs);
                     // Keep current selection if still valid, otherwise reset to "All"
                     setSelectedLocation(prevLoc => {
@@ -891,30 +973,51 @@ export const FilterProvider = ({ children }) => {
             }
         };
         fetchLocations();
-    }, [platform, isAuthenticated]);
+    }, [platform, selectedChannel, isAuthenticated, currentPath, isVisibilityPath, isMarketSharePath, datesFetched, activeStartDate, activeEndDate]);
 
-    // ====== FETCH BRANDS FROM DB (when platform changes) ======
+    // ====== FETCH BRANDS FROM DB (when platform or time period changes) ======
     useEffect(() => {
         const fetchBrands = async () => {
-            if (!isAuthenticated) return;
+            if (!isAuthenticated || !datesFetched) return;
             // Skip generic brand fetch if on Market Share page
-            if ((currentPath + window.location.hash).includes('/market-share')) return;
+            if (isMarketSharePath) return;
             try {
-                const res = await axiosInstance.get("/watchtower/brands", {
-                    params: { platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform) }
-                });
-                if (res.data && Array.isArray(res.data) && res.data.length > 0) {
-                    console.log("[FilterContext] Fetched brands from DB:", res.data);
-                    setBrands(res.data);
+                const platformParam = platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform);
+                let rawBrands = null;
+                if (isVisibilityPath) {
+                    const res = await axiosInstance.get("/visibility-analysis/filter-options", {
+                        params: {
+                            filterType: 'brands',
+                            channel: selectedChannel === "All" ? undefined : selectedChannel,
+                            platform: platformParam,
+                            startDate: activeStartDate || undefined,
+                            endDate: activeEndDate || undefined
+                        }
+                    });
+                    rawBrands = Array.isArray(res.data?.options) ? res.data.options : [];
+                } else {
+                    const res = await axiosInstance.get("/watchtower/brands", {
+                        params: {
+                            platform: platformParam,
+                            startDate: activeStartDate || undefined,
+                            endDate: activeEndDate || undefined
+                        }
+                    });
+                    rawBrands = Array.isArray(res.data) ? res.data : [];
+                }
+
+                if (Array.isArray(rawBrands)) {
+                    console.log("[FilterContext] Fetched brands from DB:", rawBrands);
+                    setBrands(rawBrands);
                     // Auto-select first brand if current not in list
                     setSelectedBrand(prevBrand => {
                         if (prevBrand !== "All") {
                             const currentList = Array.isArray(prevBrand) ? prevBrand : [prevBrand];
-                            const validList = currentList.filter(b => res.data.includes(b));
+                            const validList = currentList.filter(b => rawBrands.includes(b));
                             if (validList.length === 0) {
                                 return (Array.isArray(prevBrand) && prevBrand.length === 0) ? [] : "All"; 
                             } else {
-                                return (validList.length === res.data.length && res.data.length > 0) ? "All" : (validList.length === 1 ? validList[0] : validList);
+                                return (validList.length === rawBrands.length && rawBrands.length > 0) ? "All" : (validList.length === 1 ? validList[0] : validList);
                             }
                         }
                         return prevBrand;
@@ -930,18 +1033,20 @@ export const FilterProvider = ({ children }) => {
             }
         };
         fetchBrands();
-    }, [platform, isAuthenticated]);
+    }, [platform, selectedChannel, isAuthenticated, currentPath, isVisibilityPath, isMarketSharePath, datesFetched, activeStartDate, activeEndDate]);
 
-    // ====== FETCH KEYWORDS FROM DB (when platform or category changes) ======
+    // ====== FETCH KEYWORDS FROM DB (when platform, category, or visibility time period changes) ======
     useEffect(() => {
         const fetchKeywords = async () => {
-            if (!isAuthenticated) return;
+            if (!isAuthenticated || !datesFetched) return;
 
             try {
                 const params = {
                     platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform),
                     category: selectedCategory === "All" ? undefined : (Array.isArray(selectedCategory) ? selectedCategory.join(",") : selectedCategory),
-                    ownBrandsOnly: visibilityOwnBrandsOnly
+                    ownBrandsOnly: visibilityOwnBrandsOnly,
+                    startDate: activeStartDate || undefined,
+                    endDate: activeEndDate || undefined
                 };
 
                 console.log("[FilterContext] Fetching keywords with params:", params);
@@ -968,16 +1073,18 @@ export const FilterProvider = ({ children }) => {
         };
 
         fetchKeywords();
-    }, [isAuthenticated, platform, selectedCategory, visibilityOwnBrandsOnly]);
+    }, [isAuthenticated, platform, selectedCategory, visibilityOwnBrandsOnly, isVisibilityPath, datesFetched, activeStartDate, activeEndDate]);
 
-    // ====== FETCH KEYWORD TYPES FROM DB (when platform changes) ======
+    // ====== FETCH KEYWORD TYPES FROM DB (when platform or visibility time period changes) ======
     useEffect(() => {
         const fetchKeywordTypes = async () => {
-            if (!isAuthenticated) return;
+            if (!isAuthenticated || !datesFetched) return;
 
             try {
                 const params = {
-                    platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform)
+                    platform: platform === "All" ? undefined : (Array.isArray(platform) ? platform.join(",") : platform),
+                    startDate: activeStartDate || undefined,
+                    endDate: activeEndDate || undefined
                 };
 
                 console.log("[FilterContext] Fetching keyword types with params:", params);
@@ -1004,14 +1111,19 @@ export const FilterProvider = ({ children }) => {
         };
 
         fetchKeywordTypes();
-    }, [isAuthenticated, platform]);
+    }, [isAuthenticated, platform, isVisibilityPath, datesFetched, activeStartDate, activeEndDate]);
 
     // ====== FETCH MSL VALUES FROM DB ======
     useEffect(() => {
         const fetchMsls = async () => {
-            if (!isAuthenticated) return;
+            if (!isAuthenticated || !datesFetched) return;
             try {
-                const res = await axiosInstance.get("/watchtower/msls");
+                const res = await axiosInstance.get("/watchtower/msls", {
+                    params: {
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
+                });
                 if (res.data && Array.isArray(res.data)) {
                     const fetchedMsls = res.data.map(m => m !== null && m !== undefined ? m.toString() : "").filter(Boolean);
                     console.log("[FilterContext] Fetched MSL values:", fetchedMsls);
@@ -1025,14 +1137,19 @@ export const FilterProvider = ({ children }) => {
             }
         };
         fetchMsls();
-    }, [isAuthenticated]);
+    }, [isAuthenticated, datesFetched, activeStartDate, activeEndDate]);
 
-    // ====== FETCH SAP CODES FROM DB (on mount) ======
+    // ====== FETCH SAP CODES FROM DB (scoped by time period) ======
     useEffect(() => {
-        if (!isAuthenticated) return;
+        if (!isAuthenticated || !datesFetched) return;
         const fetchSapCodes = async () => {
             try {
-                const res = await axiosInstance.get("/watchtower/products-with-sap");
+                const res = await axiosInstance.get("/watchtower/products-with-sap", {
+                    params: {
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
+                });
                 if (res.data && Array.isArray(res.data)) {
                     const codes = [...new Set(res.data.map(p => p.sapCode).filter(Boolean))];
                     console.log("[FilterContext] Fetched SAP codes:", codes.length);
@@ -1046,7 +1163,7 @@ export const FilterProvider = ({ children }) => {
             }
         };
         fetchSapCodes();
-    }, [isAuthenticated]);
+    }, [isAuthenticated, datesFetched, activeStartDate, activeEndDate]);
 
     useEffect(() => {
         const handlePlat = (e) => {
@@ -1082,10 +1199,15 @@ export const FilterProvider = ({ children }) => {
     }, [platform, selectedChannel, selectedBrand, selectedCategory, timeStart, timeEnd, platforms]);
 
     useEffect(() => {
-        if (!isAuthenticated) return;
+        if (!isAuthenticated || !datesFetched || isMarketSharePath) return;
         const fetchSubBrands = async () => {
             try {
-                const res = await axiosInstance.get("/watchtower/sub-brands");
+                const res = await axiosInstance.get("/watchtower/sub-brands", {
+                    params: {
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
+                });
                 if (res.data && Array.isArray(res.data)) {
                     console.log("[FilterContext] Fetched Sub Brands:", res.data.length);
                     setSubBrands(res.data);
@@ -1098,14 +1220,19 @@ export const FilterProvider = ({ children }) => {
             }
         };
         fetchSubBrands();
-    }, [isAuthenticated]);
+    }, [isAuthenticated, isMarketSharePath, datesFetched, activeStartDate, activeEndDate]);
 
     // ====== FETCH AVAILABILITY SUB-CATEGORIES FROM rb_pdp_olap (only if column exists) ======
     useEffect(() => {
-        if (!isAuthenticated) return;
+        if (!isAuthenticated || !datesFetched) return;
         const fetchAvailSubCategories = async () => {
             try {
-                const res = await axiosInstance.get("/availability-analysis/sub-categories");
+                const res = await axiosInstance.get("/availability-analysis/sub-categories", {
+                    params: {
+                        startDate: activeStartDate || undefined,
+                        endDate: activeEndDate || undefined
+                    }
+                });
                 if (res.data && Array.isArray(res.data)) {
                     console.log("[FilterContext] Fetched Availability Sub Categories:", res.data.length);
                     setAvailSubCategories(res.data);
@@ -1118,7 +1245,7 @@ export const FilterProvider = ({ children }) => {
             }
         };
         fetchAvailSubCategories();
-    }, [isAuthenticated]);
+    }, [isAuthenticated, datesFetched, activeStartDate, activeEndDate]);
 
     return (
         <FilterContext.Provider value={{

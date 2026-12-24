@@ -90,6 +90,38 @@ export const isPrestigeHiddenKpi = (kpiKeyOrLabel) => {
 };
 
 /**
+ * Detects if the currently logged-in / active workspace database is Pidilite.
+ * Checks sessionStorage activeWorkspaceDb, user context, and localStorage.
+ */
+export const isPidiliteAccount = (user = null) => {
+    try {
+        const u = user || JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('kiryana_user') || localStorage.getItem('user') || '{}');
+        const activeDb = (sessionStorage.getItem('activeWorkspaceDb') || u?.dbName || u?.db_name || u?.database || u?.company_name || '').toLowerCase().trim();
+        return activeDb === 'pidilite';
+    } catch {
+        return (user?.dbName || '').toLowerCase().trim() === 'pidilite';
+    }
+};
+
+/**
+ * Formats currency values in Lacs (never switching to Cr) when forceLacs is true.
+ * E.g. 10,000,000 (1 Cr) -> "100.00 Lacs"
+ */
+export const formatCurrencyInLacs = (num, { prefix = '₹', decimals = 2, trimTrailingZeros = false, lacUnit = 'Lacs' } = {}) => {
+    if (num === null || num === undefined || isNaN(num)) return '—';
+    const val = Number(num);
+    if (val === 0) return `${prefix}0`;
+    const absVal = Math.abs(val);
+    const fmt = (n) => {
+        const s = n.toFixed(decimals);
+        return trimTrailingZeros ? s.replace(/\.?0+$/, '') : s;
+    };
+    if (absVal >= 100000) return `${prefix}${fmt(val / 100000)} ${lacUnit}`;
+    if (absVal >= 1000) return `${prefix}${fmt(val / 1000)} K`;
+    return `${prefix}${trimTrailingZeros ? parseFloat(val.toFixed(decimals)) : val.toFixed(decimals)}`;
+};
+
+/**
  * Detects if the currently logged-in / active workspace database is DRL.
  * Checks sessionStorage activeWorkspaceDb, user context, and localStorage.
  */

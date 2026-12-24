@@ -2088,6 +2088,8 @@ export const getBrandSkuCityDayLevel = async (req, res) => {
  */
 export const getSubCategories = async (req, res) => {
     try {
+        const hasStart = Boolean(req.query.startDate);
+        const hasEnd = Boolean(req.query.endDate);
         const filters = applyQcDateFilter({
             platform: parseFilter(req.query.platform),
             channel: req.query.channel,
@@ -2096,8 +2098,14 @@ export const getSubCategories = async (req, res) => {
             subBrand: parseFilter(req.query.subBrand || req.query.sub_brand),
             location: parseFilter(req.query.location || req.query.city),
             resellerName: parseFilter(req.query.resellerName),
-            ownBrandsOnly: req.query.ownBrandsOnly
+            ownBrandsOnly: req.query.ownBrandsOnly,
+            startDate: req.query.startDate || null,
+            endDate: req.query.endDate || null,
         }, req);
+        if (!hasStart && !hasEnd) {
+            filters.startDate = null;
+            filters.endDate = null;
+        }
         const subCategories = await availabilityService.getSubCategories(filters);
         res.json(subCategories);
     } catch (error) {
@@ -2111,11 +2119,19 @@ export const getSubCategories = async (req, res) => {
  */
 export const getBrandOptions = async (req, res) => {
     try {
+        const hasStart = Boolean(req.query.startDate);
+        const hasEnd = Boolean(req.query.endDate);
         const filters = applyQcDateFilter({
             platform: parseFilter(req.query.platform),
             channel: req.query.channel,
             category: parseFilter(req.query.category),
+            startDate: req.query.startDate || null,
+            endDate: req.query.endDate || null,
         }, req);
+        if (!hasStart && !hasEnd) {
+            filters.startDate = null;
+            filters.endDate = null;
+        }
         const brands = await availabilityService.getDistinctBrands(filters);
         res.json({ brands });
     } catch (error) {
