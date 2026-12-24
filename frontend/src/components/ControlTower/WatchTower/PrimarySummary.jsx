@@ -380,6 +380,8 @@ export default function PrimarySummary() {
           if (!timeStart || (dayjs.isDayjs(timeStart) && timeStart.isAfter(maxD))) {
             setTimeStart(dayjs(res.defaultStartDate));
             setTimeEnd(dayjs(res.defaultEndDate));
+            setCompareStart(dayjs(res.defaultStartDate).subtract(1, 'month'));
+            setCompareEnd(dayjs(res.defaultEndDate).subtract(1, 'month'));
           }
         }
       } catch (err) {
@@ -523,8 +525,8 @@ export default function PrimarySummary() {
       if (res && res.success && res.maxDate) {
         setTimeStart(dayjs(res.defaultStartDate));
         setTimeEnd(dayjs(res.defaultEndDate));
-        setCompareStart(null);
-        setCompareEnd(null);
+        setCompareStart(dayjs(res.defaultStartDate).subtract(1, 'month'));
+        setCompareEnd(dayjs(res.defaultEndDate).subtract(1, 'month'));
         setUserSetDate(false);
       }
     } catch (e) {

@@ -15,6 +15,7 @@ dayjs.extend(customParseFormat);
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, columnExists, resolveColumn } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl } from './pricingAnalysisService.js';
 
 /**
@@ -604,18 +605,8 @@ const getAbsoluteOsaOverview = async (filters) => {
             const currentEndDate = endDate ? dayjs(endDate) : dayjs();
             const currentStartDate = startDate ? dayjs(startDate) : currentEndDate.startOf('month');
 
-            let prevStartDate, prevEndDate;
-
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStartDate = dayjs(filters.compareStartDate);
-                prevEndDate = dayjs(filters.compareEndDate);
-                console.log(`[getAbsoluteOsaOverview] Using explicit comparison dates: ${prevStartDate.format('YYYY-MM-DD')} to ${prevEndDate.format('YYYY-MM-DD')}`);
-            } else {
-                const periodDays = currentEndDate.diff(currentStartDate, 'day') + 1;
-                prevEndDate = currentStartDate.subtract(1, 'day');
-                prevStartDate = prevEndDate.subtract(periodDays - 1, 'day');
-                console.log(`[getAbsoluteOsaOverview] Using calculated comparison dates: ${prevStartDate.format('YYYY-MM-DD')} to ${prevEndDate.format('YYYY-MM-DD')}`);
-            }
+            const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, currentStartDate, currentEndDate);
+            console.log(`[getAbsoluteOsaOverview] Comparison dates: ${prevStartDate.format('YYYY-MM-DD')} to ${prevEndDate.format('YYYY-MM-DD')}`);
 
             // Build filter conditions for current period
             const currentFilters = { ...filters, startDate: currentStartDate.format('YYYY-MM-DD'), endDate: currentEndDate.format('YYYY-MM-DD') };
@@ -888,17 +879,9 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
             // Date calculations
             const currentEndDate = endDate ? dayjs(endDate) : dayjs();
             const currentStartDate = startDate ? dayjs(startDate) : currentEndDate.subtract(30, 'day');
-            const periodDays = currentEndDate.diff(currentStartDate, 'day') + 1;
             const doiLookbackDate = currentEndDate.subtract(29, 'day').format('YYYY-MM-DD');
 
-            let prevStartDate, prevEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStartDate = dayjs(filters.compareStartDate);
-                prevEndDate = dayjs(filters.compareEndDate);
-            } else {
-                prevEndDate = currentStartDate.subtract(1, 'day');
-                prevStartDate = prevEndDate.subtract(periodDays - 1, 'day');
-            }
+            const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, currentStartDate, currentEndDate);
 
             // Determine group column based on viewMode
             const isMars = getCurrentDbName() === 'mars';
@@ -1600,16 +1583,8 @@ const getStandaloneOsaPlatformKpiMatrix = async (filters) => {
             // Date calculations
             const currentEndDate = endDate ? dayjs(endDate) : dayjs();
             const currentStartDate = startDate ? dayjs(startDate) : currentEndDate.subtract(30, 'day');
-            const periodDays = currentEndDate.diff(currentStartDate, 'day') + 1;
 
-            let prevStartDate, prevEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStartDate = dayjs(filters.compareStartDate);
-                prevEndDate = dayjs(filters.compareEndDate);
-            } else {
-                prevEndDate = currentStartDate.subtract(1, 'day');
-                prevStartDate = prevEndDate.subtract(periodDays - 1, 'day');
-            }
+            const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, currentStartDate, currentEndDate);
 
             const startStr = currentStartDate.format('YYYY-MM-DD');
             const endStr = currentEndDate.format('YYYY-MM-DD');
@@ -2626,16 +2601,8 @@ const getMetroCityStockAvailability = async (filters) => {
             // Build date conditions
             const currentEndDate = endDate ? dayjs(endDate) : dayjs();
             const currentStartDate = startDate ? dayjs(startDate) : currentEndDate.startOf('month');
-            const periodDays = currentEndDate.diff(currentStartDate, 'day') + 1;
 
-            let prevStartDate, prevEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStartDate = dayjs(filters.compareStartDate);
-                prevEndDate = dayjs(filters.compareEndDate);
-            } else {
-                prevEndDate = currentStartDate.subtract(1, 'day');
-                prevStartDate = prevEndDate.subtract(periodDays - 1, 'day');
-            }
+            const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, currentStartDate, currentEndDate);
 
             // Build filter objects for current and previous periods
             const currentFilters = {

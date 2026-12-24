@@ -2,6 +2,7 @@ import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 
 
 // Helper to escape string for SQL
@@ -296,16 +297,9 @@ async function getEcpComparison(filters = {}) {
             const startDate = filters.startDate || dayjs().subtract(15, 'days').format('YYYY-MM-DD');
 
             // Comparison period (previous date range)
-            let compareStartDate, compareEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                compareStartDate = filters.compareStartDate;
-                compareEndDate = filters.compareEndDate;
-            } else {
-                // Auto-calculate previous period of same length
-                const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-                compareEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                compareStartDate = dayjs(compareEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _cStart, prevEnd: _cEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+            const compareStartDate = _cStart.format('YYYY-MM-DD');
+            const compareEndDate = _cEnd.format('YYYY-MM-DD');
 
             const platform = filters.platform || null;
             const location = filters.location || null;
@@ -601,15 +595,9 @@ async function getPricingKpis(filters = {}) {
             const startDate = filters.startDate || dayjs().startOf('month').format('YYYY-MM-DD');
 
             // Comparison period (previous date range)
-            let compareStartDate, compareEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                compareStartDate = filters.compareStartDate;
-                compareEndDate = filters.compareEndDate;
-            } else {
-                const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-                compareEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                compareStartDate = dayjs(compareEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _cStart, prevEnd: _cEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+            const compareStartDate = _cStart.format('YYYY-MM-DD');
+            const compareEndDate = _cEnd.format('YYYY-MM-DD');
 
             const platform = filters.platform || null;
             const location = filters.location || null;
@@ -887,15 +875,9 @@ async function getPricingInsights(filters = {}) {
             const startDate = filters.startDate || dayjs().subtract(15, 'days').format('YYYY-MM-DD');
 
             // Comparison period (previous date range)
-            let compareStartDate, compareEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                compareStartDate = filters.compareStartDate;
-                compareEndDate = filters.compareEndDate;
-            } else {
-                const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-                compareEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                compareStartDate = dayjs(compareEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _cStart, prevEnd: _cEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+            const compareStartDate = _cStart.format('YYYY-MM-DD');
+            const compareEndDate = _cEnd.format('YYYY-MM-DD');
 
             const platform = filters.platform || null;
             const location = filters.location || null;
@@ -1187,15 +1169,9 @@ const getDimensionOverview = async (filters = {}) => {
                     (isLocation ? src.cityNormSql : src.prodCatSql);
 
             // Comparison period (previous date range)
-            let compareStartDate, compareEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                compareStartDate = filters.compareStartDate;
-                compareEndDate = filters.compareEndDate;
-            } else {
-                const periodDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-                compareEndDate = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                compareStartDate = dayjs(compareEndDate).subtract(periodDays - 1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _cStart, prevEnd: _cEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+            const compareStartDate = _cStart.format('YYYY-MM-DD');
+            const compareEndDate = _cEnd.format('YYYY-MM-DD');
 
             const platform = filters.platform || null;
             const location = filters.location || null;

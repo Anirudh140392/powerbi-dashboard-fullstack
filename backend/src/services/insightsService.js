@@ -1,5 +1,6 @@
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 
 const ALLOWED_CITIES = ['Chandigarh', 'Delhi', 'Gurugram', 'Faridabad', 'Lucknow', 'Kolkata', 'Ahmedabad', 'Mumbai', 'Pune', 'Hyderabad', 'Bengaluru', 'Chennai', 'Nation'];
 const ALLOWED_CITIES_LOWER = ALLOWED_CITIES.map(c => c.toLowerCase());
@@ -129,8 +130,9 @@ export const getInsightsData = async (filters) => {
     const dateFrom = startDate.format('YYYY-MM-DD');
     const dateTo = endDate.format('YYYY-MM-DD');
 
-    const prevStartDate = filters.compareStartDate ? dayjs(filters.compareStartDate).format('YYYY-MM-DD') : startDate.subtract(30, 'day').format('YYYY-MM-DD');
-    const prevEndDate = filters.compareEndDate ? dayjs(filters.compareEndDate).format('YYYY-MM-DD') : startDate.subtract(1, 'day').format('YYYY-MM-DD');
+    const { prevStart: _pS, prevEnd: _pE } = getComparisonPeriodRange(filters, startDate, endDate);
+    const prevStartDate = _pS.format('YYYY-MM-DD');
+    const prevEndDate = _pE.format('YYYY-MM-DD');
 
     // 60-day lookback for New Market Entry "newness" check
     const lookback60Date = startDate.subtract(60, 'day').format('YYYY-MM-DD');
