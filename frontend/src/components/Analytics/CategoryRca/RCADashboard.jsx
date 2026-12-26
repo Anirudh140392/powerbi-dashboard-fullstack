@@ -21,8 +21,8 @@ const RCADashboard = () => {
   // Date states
   const [timeStart, setTimeStart] = useState(dayjs().subtract(15, "day"));
   const [timeEnd, setTimeEnd] = useState(dayjs());
-  const [compareStart, setCompareStart] = useState(dayjs().subtract(31, "day"));
-  const [compareEnd, setCompareEnd] = useState(dayjs().subtract(16, "day"));
+  const [compareStart, setCompareStart] = useState(dayjs().subtract(15, "day").subtract(1, "month"));
+  const [compareEnd, setCompareEnd] = useState(dayjs().subtract(1, "month"));
   const [compareOn, setCompareOn] = useState(true);
   const [periodLabel, setPeriodLabel] = useState("Last 15 Days");
 

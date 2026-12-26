@@ -86,7 +86,7 @@ export const FilterProvider = ({ children }) => {
     // Date Ranges
     const [timeStart, setTimeStart] = useState(dayjs().startOf('month'));
     const [timeEnd, setTimeEnd] = useState(dayjs());
-    const [compareStart, setCompareStart] = useState(dayjs().subtract(1, 'month').startOf('month'));
+    const [compareStart, setCompareStart] = useState(dayjs().startOf('month').subtract(1, 'month'));
     const [compareEnd, setCompareEnd] = useState(dayjs().subtract(1, 'month'));
     const [comparisonLabel, setComparisonLabel] = useState("VS PREV. PERIOD");
     const [maxDate, setMaxDate] = useState(dayjs());
@@ -286,10 +286,9 @@ export const FilterProvider = ({ children }) => {
                             setUserSetDate(false);
                         }
 
-                        // Simple Previous period comparison (aligned with the length of the current period)
-                        const periodDays = lEnd.diff(lStart, 'day') + 1;
-                        const prevEnd = lStart.subtract(1, 'day');
-                        const prevStart = prevEnd.subtract(periodDays - 1, 'day');
+                        // Exact same period back of last month (e.g., 1-10 Dec -> 1-10 Nov)
+                        const prevStart = lStart.subtract(1, 'month');
+                        const prevEnd = lEnd.subtract(1, 'month');
                         setCompareEnd(prevEnd);
                         setCompareStart(prevStart);
 

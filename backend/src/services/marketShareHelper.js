@@ -788,9 +788,8 @@ export const getMarketLeaderSales = async (start, end, platformFilter, categoryF
             prevStartStr = compStart.format('YYYY-MM-DD');
             prevEndStr = compEnd.format('YYYY-MM-DD');
         } else {
-            const periodDays = end.diff(start, 'day');
-            const prevEnd = start.subtract(1, 'day');
-            const prevStart = prevEnd.subtract(periodDays, 'day');
+            const prevStart = start.subtract(1, 'month');
+            const prevEnd = end.subtract(1, 'month');
             prevStartStr = prevStart.format('YYYY-MM-DD');
             prevEndStr = prevEnd.format('YYYY-MM-DD');
         }
@@ -916,9 +915,8 @@ export const getMarsWrigleySales = async (start, end, platformFilter, categoryFi
             prevStartStr = compStart.format('YYYY-MM-DD');
             prevEndStr = compEnd.format('YYYY-MM-DD');
         } else {
-            const periodDays = end.diff(start, 'day');
-            const prevEnd = start.subtract(1, 'day');
-            const prevStart = prevEnd.subtract(periodDays, 'day');
+            const prevStart = start.subtract(1, 'month');
+            const prevEnd = end.subtract(1, 'month');
             prevStartStr = prevStart.format('YYYY-MM-DD');
             prevEndStr = prevEnd.format('YYYY-MM-DD');
         }
@@ -1072,9 +1070,8 @@ export const getCategorySize = async (start, end, platformFilter, categoryFilter
             prevStartStr = compStart.format('YYYY-MM-DD');
             prevEndStr = compEnd.format('YYYY-MM-DD');
         } else {
-            const periodDays = end.diff(start, 'day');
-            const prevEnd = start.subtract(1, 'day');
-            const prevStart = prevEnd.subtract(periodDays, 'day');
+            const prevStart = start.subtract(1, 'month');
+            const prevEnd = end.subtract(1, 'month');
             prevStartStr = prevStart.format('YYYY-MM-DD');
             prevEndStr = prevEnd.format('YYYY-MM-DD');
         }
@@ -1330,9 +1327,8 @@ export const getMarketShareKPI = async (start, end, platformFilter, categoryFilt
             prevStartStr = compStart.format('YYYY-MM-DD');
             prevEndStr = compEnd.format('YYYY-MM-DD');
         } else {
-            const periodDays = end.diff(start, 'day');
-            const prevEnd = start.subtract(1, 'day');
-            const prevStart = prevEnd.subtract(periodDays, 'day');
+            const prevStart = start.subtract(1, 'month');
+            const prevEnd = end.subtract(1, 'month');
             prevStartStr = prevStart.format('YYYY-MM-DD');
             prevEndStr = prevEnd.format('YYYY-MM-DD');
         }
@@ -1553,10 +1549,9 @@ export const getSubCategoryKpi = async (start, end, platformFilter, categoryFilt
             prevStartStr = compStart.format('YYYY-MM-DD');
             prevEndStr = compEnd.format('YYYY-MM-DD');
         } else {
-            // Calculate previous period (same length, immediately prior)
-            const periodDays = end.diff(start, 'day');
-            const prevEnd = start.subtract(1, 'day');
-            const prevStart = prevEnd.subtract(periodDays, 'day');
+            // Exact same period back of last month
+            const prevStart = start.subtract(1, 'month');
+            const prevEnd = end.subtract(1, 'month');
             prevStartStr = prevStart.format('YYYY-MM-DD');
             prevEndStr = prevEnd.format('YYYY-MM-DD');
         }
@@ -1909,9 +1904,8 @@ export const getCrossPlatformOverview = async (start, end, platformFilter, categ
             prevStartStr = compStart.format('YYYY-MM-DD');
             prevEndStr = compEnd.format('YYYY-MM-DD');
         } else {
-            const periodDays = end.diff(start, 'day');
-            const prevEnd = start.subtract(1, 'day');
-            const prevStart = prevEnd.subtract(periodDays, 'day');
+            const prevStart = start.subtract(1, 'month');
+            const prevEnd = end.subtract(1, 'month');
             prevStartStr = prevStart.format('YYYY-MM-DD');
             prevEndStr = prevEnd.format('YYYY-MM-DD');
         }
@@ -2589,9 +2583,8 @@ export const getMarketShareCompetition = async (period, startDate, endDate, plat
             prevStartStr = compStartRaw.format('YYYY-MM-DD');
             prevEndStr = compEndRaw.format('YYYY-MM-DD');
         } else {
-            const periodDays = endRaw.diff(startRaw, 'day');
-            const prevEnd = startRaw.subtract(1, 'day');
-            const prevStart = prevEnd.subtract(periodDays, 'day');
+            const prevStart = startRaw.subtract(1, 'month');
+            const prevEnd = endRaw.subtract(1, 'month');
             prevStartStr = prevStart.format('YYYY-MM-DD');
             prevEndStr = prevEnd.format('YYYY-MM-DD');
         }

@@ -17,6 +17,7 @@ import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
 import customParseFormat from 'dayjs/plugin/customParseFormat.js';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl, getPricingSource, normalizeLocations, normalizeChannels, parseMultiSelectFilter, buildInClause } from './pricingAnalysisService.js';
 
 dayjs.extend(isoWeek);
@@ -8184,9 +8185,8 @@ const getMonthOverview = async (filters) => {
 };
 
 const overviewComparisonDates = (filters, startDate, endDate) => {
-    const durationDays = endDate.diff(startDate, 'day');
-    let momEnd = startDate.clone().subtract(1, 'day').endOf('day');
-    let momStart = momEnd.clone().subtract(durationDays, 'day').startOf('day');
+    let momStart = startDate.clone().subtract(1, 'month').startOf('day');
+    let momEnd = endDate.clone().subtract(1, 'month').endOf('day');
     if (filters.compareStartDate && filters.compareEndDate) {
         const requestedStart = dayjs(filters.compareStartDate);
         const requestedEnd = dayjs(filters.compareEndDate);
@@ -9934,9 +9934,29 @@ const getKpiTrends = async (filters) => {
         return conds;
     };
 
-    // Numerator conditions - use flag=0 for our brands
+    // Numerator conditions - filter by selected brand (or dimension='brand'), else flag=1 for our brands
+    const kwCols = await getTableColumns('rb_kw_olap');
+    const kwBrandCol = columnExists(kwCols, 'brand_name_th')
+        ? resolveColumn(kwCols, 'brand_name_th')
+        : (columnExists(kwCols, 'brand') ? resolveColumn(kwCols, 'brand') : 'brand_name_th');
+    const validSosBrands = (brandArr || []).filter(b => b && b !== 'All');
+    const hasSosBrandArrFilter = validSosBrands.length > 0;
+    const hasSosDimBrandFilter = Boolean(dimension && dimension.toLowerCase() === 'brand' && dimensionValue && dimensionValue !== 'All');
+
     const sosNumConds = buildSosConds();
-    sosNumConds.push(`toString(flag) = '1'`);
+    if (hasSosBrandArrFilter || hasSosDimBrandFilter) {
+        if (hasSosBrandArrFilter) {
+            const brandIn = validSosBrands
+                .map(b => `'${escapeStr(String(b).toLowerCase().trim())}'`)
+                .join(', ');
+            sosNumConds.push(`lower(trim(BOTH '\t\n ' FROM ${kwBrandCol})) IN (${brandIn})`);
+        }
+        if (hasSosDimBrandFilter) {
+            sosNumConds.push(`lower(trim(BOTH '\t\n ' FROM ${kwBrandCol})) = '${escapeStr(String(dimensionValue).toLowerCase().trim())}'`);
+        }
+    } else {
+        sosNumConds.push(`toString(flag) = '1'`);
+    }
     if (hasSkuNameFilter) {
         sosNumConds.push(`(${skuArrArr.map(s => `lower(keyword_search_product) LIKE '%${escapeStr(s.toLowerCase())}%'`).join(' OR ')})`);
     } else if (hasSkuCodeFilter) {
@@ -10697,8 +10717,7 @@ const getCompetitionData = async (filters = {}) => {
         if (filters.maxAllowedDate && startDate.isAfter(dayjs(filters.maxAllowedDate).endOf('day'))) {
             startDate = dayjs(filters.maxAllowedDate).endOf('day');
         }
-        const momStartDate = startDate.clone().subtract(days, 'days');
-        const momEndDate = startDate.clone().subtract(1, 'day');
+        const { prevStart: momStartDate, prevEnd: momEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
 
         // Helper to escape strings for ClickHouse
         const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -10818,8 +10837,7 @@ const getCompetitionData = async (filters = {}) => {
             }
         }
 
-        const msMomStartDate = msStartDate.clone().subtract(days, 'days');
-        const msMomEndDate = msStartDate.clone().subtract(1, 'day');
+        const { prevStart: msMomStartDate, prevEnd: msMomEndDate } = getComparisonPeriodRange(filters, msStartDate, msEndDate);
 
         // Build Market Share conditions for rb_brand_ms
         const buildMsConds = (startDt = msStartDate, endDt = msEndDate, includeBrandFilter = false) => {
@@ -13051,16 +13069,7 @@ const getRcaData = async (filters = {}) => {
         const endStr = endDate.format('YYYY-MM-DD');
 
         // Previous period for delta calculation
-        let prevStartDate, prevEndDate;
-        if (filters.compareStartDate && filters.compareEndDate) {
-            prevStartDate = dayjs(filters.compareStartDate);
-            prevEndDate = dayjs(filters.compareEndDate);
-        } else {
-            // Shift back by the same duration
-            const diff = endDate.diff(startDate, 'day') + 1;
-            prevEndDate = startDate.subtract(1, 'day');
-            prevStartDate = prevEndDate.subtract(diff - 1, 'day');
-        }
+        const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
         const prevStartStr = prevStartDate.format('YYYY-MM-DD');
         const prevEndStr = prevEndDate.format('YYYY-MM-DD');
 
@@ -14331,10 +14340,10 @@ const getSkuOverview = async (filters) => {
         if (startDate.isAfter(maxAllowedDay)) startDate = maxAllowedDay;
     }
 
-    // Comparison period logic (MoM / same duration)
-    const diff = endDate.diff(startDate, 'day') + 1;
-    const prevEndDate = startDate.subtract(1, 'day').endOf('day');
-    const prevStartDate = prevEndDate.subtract(diff - 1, 'day').startOf('day');
+    // Comparison period logic (exact previous month dates or explicit compare range)
+    const { prevStart: rawPrevStart, prevEnd: rawPrevEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+    const prevStartDate = rawPrevStart.startOf('day');
+    const prevEndDate = rawPrevEnd.endOf('day');
 
     const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
 
