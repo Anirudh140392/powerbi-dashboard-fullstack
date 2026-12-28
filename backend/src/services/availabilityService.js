@@ -876,7 +876,7 @@ const getAbsoluteOsaOverview = async (filters) => {
 const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
     console.log('[getAbsoluteOsaPlatformKpiMatrix] Request received with filters:', filters);
 
-    const cacheKey = generateCacheKey('platform_kpi_matrix_v2', filters);
+    const cacheKey = generateCacheKey('platform_kpi_matrix_v3', filters);
 
     return getCachedOrCompute(cacheKey, async () => {
         try {
@@ -963,6 +963,30 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
                 const validCategories = validCatResult.map(r => r.category).filter(Boolean);
                 if (validCategories.length > 0) {
                     additionalCategoryFilter = ` AND ${groupColumn} IN (${validCategories.map(c => `'${escapeStr(c)}'`).join(',')})`;
+                }
+            } else if (vMode === 'city') {
+                const hasSpecificFilter = (val) => {
+                    if (!val) return false;
+                    if (Array.isArray(val)) return val.some(v => v && String(v).trim().toLowerCase() !== 'all');
+                    const s = String(val).trim().toLowerCase();
+                    return s !== '' && s !== 'all';
+                };
+                const hasExplicitLocationScope =
+                    hasSpecificFilter(filters.location) ||
+                    hasSpecificFilter(filters.cities) ||
+                    hasSpecificFilter(filters.metroFlags) ||
+                    hasSpecificFilter(filters.zones) ||
+                    hasSpecificFilter(filters.pincodes);
+
+                if (!hasExplicitLocationScope) {
+                    const tier1Cities = await getMetroCities();
+                    const tier1Set = new Set(tier1Cities.map(c => String(c).trim().toLowerCase()).filter(Boolean));
+                    if (tier1Set.has('bengaluru')) tier1Set.add('bangalore');
+                    if (tier1Set.has('bangalore')) tier1Set.add('bengaluru');
+                    const tier1List = Array.from(tier1Set);
+                    if (tier1List.length > 0) {
+                        additionalCategoryFilter = ` AND lower(${groupColumn}) IN (${tier1List.map(c => `'${escapeStr(c)}'`).join(',')})`;
+                    }
                 }
             }
 
