@@ -216,7 +216,7 @@ export const getSummary = async (req, res) => {
             )
             SELECT
                 toString(sum(coalesce(pdp_rating_count, 0))) AS total_ratings,
-                toString(round(sum(pdp_rating * coalesce(pdp_rating_count, 0)) / nullIf(sum(coalesce(pdp_rating_count, 0)), 0), 2)) AS avg_platform_rating,
+                toString(round(avg(toFloat64(pdp_rating)), 2)) AS avg_platform_rating,
                 toString(count()) AS total_products
             FROM latest_by_product
         `;
@@ -686,8 +686,8 @@ export const getExecutiveHealth = async (req, res) => {
             const ratedSkus = prestigeMode
                 ? skus.filter(x => x.pdp_rating !== null && x.pdp_rating !== undefined && (x.rating_count || 0) > 0)
                 : skus.filter(x => x.pdp_rating !== null && x.pdp_rating !== undefined);
-            const weightedSum = ratedSkus.reduce((s, x) => s + (x.pdp_rating * (prestigeMode ? x.rating_count : (x.rating_count || 1))), 0);
-            const weightedDenom = ratedSkus.reduce((s, x) => s + (prestigeMode ? x.rating_count : (x.rating_count || 1)), 0);
+            const weightedSum = ratedSkus.reduce((s, x) => s + (x.pdp_rating * (prestigeMode ? x.rating_count : 1)), 0);
+            const weightedDenom = ratedSkus.reduce((s, x) => s + (prestigeMode ? x.rating_count : 1), 0);
             const avgPlatformRating = weightedDenom > 0 ? Math.round((weightedSum / weightedDenom) * 100) / 100 : null;
             const reviewWeightedSum = skus.reduce((s, x) => s + ((x.user_rating || 0) * (x.total_reviews || 0)), 0);
             const mlWeightedSum = skus.reduce((s, x) => s + ((x.ml_rating || 0) * (x.total_reviews || 0)), 0);
@@ -1356,6 +1356,7 @@ export const getCategoryHealth = async (req, res) => {
                 SELECT
                     multiIf(trim(lower(o.category)) IN ('other','others'), 'Others', initcap(trim(o.category))) AS norm_category,
                     o.web_pid AS web_pid,
+                    o.platform AS platform,
                     o.rating AS rating,
                     o.ml_inferred_rating AS ml_inferred_rating,
                     o.sentiment AS sentiment,
@@ -1385,6 +1386,25 @@ export const getCategoryHealth = async (req, res) => {
                 FROM cat_sku_pareto
                 GROUP BY norm_category
             ),
+            cat_sku_pdp AS (
+                SELECT
+                    norm_category,
+                    lower(trim(web_pid)) AS sku_pid,
+                    lower(trim(coalesce(platform, ''))) AS sku_plat,
+                    argMax(pdp_rating, review_date) AS sku_pdp_rating
+                FROM base_rows
+                WHERE isNotNull(pdp_rating)
+                GROUP BY norm_category, sku_pid, sku_plat
+            ),
+            cat_pdp_metrics AS (
+                SELECT
+                    norm_category AS pdp_category,
+                    count() AS rated_sku_count,
+                    sum(toFloat64(sku_pdp_rating)) AS sum_sku_rating,
+                    round(sum(toFloat64(sku_pdp_rating)) / nullIf(toFloat64(count()), 0), 2) AS avg_platform_rating
+                FROM cat_sku_pdp
+                GROUP BY norm_category
+            ),
             cat_metrics AS (
                 SELECT
                     norm_category AS category,
@@ -1399,17 +1419,20 @@ export const getCategoryHealth = async (req, res) => {
                     countIf(${priorDateFilter}) AS prior_reviews,
                     round(avgIf(rating, ${recentDateFilter}), 2) AS recent_rating,
                     round(avgIf(rating, ${priorDateFilter}), 2) AS prior_rating,
-                    toUInt64(sum(toUInt64(coalesce(pdp_rating_count, 0)))) AS total_ratings,
-                    round(sum(pdp_rating * toUInt64(coalesce(pdp_rating_count, 0))) / nullIf(sum(toUInt64(coalesce(pdp_rating_count, 0))), 0), 2) AS avg_platform_rating
+                    toUInt64(sum(toUInt64(coalesce(pdp_rating_count, 0)))) AS total_ratings
                 FROM base_rows
                 GROUP BY norm_category
             )
             SELECT
                 m.*,
+                coalesce(pm_rat.rated_sku_count, 0) AS rated_sku_count,
+                coalesce(pm_rat.sum_sku_rating, 0) AS sum_sku_rating,
+                pm_rat.avg_platform_rating AS avg_platform_rating,
                 coalesce(p.pareto_count, 0) AS pareto_count,
                 coalesce(p.npd_count, 0) AS npd_count,
                 coalesce(p.non_pareto_count, 0) AS non_pareto_count
             FROM cat_metrics m
+            LEFT JOIN cat_pdp_metrics pm_rat ON pm_rat.pdp_category = m.category
             LEFT JOIN cat_pareto_counts p ON p.norm_category = m.category
             ORDER BY m.review_count DESC
             SETTINGS max_memory_usage = 2000000000;
@@ -1437,9 +1460,9 @@ export const getCategoryHealth = async (req, res) => {
             if (prestigeMode && totRat > 0) {
                 totals.totalAvgPlatformRatingNumerator += Number(r.weighted_rating_sum || 0);
                 totals.totalAvgPlatformRatingDenominator += totRat;
-            } else if (r.avg_platform_rating !== null && totRat > 0) {
-                totals.totalAvgPlatformRatingNumerator += Number(r.avg_platform_rating) * totRat;
-                totals.totalAvgPlatformRatingDenominator += totRat;
+            } else if (!prestigeMode && Number(r.rated_sku_count || 0) > 0) {
+                totals.totalAvgPlatformRatingNumerator += Number(r.sum_sku_rating || 0);
+                totals.totalAvgPlatformRatingDenominator += Number(r.rated_sku_count || 0);
             }
             const recentRat = r.recent_rating !== null ? Number(r.recent_rating) : 0;
             const priorRat = r.prior_rating !== null ? Number(r.prior_rating) : 0;
@@ -1456,7 +1479,9 @@ export const getCategoryHealth = async (req, res) => {
                 neutralCount: Number(r.neutral_count || 0),
                 totalRatings: totRat,
                 avgPlatformRating: r.avg_platform_rating !== null ? Number(r.avg_platform_rating) : null,
-                ...(prestigeMode ? { weightedRatingSum: Number(r.weighted_rating_sum || 0) } : {}),
+                ...(prestigeMode
+                    ? { weightedRatingSum: Number(r.weighted_rating_sum || 0) }
+                    : { ratingSum: Number(r.sum_sku_rating || 0), ratedSkuCount: Number(r.rated_sku_count || 0) }),
                 paretoCount: paretoCnt, nonParetoCount: nonParetoCnt, npdCount: npdCnt,
                 growthPct: Number(r.prior_reviews) > 0 ? Math.round(((Number(r.recent_reviews) - Number(r.prior_reviews)) / Number(r.prior_reviews)) * 100) : (Number(r.recent_reviews) > 0 ? 100 : 0),
                 recentReviewCount: Number(r.recent_reviews || 0),
@@ -1468,9 +1493,7 @@ export const getCategoryHealth = async (req, res) => {
         });
 
         totals.avgPlatformRating = totals.totalAvgPlatformRatingDenominator > 0
-            ? (prestigeMode
-                ? Math.round((totals.totalAvgPlatformRatingNumerator / totals.totalAvgPlatformRatingDenominator) * 100) / 100
-                : totals.totalAvgPlatformRatingNumerator / totals.totalAvgPlatformRatingDenominator)
+            ? Math.round((totals.totalAvgPlatformRatingNumerator / totals.totalAvgPlatformRatingDenominator) * 100) / 100
             : null;
         delete totals.totalAvgPlatformRatingNumerator;
         delete totals.totalAvgPlatformRatingDenominator;
