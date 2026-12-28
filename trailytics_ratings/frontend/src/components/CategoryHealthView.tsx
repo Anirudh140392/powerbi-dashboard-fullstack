@@ -1216,7 +1216,6 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                                         <tr>
                                             <th className="text-left px-5 py-2.5 font-semibold text-slate-600 dark:text-slate-400">Product / SKU</th>
                                             <th className="text-center px-3 py-2.5 font-semibold text-slate-600 dark:text-slate-400">Reviews</th>
-                                                <th className="text-center px-3 py-2.5 font-semibold text-slate-600 dark:text-slate-400">User Rating</th>
                                             <th className="text-center px-3 py-2.5 font-semibold text-slate-600 dark:text-slate-400">PDP Rating</th>
                                             <th className="text-center px-3 py-2.5 font-semibold text-slate-600 dark:text-slate-400">Positive</th>
                                             <th className="text-center px-3 py-2.5 font-semibold text-slate-600 dark:text-slate-400">Negative</th>
@@ -1240,11 +1239,6 @@ function CategoryHealthView({ reviews, onCategoryClick: _onCategoryClick, global
                                                     <span className="font-medium text-slate-800 dark:text-slate-200 line-clamp-1">{sku.name}</span>
                                                 </td>
                                                 <td className="text-center px-3 py-3 font-bold text-slate-700 dark:text-slate-300">{sku.count.toLocaleString()}</td>
-                                                <td className="text-center px-3 py-3">
-                                                    <span className={`inline-flex items-center gap-0.5 font-bold ${sku.avgRating >= 4 ? 'text-emerald-600' : sku.avgRating >= 3 ? 'text-amber-600' : 'text-rose-600'}`}>
-                                                        <Star size={10} fill="currentColor" /> {sku.avgRating}
-                                                    </span>
-                                                </td>
                                                 <td className="text-center px-3 py-3">
                                                     {sku.pdpRating ? (
                                                         <span className={`inline-flex items-center gap-0.5 font-bold ${sku.pdpRating >= 4 ? 'text-emerald-600' : sku.pdpRating >= 3 ? 'text-amber-600' : 'text-rose-600'}`}>

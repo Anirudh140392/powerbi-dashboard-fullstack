@@ -197,21 +197,16 @@ const AsinIssueModal: React.FC<AsinIssueModalProps> = ({ isOpen, onClose, webPid
                                         )}
 
                                         {/* Reality Gap Analyis UI */}
-                                        {(data.platformDistribution || data.aiDistribution) && (
+                                        {data.platformDistribution && (
                                             <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mb-4 bg-white dark:bg-slate-800/40 p-4 border border-slate-200/60 dark:border-slate-700/40 rounded-xl">
                                                 <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200 mb-3 flex items-center gap-2">
                                                     Reality Gap Analysis
                                                 </h3>
-                                                <div className="grid grid-cols-2 gap-6">
+                                                <div>
                                                     {/* Platform Chart */}
                                                     <div>
                                                         <h4 className="text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-2 text-center">PDP Rating Distribution</h4>
                                                         {renderDistributionChart(data.platformDistribution, 'text-amber-500', 'bg-gradient-to-r from-amber-400 to-amber-500')}
-                                                    </div>
-                                                    {/* AI Chart */}
-                                                    <div>
-                            <h4 className="text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-2 text-center">User Rating Distribution</h4>
-                                                        {renderDistributionChart(data.aiDistribution, 'text-indigo-500', 'bg-gradient-to-r from-indigo-400 to-indigo-500')}
                                                     </div>
                                                 </div>
                                             </motion.div>

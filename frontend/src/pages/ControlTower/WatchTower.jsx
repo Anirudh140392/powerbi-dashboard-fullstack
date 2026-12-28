@@ -420,7 +420,6 @@ export default function WatchTower() {
     'Bullet Score': "The score assigned based on the number of product bullet points available in the listing.",
     'A+ Image Score': "The score assigned based on the presence of at least one A+ content image in the product listing.",
     'PDP Rating': "The average rating displayed on the product detail page (PDP) on the platform.",
-    'User Rating': "The average PDP rating based only on ratings received from users through submitted reviews.",
     'ML Rating': "The average rating derived using machine learning based on the sentiment expressed in customer reviews.",
     'Review Count': "The total number of customer reviews available for a product on the platform.",
     'Rating Count': "The total number of ratings received by a product on the platform.",

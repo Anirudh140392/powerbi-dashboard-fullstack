@@ -1107,16 +1107,6 @@ const HelpDrawer = ({ userDbName }) => {
       aliases: ["PDP Rating", "Product Detail Page Rating", "Average Rating", "Platform Rating"],
     },
     {
-      kpi: "User Rating",
-      definition: "The average PDP rating based only on ratings received from users through submitted reviews.",
-      usage: "Measure the average rating provided directly by users.",
-      interpretation: "Higher User Rating → stronger customer satisfaction based on user feedback.",
-      pitfalls: "Differences between rating and review data; excluding ratings without reviews where applicable.",
-      example: "A product has user-submitted ratings averaging 4.2 → User Rating = 4.2.",
-      logic: "Average PDP Rating from reviews received",
-      aliases: ["User Rating", "Customer Rating", "Submitted Rating"],
-    },
-    {
       kpi: "ML Rating",
       definition: "The average rating derived using machine learning based on the sentiment expressed in customer reviews.",
       usage: "Measure customer sentiment from review content beyond the numerical rating.",

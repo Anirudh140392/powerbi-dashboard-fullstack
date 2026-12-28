@@ -107,7 +107,6 @@ function CategoryCard({
     catalogueSkuCount,
     reviewSkuCount,
     avgPlatformRating,
-    avgReviewRating,
     avgMlRating,
     reviewCount,
     totalRatings,
@@ -129,7 +128,6 @@ function CategoryCard({
     const icon = CATEGORY_ICONS[category] || '📦';
     const pdpVal = formatRatingValue(avgPlatformRating ?? null);
     const mlVal = formatRatingValue(avgMlRating ?? null);
-    const userVal = formatRatingValue(avgReviewRating ?? null);
     const reviewsFormatted = formatCompactCountValue(reviewCount);
     const ratingsFormatted = formatCompactCountValue(totalRatings);
 
@@ -227,11 +225,9 @@ function CategoryCard({
                     </div>
                 )}
 
-                {/* Rating columns: PDP · User · ML */}
+                {/* Rating columns: PDP · ML */}
                 <div className="flex items-stretch border-y border-slate-100 dark:border-slate-800 py-1.5">
                     <RatingColumn label="PDP" value={pdpVal} />
-                    <div className="w-px bg-slate-100 dark:bg-slate-800" />
-                    <RatingColumn label="User" value={userVal} />
                     {!isPrestigeTenant() && (
                         <>
                             <div className="w-px bg-slate-100 dark:bg-slate-800" />
@@ -279,7 +275,6 @@ function AllCategoriesCard({
     activeSkus,
     pdpAll,
     mlAll,
-    userAll,
     reviewsAll,
     ratingsAll,
     catCount,
@@ -290,7 +285,6 @@ function AllCategoriesCard({
     activeSkus?: number;
     pdpAll: string;
     mlAll: string;
-    userAll: string;
     reviewsAll: string;
     ratingsAll: string;
     catCount: number;
@@ -352,11 +346,9 @@ function AllCategoriesCard({
                     </div>
                 </div>
 
-                {/* Rating columns: PDP · User · ML */}
+                {/* Rating columns: PDP · ML */}
                 <div className="flex items-stretch border-y border-slate-100 dark:border-slate-800 py-1.5">
                     <RatingColumn label="PDP" value={pdpAll} />
-                    <div className="w-px bg-slate-100 dark:bg-slate-800" />
-                    <RatingColumn label="User" value={userAll} />
                     {!isPrestigeTenant() && (
                         <>
                             <div className="w-px bg-slate-100 dark:bg-slate-800" />
@@ -622,7 +614,6 @@ const CategoryCardsStrip: React.FC<CategoryCardsStripProps> = ({
                         activeSkus={totalReviewedSkusAll}
                         pdpAll={formatRatingValue(allMetrics?.pdp_rating ?? null)}
                         mlAll={formatRatingValue(allMetrics?.ml_rating ?? null)}
-                        userAll={formatRatingValue(allMetrics?.user_rating ?? null)}
                         reviewsAll={formatCompactCountValue(totalReviewsAll)}
                         ratingsAll={formatCompactCountValue(totalRatingsAll)}
                         catCount={categories.length}

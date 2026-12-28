@@ -564,11 +564,6 @@ export default function CompetitorIntelligence({
                                     </div>
                                     <span className="text-xs px-2 py-1 bg-purple-500 text-white rounded-full">Your Brand</span>
                                 </div>
-                                <div className="flex items-center gap-2 mb-2">
-                                    {renderStars(prestigeData.avgRating)}
-                                    <span className="text-sm font-medium">{(prestigeData.avgRating != null && !isNaN(prestigeData.avgRating) ? prestigeData.avgRating.toFixed(1) : '0.0')}</span>
-                                    <span className="text-[10px] text-slate-400 border border-slate-200 dark:border-slate-600 rounded px-1">User Rating</span>
-                                </div>
                                 <div className="grid grid-cols-2 gap-2 text-sm">
                                     <div className="flex items-center gap-1">
                                         <ThumbsUp size={14} className="text-green-500" />
@@ -599,11 +594,6 @@ export default function CompetitorIntelligence({
                                                 <span className="text-xs px-2 py-1 bg-gray-200 dark:bg-gray-700 rounded-full">Competitor</span>
                                                 <ChevronDown size={14} className={`text-gray-400 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
                                             </div>
-                                        </div>
-                                        <div className="flex items-center gap-2 mb-2">
-                                            {renderStars(data.avgRating)}
-                                            <span className="text-sm font-medium">{(data.avgRating != null && !isNaN(data.avgRating) ? data.avgRating.toFixed(1) : '0.0')}</span>
-                                            <span className="text-[10px] text-slate-400 border border-slate-200 dark:border-slate-600 rounded px-1">User Rating</span>
                                         </div>
                                         <div className="grid grid-cols-2 gap-2 text-sm">
                                             <div className="flex items-center gap-1">
@@ -701,7 +691,6 @@ export default function CompetitorIntelligence({
                                                         <tr className="border-b border-gray-200 dark:border-gray-700">
                                                             <th className="text-left py-2 px-3 text-[11px] font-medium text-gray-500">Product</th>
                                                             <th className="text-center py-2 px-3 text-[11px] font-medium text-gray-500">Reviews</th>
-                                                            <th className="text-center py-2 px-3 text-[11px] font-medium text-gray-500">User Rating</th>
                                                             <th className="text-center py-2 px-3 text-[11px] font-medium text-gray-500">Positive %</th>
                                                         </tr>
                                                     </thead>
@@ -719,12 +708,6 @@ export default function CompetitorIntelligence({
                                                                         )}
                                                                     </td>
                                                                     <td className="py-2 px-3 text-center font-medium">{sku.total}</td>
-                                                                    <td className="py-2 px-3 text-center">
-                                                                        <span className="inline-flex items-center gap-1">
-                                                                            <Star size={11} className="text-yellow-500 fill-yellow-500" />
-                                                                            {sku.avgRating.toFixed(1)}
-                                                                        </span>
-                                                                    </td>
                                                                     <td className="py-2 px-3 text-center">
                                                                         <span className={`font-medium ${posPct >= 60 ? 'text-green-600' : posPct >= 40 ? 'text-amber-600' : 'text-red-600'}`}>
                                                                             {posPct}%

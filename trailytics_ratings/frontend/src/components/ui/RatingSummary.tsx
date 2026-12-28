@@ -22,12 +22,11 @@ type RatingSummaryCompareProps = {
 };
 
 // Unified palette: flat slate surface for every metric.
-// Color information moves to the icon glyph only — a small amber star for PDP,
-// indigo star for User, emerald sparkle for ML — so the chip itself stops shouting.
+// Color information moves to the icon glyph only — a small amber star for PDP
+// and emerald sparkle for ML — so the chip itself stops shouting.
 const SURFACE_TONES = {
     pdp:     { card: 'border-slate-200 bg-white text-slate-700 dark:border-slate-700/60 dark:bg-slate-900 dark:text-slate-200', icon: 'text-amber-500' },
     ml:      { card: 'border-slate-200 bg-white text-slate-700 dark:border-slate-700/60 dark:bg-slate-900 dark:text-slate-200', icon: 'text-emerald-500' },
-    user:    { card: 'border-slate-200 bg-white text-slate-700 dark:border-slate-700/60 dark:bg-slate-900 dark:text-slate-200', icon: 'text-indigo-500' },
     neutral: { card: 'border-slate-200 bg-white text-slate-700 dark:border-slate-700/60 dark:bg-slate-900 dark:text-slate-200', icon: 'text-slate-400 dark:text-slate-500' },
 } as const;
 
@@ -88,7 +87,6 @@ function DenseRatingSummary({
 }) {
     const pdpValue = formatRatingValue(metrics?.pdp_rating ?? null);
     const mlValue = formatRatingValue(metrics?.ml_rating ?? null);
-    const userValue = formatRatingValue(metrics?.user_rating ?? null);
     const reviewValue = formatCompactCountValue(metrics?.review_count ?? 0);
     const ratingValue = formatCompactCountValue(metrics?.rating_count ?? 0);
 
@@ -100,8 +98,7 @@ function DenseRatingSummary({
                 <SummaryValue label="PDP" value={pdpValue} icon={Star} tone="pdp" large />
                 {!hideMl && <SummaryValue label="ML" value={mlValue} icon={Sparkles} tone="ml" large />}
             </div>
-            <div className="mt-1.5 grid grid-cols-3 gap-1.5">
-                <SummaryMini label="User" value={userValue} icon={Star} />
+            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
                 <SummaryMini label="Reviews" value={reviewValue} icon={MessageSquare} />
                 <SummaryMini label="Ratings" value={ratingValue} icon={BarChart3} />
             </div>
@@ -141,7 +138,6 @@ export const RatingSummaryInline: React.FC<RatingSummaryInlineProps> = ({
     return (
         <div className={`flex flex-wrap items-center gap-2 ${className}`.trim()}>
             <Chip label="PDP Rating" value={formatRatingValue(metrics?.pdp_rating ?? null)} icon={Star} tone="pdp" />
-            <Chip label="User Rating" value={formatRatingValue(metrics?.user_rating ?? null)} icon={Star} tone="user" />
             {!isPrestigeTenant() && (
                 <Chip label="ML Rating" value={formatRatingValue(metrics?.ml_rating ?? null)} icon={Sparkles} tone="ml" />
             )}

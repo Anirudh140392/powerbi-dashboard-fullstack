@@ -301,7 +301,6 @@ const SkuListModal: React.FC<SkuListModalProps> = ({
                                             <tr className="border-b border-slate-200 dark:border-slate-700">
                                                 <th className="text-left py-2.5 px-4 font-semibold text-slate-500 dark:text-slate-400">Product</th>
                                                 <th className="text-center py-2.5 px-3 font-semibold text-slate-500 dark:text-slate-400" title="Platform listing rating (scraped from PDP)">PDP Rating</th>
-                                                <th className="text-center py-2.5 px-3 font-semibold text-slate-500 dark:text-slate-400" title="Average of review ratings for the selected period">User Rating</th>
                                                 <th className="text-center py-2.5 px-3 font-semibold text-slate-500 dark:text-slate-400">Rating Count</th>
                                                 <th className="text-center py-2.5 px-3 font-semibold text-slate-500 dark:text-slate-400">Review Count</th>
                                                 <th className="text-center py-2.5 px-3 font-semibold text-slate-500 dark:text-slate-400">Trend</th>
@@ -360,18 +359,6 @@ const SkuListModal: React.FC<SkuListModalProps> = ({
                                                                 {sku.pdp_rating?.toFixed(1) ?? 'N/A'}
                                                             </span>
                                                         </div>
-                                                    </td>
-                                                    {/* Dual Rating: Review avg (computed) */}
-                                                    <td className="py-2.5 px-3 text-center">
-                                                        <span className={`font-semibold text-[11px] ${
-                                                            sku.recent_avg_rating !== null
-                                                                ? sku.recent_avg_rating >= 4.0
-                                                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                                                    : 'text-red-600 dark:text-red-400'
-                                                                : 'text-slate-400'
-                                                        }`}>
-                                                            {sku.recent_avg_rating?.toFixed(2) ?? '—'}
-                                                        </span>
                                                     </td>
                                                     <td className="py-2.5 px-3 text-center font-medium text-slate-600 dark:text-slate-400">
                                                         {sku.rating_count.toLocaleString()}

@@ -167,7 +167,7 @@ const SkuMasterTable: React.FC<SkuMasterTableProps> = ({ filters, initialSearch 
 
     const handleExport = () => {
         if (products.length === 0) return;
-        const headers = ['Platform ID', 'Product', 'Platform', 'Category', 'Spec', 'MRP', 'Selling Price', 'Classification', 'PDP Rating', 'User Rating', 'ML Rating', 'Review Count', 'Rating Count'];
+        const headers = ['Platform ID', 'Product', 'Platform', 'Category', 'Spec', 'MRP', 'Selling Price', 'Classification', 'PDP Rating', 'ML Rating', 'Review Count', 'Rating Count'];
         const rows = [headers.join(',')];
         
         products.forEach(p => {
@@ -181,7 +181,6 @@ const SkuMasterTable: React.FC<SkuMasterTableProps> = ({ filters, initialSearch 
                 p.price_sp || '',
                 p.pareto_status || '',
                 p.rating || '',
-                p.user_rating || '',
                 p.ml_rating || '',
                 p.review_count || '',
                 p.rating_count || '',

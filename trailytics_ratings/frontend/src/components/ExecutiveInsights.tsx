@@ -51,11 +51,10 @@ import { createRatingMetrics } from '../utils/ratingMetrics';
 
 
 // Benchmark metric options
-type BenchmarkMetric = 'rating' | 'sentiment' | 'volume';
+type BenchmarkMetric = 'sentiment' | 'volume';
 type CompetitiveCanvasView = 'benchmark' | 'radar' | 'cloud';
 type CompetitiveSignalSide = 'prestige' | 'competitor';
 const BENCHMARK_METRICS: { key: BenchmarkMetric; label: string; unit: string; tooltip: string }[] = [
-    { key: 'rating', label: 'User Rating', unit: '★', tooltip: 'Average star rating from customer reviews (1–5 scale)' },
     { key: 'sentiment', label: 'Positive %', unit: '%', tooltip: 'Percentage of reviews classified as Positive sentiment via NLP' },
     { key: 'volume', label: 'Volume', unit: '', tooltip: 'Total number of reviews received in the selected period' },
 ];
@@ -217,7 +216,7 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
         setHealthPage(1);
     }, [productHealthTab]);
     
-    const [benchmarkMetric, setBenchmarkMetric] = useState<BenchmarkMetric>('rating');
+    const [benchmarkMetric, setBenchmarkMetric] = useState<BenchmarkMetric>('sentiment');
     const [competitiveCanvasView, setCompetitiveCanvasView] = useState<CompetitiveCanvasView>('benchmark');
     const [competitiveSignalSide, setCompetitiveSignalSide] = useState<CompetitiveSignalSide>('prestige');
     const [fullTrendProduct, setFullTrendProduct] = useState<string | null>(null);
@@ -847,7 +846,6 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                                                     <div className="flex items-stretch border-y border-slate-100 dark:border-slate-800 py-1.5 mt-2">
                                                         {[
                                                             { label: 'PDP', value: bucket.avgPlatformRating },
-                                                            { label: 'User', value: bucket.userRating },
                                                             ...(!isPrestige ? [{ label: 'ML', value: bucket.mlRating }] : []),
                                                         ].map((m, i) => (
                                                             <React.Fragment key={m.label}>
@@ -1189,13 +1187,8 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                                 <div className="space-y-1 relative z-10">
                                     {serverCompetitiveBenchmark.map(item => {
                                         // Derive values based on selected metric
-                                        let prestigeVal = 0, compVal = 0, maxScale = 5, unit = '★';
-                                        if (benchmarkMetric === 'rating') {
-                                            prestigeVal = item.prestigeAvg;
-                                            compVal = item.compAvg;
-                                            maxScale = 5;
-                                            unit = '★';
-                                        } else if (benchmarkMetric === 'sentiment') {
+                                        let prestigeVal = 0, compVal = 0, maxScale = 100, unit = '%';
+                                        if (benchmarkMetric === 'sentiment') {
                                             prestigeVal = item.prestigePositiveRate;
                                             compVal = item.compPositiveRate;
                                             maxScale = 100;
@@ -1213,7 +1206,6 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                                         const isWinning = delta >= 0; // Treat equal as not losing
 
                                         const formatVal = (v: number) => {
-                                            if (benchmarkMetric === 'rating') return `${v.toFixed(1)}${unit}`;
                                             if (benchmarkMetric === 'sentiment') return `${v.toFixed(0)}${unit}`;
                                             return v >= 1000 ? `${(v / 1000).toFixed(1)}k` : `${v}`;
                                         };
@@ -1260,11 +1252,9 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                                                                     ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 border-emerald-100/50 dark:border-emerald-800/50' 
                                                                     : 'bg-rose-50 dark:bg-rose-900/20 text-rose-600 border-rose-100/50 dark:border-rose-800/50'
                                                             }`}>
-                                                                {benchmarkMetric === 'rating'
-                                                                    ? `${isWinning ? '+' : ''}${delta.toFixed(2)}`
-                                                                    : benchmarkMetric === 'sentiment'
-                                                                        ? `${isWinning ? '+' : ''}${delta.toFixed(0)}pp`
-                                                                        : `${isWinning ? '+' : ''}${delta >= 1000 ? `${(delta / 1000).toFixed(1)}k` : delta}`
+                                                                {benchmarkMetric === 'sentiment'
+                                                                    ? `${isWinning ? '+' : ''}${delta.toFixed(0)}pp`
+                                                                    : `${isWinning ? '+' : ''}${delta >= 1000 ? `${(delta / 1000).toFixed(1)}k` : delta}`
                                                                 }
                                                             </span>
                                                         )}
@@ -1278,7 +1268,7 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                                                             <span key={b.brand} className="text-[10px] font-medium px-2 py-1 rounded-md bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 text-slate-600 dark:text-slate-300 shadow-sm flex items-center gap-1.5">
                                                                 <span className="truncate max-w-[80px]">{b.brand}</span>
                                                                 <span className="text-slate-400 dark:text-slate-500">|</span>
-                                                                <span className="font-bold text-slate-800 dark:text-slate-100">{benchmarkMetric === 'rating' ? `${(b.avg != null && !isNaN(b.avg) ? b.avg.toFixed(1) : '-')}★` : benchmarkMetric === 'sentiment' ? `${(b.positiveRate != null && !isNaN(b.positiveRate) ? b.positiveRate.toFixed(0) : '0')}%` : (b.count ?? 0)}</span>
+                                                                <span className="font-bold text-slate-800 dark:text-slate-100">{benchmarkMetric === 'sentiment' ? `${(b.positiveRate != null && !isNaN(b.positiveRate) ? b.positiveRate.toFixed(0) : '0')}%` : (b.count ?? 0)}</span>
                                                                 <span className="text-[9px] text-slate-400">({b.count})</span>
                                                             </span>
                                                         ))}
@@ -1783,7 +1773,7 @@ const ExecutiveInsights: React.FC<ExecutiveInsightsProps> = ({ reviews, competit
                                                                         <div className="flex items-center justify-between mb-2">
                                                                             <p className="text-[11px] text-slate-500 font-semibold uppercase tracking-wider flex items-center gap-1.5">
                                                                                 <BarChart3 size={12} className="text-indigo-400" />
-                                                                                Monthly User Rating Trend
+                                                                                Monthly Rating Trend
                                                                             </p>
                                                                             {product.monthlyRatings.length > selectedPeriod && (
                                                                                 <button
