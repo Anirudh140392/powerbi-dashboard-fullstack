@@ -222,11 +222,14 @@ export const getKeywords = async (req, res) => {
 
 export const getLocations = async (req, res) => {
     try {
-        const { platform, brand, includeCompetitors } = req.query;
+        const { platform, brand, includeCompetitors, tier1Only } = req.query;
         // Convert string 'true' to boolean true
         const shouldIncludeCompetitors = includeCompetitors === 'true';
         const dateFilters = extractDateRangeParams(req);
-        const locations = await watchTowerService.getLocations(platform, brand, shouldIncludeCompetitors, dateFilters);
+        const locations = await watchTowerService.getLocations(platform, brand, shouldIncludeCompetitors, {
+            ...dateFilters,
+            tier1Only: tier1Only === 'true'
+        });
         res.json(locations);
     } catch (error) {
         console.error('Error fetching locations:', error);
@@ -747,7 +750,7 @@ export const getMaxDatesAll = async (req, res) => {
 export const getWatchTowerCascadedFilters = async (req, res) => {
     try {
         const dateFilters = extractDateRangeParams(req);
-        const { channel, platform, category, brand, state, location, sapCode, subBrand } = req.query;
+        const { channel, platform, category, brand, state, location, sapCode, subBrand, tier1Only } = req.query;
         const data = await watchTowerService.getWatchTowerCascadedFilters({
             channel: channel || 'All',
             platform: platform || 'All',
@@ -759,7 +762,8 @@ export const getWatchTowerCascadedFilters = async (req, res) => {
             endDate: dateFilters.endDate,
             maxAllowedDate: dateFilters.maxAllowedDate,
             sapCode: sapCode || 'All',
-            subBrand: subBrand || 'All'
+            subBrand: subBrand || 'All',
+            tier1Only: tier1Only === 'true'
         });
         res.json(data);
     } catch (error) {
