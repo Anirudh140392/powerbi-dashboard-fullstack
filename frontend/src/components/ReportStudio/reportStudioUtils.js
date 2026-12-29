@@ -59,7 +59,7 @@ const UNIT_FORMAT_KEY = { currency: "spend", percent: "share", ratio: "roas" };
 
 const isPidiliteLacsField = (fieldKey) => {
     const key = String(fieldKey || "").toLowerCase();
-    return key.includes("offtake") || key.includes("sales") || key.includes("psl");
+    return key.includes("offtake") || key.includes("sales") || key.includes("psl") || key.includes("spend");
 };
 
 /**

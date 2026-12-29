@@ -9,6 +9,7 @@ import { sendEmail } from './emailService.js';
 import { claimDelivery, listActiveSchedules, recordDelivery } from './reportScheduleService.js';
 import { DATE_WINDOWS, isDue, istNow, nextSendAt, resolveDateWindow } from '../utils/reportScheduleTiming.js';
 import { generateScheduledReportEmailHtml } from '../utils/scheduledReportEmailTemplate.js';
+import { formatCurrencyInLacs } from '../helper/qcDateHelper.js';
 
 const INTERVAL_MS = 15 * 60 * 1000;
 const REPORT_SERVICE_URL = process.env.REPORT_SERVICE_URL || 'http://localhost:5001';
@@ -147,15 +148,14 @@ export const deliverSchedule = async (schedule, now = new Date()) => {
     const isPidiliteLacsCol = (header) => {
         const h = String(header || '').toLowerCase();
         if (!h || h.includes('%') || h.includes('share') || h.includes('rate') || h.includes('ratio')) return false;
-        return h.includes('offtake') || h.includes('sales') || h.includes('psl');
+        return h.includes('offtake') || h.includes('sales') || h.includes('psl') || h.includes('spend');
     };
     const formatEmailPreviewCell = (header, rawVal) => {
         if (rawVal === '') return '—';
         if (!isPidilite || !isPidiliteLacsCol(header)) return rawVal;
         const num = Number(rawVal);
         if (!Number.isFinite(num)) return rawVal;
-        if (Math.abs(num) >= 100000) return `₹${(num / 100000).toFixed(2)} Lacs`;
-        return rawVal;
+        return formatCurrencyInLacs(num, { prefix: '₹', lacUnit: 'Lacs' });
     };
 
     const emailData = {

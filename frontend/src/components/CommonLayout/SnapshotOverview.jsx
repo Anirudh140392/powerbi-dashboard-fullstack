@@ -171,7 +171,11 @@ function getFallbackPrevValue(valueStr, deltaNum) {
     const isPct = String(valueStr).includes('%');
 
     if (isCr) return `${hasRupee ? '₹' : ''}${prev.toFixed(2)} Cr`;
-    if (isLac) return `${hasRupee ? '₹' : ''}${prev.toFixed(2)} ${isLacsPlural ? 'Lacs' : 'Lac'}`;
+    if (isLac) {
+        const absPrev = Math.abs(prev);
+        const formattedPrev = absPrev >= 0.01 ? prev.toFixed(2) : prev.toFixed(absPrev >= 0.001 ? 3 : 4).replace(/0+$/, '').replace(/\.$/, '');
+        return `${hasRupee ? '₹' : ''}${formattedPrev} ${isLacsPlural ? 'Lacs' : 'Lac'}`;
+    }
     if (isK) return `${hasRupee ? '₹' : ''}${Math.round(prev)}K`;
     if (isPct) return `${prev.toFixed(2)}%`;
     if (String(valueStr).includes('.')) {
@@ -1059,9 +1063,9 @@ const DetailedSparklineCard = ({ kpi, loading = false, helpMenu }) => {
                                     let prefix = isCurrency ? '₹ ' : '';
                                     let suffix = isPercentage ? '%' : '';
                                     const kpiNorm = String(kpi.id || kpi.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '_');
-                                    const useLacsForPidilite = isPidiliteAccount() && ['offtake', 'offtakes', 'spend', 'inorganic_sales', 'inorganic', 'inorg_sales', 'psl', 'avail_card_psl', 'potential_sales_loss', 'sales'].some(t => kpiNorm === t || kpiNorm.includes('psl') || kpiNorm.includes('offtake') || kpiNorm.includes('sales'));
+                                    const useLacsForPidilite = isPidiliteAccount() && ['offtake', 'offtakes', 'spend', 'inorganic_sales', 'inorganic', 'inorg_sales', 'psl', 'avail_card_psl', 'potential_sales_loss', 'sales'].some(t => kpiNorm === t || kpiNorm.includes('psl') || kpiNorm.includes('offtake') || kpiNorm.includes('sales') || kpiNorm.includes('spend'));
                                     let formatted = (value > 0 && value < 10) ? value.toFixed(2) : value.toFixed(1);
-                                    if (useLacsForPidilite && Math.abs(value) >= 100000) {
+                                    if (useLacsForPidilite) {
                                         formatted = formatCurrencyInLacs(value, { prefix: '' });
                                     } else if (Math.abs(value) >= 10000000) formatted = `${(value / 10000000).toFixed(2)} Cr`;
                                     else if (Math.abs(value) >= 100000) formatted = `${(value / 100000).toFixed(2)} L`;

@@ -104,21 +104,26 @@ export const isPidiliteAccount = (user = null) => {
 };
 
 /**
- * Formats currency values in Lacs (never switching to Cr) when forceLacs is true.
- * E.g. 10,000,000 (1 Cr) -> "100.00 Lacs"
+ * Formats currency values exclusively in Lacs (never switching to Cr, K, or plain numbers).
+ * E.g. 10,000,000 (1 Cr) -> "₹100.00 Lacs", 50,000 -> "₹0.50 Lacs", 300 -> "₹0.003 Lacs".
  */
 export const formatCurrencyInLacs = (num, { prefix = '₹', decimals = 2, trimTrailingZeros = false, lacUnit = 'Lacs' } = {}) => {
     if (num === null || num === undefined || isNaN(num)) return '—';
     const val = Number(num);
-    if (val === 0) return `${prefix}0`;
-    const absVal = Math.abs(val);
-    const fmt = (n) => {
-        const s = n.toFixed(decimals);
-        return trimTrailingZeros ? s.replace(/\.?0+$/, '') : s;
-    };
-    if (absVal >= 100000) return `${prefix}${fmt(val / 100000)} ${lacUnit}`;
-    if (absVal >= 1000) return `${prefix}${fmt(val / 1000)} K`;
-    return `${prefix}${trimTrailingZeros ? parseFloat(val.toFixed(decimals)) : val.toFixed(decimals)}`;
+    if (Math.abs(val) < 0.0001) return `${prefix}0`;
+    const sign = val < 0 ? '-' : '';
+    const absLacs = Math.abs(val) / 100000;
+    let formatted;
+    if (absLacs >= 0.01) {
+        formatted = absLacs.toFixed(decimals);
+        if (trimTrailingZeros) {
+            formatted = formatted.replace(/\.?0+$/, '');
+        }
+    } else {
+        const subDecimals = absLacs >= 0.001 ? 3 : 4;
+        formatted = absLacs.toFixed(Math.max(decimals, subDecimals)).replace(/0+$/, '').replace(/\.$/, '');
+    }
+    return `${sign}${prefix}${formatted} ${lacUnit}`;
 };
 
 /**
