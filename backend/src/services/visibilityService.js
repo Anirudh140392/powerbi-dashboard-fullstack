@@ -1,5 +1,5 @@
 import dayjs from 'dayjs';
-import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
+import { queryClickHouse, getCurrentDbName, isMaricoDb } from '../config/clickhouse.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn } from '../utils/schemaHelper.js';
 import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
@@ -294,6 +294,10 @@ async function resolveKwTableForSov(dateFrom, dateTo, options = {}) {
     let kwTable = 'rb_kw_olap';
     let hasWeightedImp = false;
     try {
+        if (isMaricoDb(targetDb)) {
+            hasWeightedImp = await tableHasWeightedImpressions(targetDb, 'rb_kw_olap');
+            return { kwTable: 'rb_kw_olap', hasWeightedImp };
+        }
         const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
         if (checkTblRes && checkTblRes.length > 0) {
             const whereParts = [];

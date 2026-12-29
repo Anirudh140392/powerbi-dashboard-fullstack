@@ -11,7 +11,7 @@ import RcaSkuDim from '../models/RcaSkuDim.js';
 import RbPlatform from '../models/RbPlatform.js';
 import { Op, Sequelize } from 'sequelize';
 import sequelize from '../config/db.js';
-import { queryClickHouse, getCurrentDbName, calculateConversion, shouldUseImpressionsConversion, buildPmConversionSql } from '../config/clickhouse.js';
+import { queryClickHouse, getCurrentDbName, isMaricoDb, calculateConversion, shouldUseImpressionsConversion, buildPmConversionSql } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
@@ -959,13 +959,15 @@ async function resolveKwTableForSov(dateFrom, dateTo) {
     let kwTable = 'rb_kw_olap';
     let hasWeightedImp = false;
     try {
-        const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
-        if (checkTblRes && checkTblRes.length > 0) {
-            const dateClause = (dateFrom && dateTo) ? `WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'` : '';
-            const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow ${dateClause}`);
-            if (Number(sowCountRes[0]?.cnt) > 0) {
-                kwTable = 'rb_kw_olap_sow';
-                hasWeightedImp = true;
+        if (!isMaricoDb(targetDb)) {
+            const checkTblRes = await queryClickHouse(`SELECT name FROM system.tables WHERE database = '${targetDb}' AND name = 'rb_kw_olap_sow'`);
+            if (checkTblRes && checkTblRes.length > 0) {
+                const dateClause = (dateFrom && dateTo) ? `WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'` : '';
+                const sowCountRes = await queryClickHouse(`SELECT count(*) as cnt FROM ${targetDb}.rb_kw_olap_sow ${dateClause}`);
+                if (Number(sowCountRes[0]?.cnt) > 0) {
+                    kwTable = 'rb_kw_olap_sow';
+                    hasWeightedImp = true;
+                }
             }
         }
         if (!hasWeightedImp) {
