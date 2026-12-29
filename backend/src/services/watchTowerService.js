@@ -17,7 +17,7 @@ import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
 import customParseFormat from 'dayjs/plugin/customParseFormat.js';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
-import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
+import { getComparisonPeriodRange, formatCurrencyInLacs } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl, getPricingSource, normalizeLocations, normalizeChannels, parseMultiSelectFilter, buildInClause } from './pricingAnalysisService.js';
 
 dayjs.extend(isoWeek);
@@ -825,12 +825,10 @@ const isPidiliteDb = () => {
 const formatCurrency = (value, { forceLacs = false } = {}) => {
     const val = parseFloat(value);
     if (isNaN(val)) return "₹0";
-    if (val < 0.01 && val > -0.01) return "₹0";
     if (forceLacs) {
-        if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
-        if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
-        return `₹${val.toFixed(2)}`;
+        return formatCurrencyInLacs(val, { prefix: '₹', lacUnit: 'Lacs' });
     }
+    if (val < 0.01 && val > -0.01) return "₹0";
     if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
     if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
     if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -1448,14 +1446,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             const val = parseFloat(value);
             if (isNaN(val)) return "N/A";
 
+            if (forceLacs) {
+                return formatCurrencyInLacs(val, { prefix: '₹', lacUnit: 'Lacs' });
+            }
+
             // Return "0" for negligible amounts (less than 1 paisa)
             if (val < 0.01 && val > -0.01) return "₹0";
 
-            if (forceLacs) {
-                if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
-                if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
-                return `₹${val.toFixed(2)}`;
-            }
             if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
             if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -13863,9 +13860,7 @@ const getRcaData = async (filters = {}) => {
         // Formatting helpers
         const formatLac = (val) => {
             if (isPidiliteDb()) {
-                if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} Lacs`;
-                if (val >= 1000) return `₹ ${(val / 1000).toFixed(2)} K`;
-                return `₹ ${val.toFixed(0)} `;
+                return formatCurrencyInLacs(val, { prefix: '₹ ', lacUnit: 'Lacs' });
             }
             if (val >= 10000000) return `₹ ${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} lac`;
