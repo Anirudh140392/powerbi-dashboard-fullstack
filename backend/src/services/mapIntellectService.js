@@ -1,6 +1,7 @@
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
+import { formatCurrencyInLacs } from '../helper/qcDateHelper.js';
 
 // ── Database-Scoped Cache ─────────────────────────────────────
 const dbScopedCaches = new Map();
@@ -189,9 +190,7 @@ const calcChange = (current, previous) => {
 const formatLac = (val) => {
     const isPidilite = String(getCurrentDbName() || '').trim().toLowerCase() === 'pidilite';
     if (isPidilite) {
-        if (Math.abs(val) >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
-        if (Math.abs(val) >= 1000) return `₹${(val / 1000).toFixed(1)}K`;
-        return `₹${Math.round(val)}`;
+        return formatCurrencyInLacs(val, { prefix: '₹', lacUnit: 'Lacs' });
     }
     if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)}Cr`;
     if (val >= 100000) return `₹${(val / 100000).toFixed(2)}L`;

@@ -17,7 +17,7 @@ import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
 import customParseFormat from 'dayjs/plugin/customParseFormat.js';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
-import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
+import { getComparisonPeriodRange, formatCurrencyInLacs } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl, getPricingSource, normalizeLocations, normalizeChannels, parseMultiSelectFilter, buildInClause } from './pricingAnalysisService.js';
 
 dayjs.extend(isoWeek);
@@ -825,12 +825,10 @@ const isPidiliteDb = () => {
 const formatCurrency = (value, { forceLacs = false } = {}) => {
     const val = parseFloat(value);
     if (isNaN(val)) return "₹0";
-    if (val < 0.01 && val > -0.01) return "₹0";
     if (forceLacs) {
-        if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
-        if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
-        return `₹${val.toFixed(2)}`;
+        return formatCurrencyInLacs(val, { prefix: '₹', lacUnit: 'Lacs' });
     }
+    if (val < 0.01 && val > -0.01) return "₹0";
     if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
     if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
     if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -1448,14 +1446,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             const val = parseFloat(value);
             if (isNaN(val)) return "N/A";
 
+            if (forceLacs) {
+                return formatCurrencyInLacs(val, { prefix: '₹', lacUnit: 'Lacs' });
+            }
+
             // Return "0" for negligible amounts (less than 1 paisa)
             if (val < 0.01 && val > -0.01) return "₹0";
 
-            if (forceLacs) {
-                if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
-                if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
-                return `₹${val.toFixed(2)}`;
-            }
             if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
             if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -5680,9 +5677,25 @@ const getKeywords = async (brand) => {
     }
 };
 
+const buildTier1CityPredicate = async (locationCol) => {
+    try {
+        const dsCols = await getTableColumns('rb_location_darkstore').catch(() => null);
+        if (!dsCols || !columnExists(dsCols, 'tier') || !columnExists(dsCols, 'location')) {
+            return null;
+        }
+        const tierCol = resolveColumn(dsCols, 'tier');
+        const dsLocCol = resolveColumn(dsCols, 'location');
+        return `lower(trim(toString(${locationCol}))) IN (SELECT DISTINCT lower(trim(toString(${dsLocCol}))) FROM rb_location_darkstore WHERE lower(trim(toString(${tierCol}))) IN ('tier 1', 'tier-1', 'tier1', '1') AND ${dsLocCol} IS NOT NULL AND trim(toString(${dsLocCol})) != '')`;
+    } catch (err) {
+        console.error('[buildTier1CityPredicate] Error:', err);
+        return null;
+    }
+};
+
 const getLocations = async (platform, brand, includeCompetitors = false, dateFilters = {}) => {
     try {
-        const { startDate, endDate, maxAllowedDate } = dateFilters || {};
+        const { startDate, endDate, maxAllowedDate, tier1Only } = dateFilters || {};
+        const onlyTier1 = tier1Only === true || String(tier1Only).toLowerCase() === 'true';
         if (startDate || endDate) {
             const src = await getWatchtowerSource();
             const srcDateCol = src.isAgg ? src.f.date : 'toDate(DATE)';
@@ -5699,6 +5712,10 @@ const getLocations = async (platform, brand, includeCompetitors = false, dateFil
                 }
                 if (!includeCompetitors) {
                     conditions.push(`toString(${src.f.compFlag}) = '0'`);
+                }
+                if (onlyTier1) {
+                    const tier1Pred = await buildTier1CityPredicate(src.f.location);
+                    if (tier1Pred) conditions.push(tier1Pred);
                 }
                 const query = `SELECT DISTINCT ${src.f.location} as location FROM ${src.table} WHERE ${conditions.join(' AND ')} ORDER BY location`;
                 const results = await queryClickHouse(query);
@@ -5725,6 +5742,10 @@ const getLocations = async (platform, brand, includeCompetitors = false, dateFil
         }
         if (!includeCompetitors) {
             conditions.push(`comp_flag = 0`);
+        }
+        if (onlyTier1) {
+            const tier1Pred = await buildTier1CityPredicate('location');
+            if (tier1Pred) conditions.push(tier1Pred);
         }
 
         const query = `SELECT DISTINCT location FROM rca_sku_dim WHERE ${conditions.join(' AND ')} ORDER BY location`;
@@ -9265,33 +9286,6 @@ const getBrandsOverview = async (filters) => {
     const prevAdSovMap = buildSosNumMap(prevAdSovData);
     const currOrgSovMap = buildSosNumMap(currOrgSovData);
     const prevOrgSovMap = buildSosNumMap(prevOrgSovData);
-    const currSovMap = buildSosNumMap(currSovNumData);
-    const prevSovMap = buildSosNumMap(prevSovNumData);
-
-    // Build Market Share maps (Brand MS = Brand Sales / Total Cat Sales)
-    const currCatTotalSales = parseFloat(currCatSizeTotal[0]?.cat_size || 0);
-    const prevCatTotalSales = parseFloat(prevCatSizeTotal[0]?.cat_size || 0);
-
-    const currMsMap = new Map(currMsDenom.map(r => [
-        String(r.brand || '').toLowerCase(),
-        currCatTotalSales > 0 ? (parseFloat(r.total_sales || 0) / currCatTotalSales) * 100 : null
-    ]));
-    const prevMsMap = new Map(prevMsDenom.map(r => [
-        String(r.brand || '').toLowerCase(),
-        prevCatTotalSales > 0 ? (parseFloat(r.total_sales || 0) / prevCatTotalSales) * 100 : null
-    ]));
-
-
-    const brandsOverview = brands.map(brandName => {
-        const brandKey = brandName.toLowerCase();
-        let currRaw = currBrandMap.get(brandKey) || {};
-        let prevRaw = prevBrandMap.get(brandKey) || {};
-        let currPmRaw = currPmBrandMap.get(brandKey) || {};
-        let prevPmRaw = prevPmBrandMap.get(brandKey) || {};
-
-        const hasPdp = currBrandMap.has(brandKey);
-        const hasPm = currPmBrandMap.has(brandKey);
-        const hasMsCheck = currMsMap.has(brandKey);
         const hasSosCheck = currSosMap.has(brandKey) || currAdSovMap.has(brandKey) || currOrgSovMap.has(brandKey);
 
         const prevHasPdp = prevBrandMap.has(brandKey);
@@ -13863,9 +13857,7 @@ const getRcaData = async (filters = {}) => {
         // Formatting helpers
         const formatLac = (val) => {
             if (isPidiliteDb()) {
-                if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} Lacs`;
-                if (val >= 1000) return `₹ ${(val / 1000).toFixed(2)} K`;
-                return `₹ ${val.toFixed(0)} `;
+                return formatCurrencyInLacs(val, { prefix: '₹ ', lacUnit: 'Lacs' });
             }
             if (val >= 10000000) return `₹ ${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} lac`;
@@ -16095,7 +16087,8 @@ const getProductCategories = async (filters = {}) => {
 
 const getWatchTowerCascadedFilters = async (filters) => {
     try {
-        const { platform, category, brand, location, state, startDate, endDate, maxAllowedDate, sapCode, subBrand } = filters;
+        const { platform, category, brand, location, state, startDate, endDate, maxAllowedDate, sapCode, subBrand, tier1Only } = filters;
+        const onlyTier1 = tier1Only === true || String(tier1Only).toLowerCase() === 'true';
         const channel = extractChannel(filters);
 
         const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -16194,6 +16187,10 @@ const getWatchTowerCascadedFilters = async (filters) => {
                 conds.push(`${colName} IS NOT NULL`, `${colName} != ''`);
                 if (field === 'category') {
                     conds.push(`${colName} != 'Others'`);
+                }
+                if (field === 'location' && onlyTier1) {
+                    const tier1Pred = await buildTier1CityPredicate(colName);
+                    if (tier1Pred) conds.push(tier1Pred);
                 }
                 const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
                 const query = `SELECT DISTINCT ${colName} AS val FROM ${targetTable} ${whereClause} ORDER BY val`;

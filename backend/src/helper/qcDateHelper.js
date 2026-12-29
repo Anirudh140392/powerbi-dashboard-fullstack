@@ -123,3 +123,19 @@ export const getComparisonPeriodRange = (filters, startDate, endDate) => {
         prevEnd: dayjs(endDate).subtract(1, 'month'),
     };
 };
+
+/**
+ * Formats currency values exclusively in Lacs (never switching to Cr, K, or plain numbers).
+ * E.g. 10,000,000 (1 Cr) -> "₹100.00 Lacs", 50,000 -> "₹0.50 Lacs", 300 -> "₹0.003 Lacs".
+ */
+export const formatCurrencyInLacs = (num, { prefix = '₹', decimals = 2, lacUnit = 'Lacs' } = {}) => {
+    if (num === null || num === undefined || num === '' || Number.isNaN(Number(num))) return 'N/A';
+    const val = Number(num);
+    if (Math.abs(val) < 0.0001) return `${prefix}0`;
+    const sign = val < 0 ? '-' : '';
+    const absLacs = Math.abs(val) / 100000;
+    const formatted = absLacs >= 0.01
+        ? absLacs.toFixed(decimals)
+        : absLacs.toFixed(Math.max(decimals, absLacs >= 0.001 ? 3 : 4)).replace(/0+$/, '').replace(/\.$/, '');
+    return `${sign}${prefix}${formatted} ${lacUnit}`;
+};

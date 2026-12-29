@@ -318,6 +318,7 @@ export const FilterProvider = ({ children }) => {
     const fullRoutePath = currentPath + (typeof window !== 'undefined' ? window.location.hash : '');
     const isVisibilityPath = fullRoutePath.includes('/visibility-analysis') || fullRoutePath.includes('/visibility-anlysis');
     const isMarketSharePath = fullRoutePath.includes('/market-share');
+    const isBusinessOverviewPath = fullRoutePath.includes('/watch-tower');
     const activeStartDate = datesFetched && timeStart ? dayjs(timeStart).format('YYYY-MM-DD') : null;
     const activeEndDate = datesFetched && timeEnd ? dayjs(timeEnd).format('YYYY-MM-DD') : null;
 
@@ -941,7 +942,8 @@ export const FilterProvider = ({ children }) => {
                         params: {
                             platform: platformParam,
                             startDate: activeStartDate || undefined,
-                            endDate: activeEndDate || undefined
+                            endDate: activeEndDate || undefined,
+                            ...(isBusinessOverviewPath ? { tier1Only: 'true' } : {})
                         }
                     });
                     rawLocs = Array.isArray(res.data) ? res.data : [];
@@ -973,7 +975,7 @@ export const FilterProvider = ({ children }) => {
             }
         };
         fetchLocations();
-    }, [platform, selectedChannel, isAuthenticated, currentPath, isVisibilityPath, isMarketSharePath, datesFetched, activeStartDate, activeEndDate]);
+    }, [platform, selectedChannel, isAuthenticated, currentPath, isVisibilityPath, isMarketSharePath, isBusinessOverviewPath, datesFetched, activeStartDate, activeEndDate]);
 
     // ====== FETCH BRANDS FROM DB (when platform or time period changes) ======
     useEffect(() => {

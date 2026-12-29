@@ -951,7 +951,7 @@ const TrendView = ({
   const isPidiliteLacsMetric = (m) => {
     if (!isPidiliteAccount() || !m) return false;
     const k = `${m.key || ''} ${m.label || ''}`.toLowerCase();
-    return k.includes('psl') || k.includes('sales') || k.includes('offtake');
+    return k.includes('psl') || k.includes('sales') || k.includes('offtake') || k.includes('spend');
   };
 
   const formatValue = (v) => {
@@ -1275,7 +1275,7 @@ const KpiCompareView = ({ mode, filters, city, onBackToTrend, kpiKeys = KPI_KEYS
                     tickFormatter={(v) => {
                       if (kpi.fmt) return kpi.fmt(v);
                       if (kpi.isCurrency) {
-                        const useLacs = isPidiliteAccount() && `${kpi.key || ''} ${kpi.label || ''}`.toLowerCase().match(/psl|sales|offtake/);
+                        const useLacs = isPidiliteAccount() && `${kpi.key || ''} ${kpi.label || ''}`.toLowerCase().match(/psl|sales|offtake|spend/);
                         return useLacs ? formatCurrencyInLacs(v, { prefix: '' }) : formatNumber(v);
                       }
                       

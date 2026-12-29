@@ -226,6 +226,7 @@ function WatchTowerFilterModal({
       state: getParam(draftState),
       location: getParam(draftLocation),
       subBrand: getParam(draftSubBrand),
+      ...(isBusinessOverview ? { tier1Only: "true" } : {}),
       ...(wtStartStr && wtEndStr ? { startDate: wtStartStr, endDate: wtEndStr } : {}),
     };
 
@@ -303,7 +304,7 @@ function WatchTowerFilterModal({
       .catch((err) => {
         console.error("Failed to fetch cascaded filters:", err);
       });
-  }, [draftChannel, draftPlatform, draftCategory, draftBrand, draftState, draftLocation, draftSubBrand, open, datesFetched, wtStartStr, wtEndStr]);
+  }, [draftChannel, draftPlatform, draftCategory, draftBrand, draftState, draftLocation, draftSubBrand, open, datesFetched, wtStartStr, wtEndStr, isBusinessOverview]);
 
   // CASCADE: draftPlatform, draftCategory, draftBrand → sapCodes
   React.useEffect(() => {
