@@ -15,6 +15,7 @@ dayjs.extend(customParseFormat);
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, columnExists, resolveColumn } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl } from './pricingAnalysisService.js';
 
 /**
@@ -505,7 +506,14 @@ const buildAvailabilityWhereClause = async (filters, tableAlias = '') => {
             const rArr = Array.isArray(resellerVal) ? resellerVal : [resellerVal];
             const filteredR = rArr.filter(r => r && r !== 'All' && r !== 'all');
             if (filteredR.length > 0) {
-                conditions.push(`${prefix}Reseller_Name IN (${filteredR.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                const resParts = filteredR.map(r => {
+                    const lower = String(r).trim().toLowerCase();
+                    if (lower === 'rk world' || lower === 'rkworld') {
+                        return `(lower(ifNull(${prefix}Reseller_Name, '')) LIKE '%rk world%' OR lower(ifNull(${prefix}Reseller_Name, '')) LIKE '%rkworld%')`;
+                    }
+                    return `${prefix}Reseller_Name = '${escapeStr(r)}'`;
+                });
+                conditions.push(resParts.length > 1 ? `(${resParts.join(' OR ')})` : resParts[0]);
             }
         }
     }
@@ -604,18 +612,8 @@ const getAbsoluteOsaOverview = async (filters) => {
             const currentEndDate = endDate ? dayjs(endDate) : dayjs();
             const currentStartDate = startDate ? dayjs(startDate) : currentEndDate.startOf('month');
 
-            let prevStartDate, prevEndDate;
-
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStartDate = dayjs(filters.compareStartDate);
-                prevEndDate = dayjs(filters.compareEndDate);
-                console.log(`[getAbsoluteOsaOverview] Using explicit comparison dates: ${prevStartDate.format('YYYY-MM-DD')} to ${prevEndDate.format('YYYY-MM-DD')}`);
-            } else {
-                const periodDays = currentEndDate.diff(currentStartDate, 'day') + 1;
-                prevEndDate = currentStartDate.subtract(1, 'day');
-                prevStartDate = prevEndDate.subtract(periodDays - 1, 'day');
-                console.log(`[getAbsoluteOsaOverview] Using calculated comparison dates: ${prevStartDate.format('YYYY-MM-DD')} to ${prevEndDate.format('YYYY-MM-DD')}`);
-            }
+            const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, currentStartDate, currentEndDate);
+            console.log(`[getAbsoluteOsaOverview] Comparison dates: ${prevStartDate.format('YYYY-MM-DD')} to ${prevEndDate.format('YYYY-MM-DD')}`);
 
             // Build filter conditions for current period
             const currentFilters = { ...filters, startDate: currentStartDate.format('YYYY-MM-DD'), endDate: currentEndDate.format('YYYY-MM-DD') };
@@ -888,17 +886,9 @@ const getAbsoluteOsaPlatformKpiMatrix = async (filters) => {
             // Date calculations
             const currentEndDate = endDate ? dayjs(endDate) : dayjs();
             const currentStartDate = startDate ? dayjs(startDate) : currentEndDate.subtract(30, 'day');
-            const periodDays = currentEndDate.diff(currentStartDate, 'day') + 1;
             const doiLookbackDate = currentEndDate.subtract(29, 'day').format('YYYY-MM-DD');
 
-            let prevStartDate, prevEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStartDate = dayjs(filters.compareStartDate);
-                prevEndDate = dayjs(filters.compareEndDate);
-            } else {
-                prevEndDate = currentStartDate.subtract(1, 'day');
-                prevStartDate = prevEndDate.subtract(periodDays - 1, 'day');
-            }
+            const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, currentStartDate, currentEndDate);
 
             // Determine group column based on viewMode
             const isMars = getCurrentDbName() === 'mars';
@@ -1600,16 +1590,8 @@ const getStandaloneOsaPlatformKpiMatrix = async (filters) => {
             // Date calculations
             const currentEndDate = endDate ? dayjs(endDate) : dayjs();
             const currentStartDate = startDate ? dayjs(startDate) : currentEndDate.subtract(30, 'day');
-            const periodDays = currentEndDate.diff(currentStartDate, 'day') + 1;
 
-            let prevStartDate, prevEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStartDate = dayjs(filters.compareStartDate);
-                prevEndDate = dayjs(filters.compareEndDate);
-            } else {
-                prevEndDate = currentStartDate.subtract(1, 'day');
-                prevStartDate = prevEndDate.subtract(periodDays - 1, 'day');
-            }
+            const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, currentStartDate, currentEndDate);
 
             const startStr = currentStartDate.format('YYYY-MM-DD');
             const endStr = currentEndDate.format('YYYY-MM-DD');
@@ -2626,16 +2608,8 @@ const getMetroCityStockAvailability = async (filters) => {
             // Build date conditions
             const currentEndDate = endDate ? dayjs(endDate) : dayjs();
             const currentStartDate = startDate ? dayjs(startDate) : currentEndDate.startOf('month');
-            const periodDays = currentEndDate.diff(currentStartDate, 'day') + 1;
 
-            let prevStartDate, prevEndDate;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStartDate = dayjs(filters.compareStartDate);
-                prevEndDate = dayjs(filters.compareEndDate);
-            } else {
-                prevEndDate = currentStartDate.subtract(1, 'day');
-                prevStartDate = prevEndDate.subtract(periodDays - 1, 'day');
-            }
+            const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, currentStartDate, currentEndDate);
 
             // Build filter objects for current and previous periods
             const currentFilters = {
@@ -2943,7 +2917,25 @@ const getAvailabilityFilterOptions = async ({ filterType, platform, brand, categ
                         ORDER BY value
                     `;
                     const results = await queryClickHouse(query);
-                    return { options: results.map(r => r.value).filter(Boolean) };
+                    const normalized = [];
+                    const seen = new Set();
+                    let hasRkWorld = false;
+                    for (const row of results) {
+                        const val = row.value;
+                        const l = String(val || '').trim().toLowerCase();
+                        if (!l) continue;
+                        if (l.includes('rk world') || l.includes('rkworld')) {
+                            hasRkWorld = true;
+                            continue;
+                        }
+                        if (!seen.has(l)) {
+                            seen.add(l);
+                            normalized.push(val);
+                        }
+                    }
+                    if (hasRkWorld) normalized.push('rk world');
+                    normalized.sort((a, b) => a.localeCompare(b));
+                    return { options: normalized };
                 }
                 return { options: [] };
             }
@@ -4226,7 +4218,14 @@ const getSubCategories = async (filters = {}) => {
             if (dbName === 'drl' && filters.resellerName && filters.resellerName !== 'All') {
                 const resArr = parseList(filters.resellerName);
                 if (resArr.length > 0 && columnExists(pdpCols, 'Reseller_Name')) {
-                    conditions.push(`Reseller_Name IN (${resArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                    const resParts = resArr.map(r => {
+                        const lower = String(r).trim().toLowerCase();
+                        if (lower === 'rk world' || lower === 'rkworld') {
+                            return `(lower(ifNull(Reseller_Name, '')) LIKE '%rk world%' OR lower(ifNull(Reseller_Name, '')) LIKE '%rkworld%')`;
+                        }
+                        return `Reseller_Name = '${escapeStr(r)}'`;
+                    });
+                    conditions.push(resParts.length > 1 ? `(${resParts.join(' OR ')})` : resParts[0]);
                 }
             }
 

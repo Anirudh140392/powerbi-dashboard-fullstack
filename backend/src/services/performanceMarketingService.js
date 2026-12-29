@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 
 dayjs.extend(weekOfYear);
 
@@ -237,11 +238,10 @@ const performanceMarketingService = {
                 const endDate = filters.endDate ? dayjs(filters.endDate) : (filters.maxAllowedDate ? dayjs(filters.maxAllowedDate) : dayjs());
                 const startDate = filters.startDate ? dayjs(filters.startDate) : endDate.subtract(29, 'days');
 
-                // Calculate previous period - based on exact duration
+                // Calculate previous period (explicit compare dates or exact same dates of previous month)
                 const duration = endDate.diff(startDate, 'day') + 1;
-                const prevEndDate = startDate.subtract(1, 'day');
-                const prevStartDate = prevEndDate.subtract(duration - 1, 'day');
-                const prevDuration = duration;
+                const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
+                const prevDuration = prevEndDate.diff(prevStartDate, 'day') + 1;
 
                 const pmSource = await getPmSource();
                 const f = pmSource.f;
@@ -974,13 +974,12 @@ const performanceMarketingService = {
                 // Calculate duration of selected range
                 const duration = endDate.diff(startDate, 'day') + 1;
 
-                // M-1: Previous period (same duration, immediately before startDate)
-                const m1EndDate = startDate.subtract(1, 'day');
-                const m1StartDate = m1EndDate.subtract(duration - 1, 'day');
+                // M-1: Previous period (explicit compare dates or exact same dates of previous month)
+                const { prevStart: m1StartDate, prevEnd: m1EndDate } = getComparisonPeriodRange(filters, startDate, endDate);
 
-                // M-2: Period before M-1 (same duration)
-                const m2EndDate = m1StartDate.subtract(1, 'day');
-                const m2StartDate = m2EndDate.subtract(duration - 1, 'day');
+                // M-2: Period before M-1 (exact same dates 1 month prior to M-1)
+                const m2StartDate = m1StartDate.subtract(1, 'month');
+                const m2EndDate = m1EndDate.subtract(1, 'month');
 
                 console.log("📅 Date ranges:", {
                     current: `${startDate.format('YYYY-MM-DD')} to ${endDate.format('YYYY-MM-DD')}`,

@@ -1,6 +1,7 @@
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 
 const THRESHOLD_DOH = 8; // Default threshold for DOH
 const UNITS_PER_BOX = 24; // Units per box for replenishment calculation
@@ -69,8 +70,7 @@ const inventoryAnalysisService = {
                 const startDate = filters.startDate ? dayjs(filters.startDate) : endDate.subtract(6, 'days');
                 const duration = endDate.diff(startDate, 'day') + 1;
 
-                const compareEndDate = filters.compareEndDate ? dayjs(filters.compareEndDate) : startDate.subtract(1, 'day');
-                const compareStartDate = filters.compareStartDate ? dayjs(filters.compareStartDate) : compareEndDate.subtract(duration - 1, 'day');
+                const { prevStart: compareStartDate, prevEnd: compareEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
 
                 const buildSqlWhere = (start, end) => {
                     let where = `toDate(DATE) BETWEEN '${start.format('YYYY-MM-DD')}' AND '${end.format('YYYY-MM-DD')}'`;

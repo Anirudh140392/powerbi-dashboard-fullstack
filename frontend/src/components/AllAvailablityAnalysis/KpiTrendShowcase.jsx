@@ -2,7 +2,7 @@ import React, { useMemo, useState, useContext, createContext, useEffect, useCall
 import axiosInstance from "../../api/axiosInstance";
 import { formatNumber } from "../../utils/formatters";
 import { FilterContext } from "../../utils/FilterContext";
-import { isPrestigeAccount, isPrestigeHiddenKpi } from "../../utils/tenantConfig";
+import { isPrestigeAccount, isPrestigeHiddenKpi, isPidiliteAccount, formatCurrencyInLacs } from "../../utils/tenantConfig";
 import PaginationFooter from "../CommonLayout/PaginationFooter";
 import * as XLSX from "xlsx";
 import dayjs from "dayjs";
@@ -948,10 +948,18 @@ const TrendView = ({
     });
   }, [trendData, selectedIds, activeMetric]);
 
+  const isPidiliteLacsMetric = (m) => {
+    if (!isPidiliteAccount() || !m) return false;
+    const k = `${m.key || ''} ${m.label || ''}`.toLowerCase();
+    return k.includes('psl') || k.includes('sales') || k.includes('offtake');
+  };
+
   const formatValue = (v) => {
     if (v === null || v === undefined) return "–";
     if (metricMeta.fmt) return metricMeta.fmt(v);
-    if (metricMeta.isCurrency) return formatNumber(v);
+    if (metricMeta.isCurrency) {
+      return isPidiliteLacsMetric(metricMeta) ? formatCurrencyInLacs(v, { prefix: '' }) : formatNumber(v);
+    }
 
     let formattedVal = v;
     if (typeof v === 'number') {
@@ -1266,7 +1274,10 @@ const KpiCompareView = ({ mode, filters, city, onBackToTrend, kpiKeys = KPI_KEYS
                     width={45}
                     tickFormatter={(v) => {
                       if (kpi.fmt) return kpi.fmt(v);
-                      if (kpi.isCurrency) return formatNumber(v);
+                      if (kpi.isCurrency) {
+                        const useLacs = isPidiliteAccount() && `${kpi.key || ''} ${kpi.label || ''}`.toLowerCase().match(/psl|sales|offtake/);
+                        return useLacs ? formatCurrencyInLacs(v, { prefix: '' }) : formatNumber(v);
+                      }
                       
                       let formattedVal = v;
                       if (typeof v === 'number') {
@@ -1285,7 +1296,10 @@ const KpiCompareView = ({ mode, filters, city, onBackToTrend, kpiKeys = KPI_KEYS
                   />
                   <Tooltip formatter={(v) => {
                     if (kpi.fmt) return kpi.fmt(v);
-                    if (kpi.isCurrency) return formatNumber(v);
+                    if (kpi.isCurrency) {
+                      const useLacs = isPidiliteAccount() && `${kpi.key || ''} ${kpi.label || ''}`.toLowerCase().match(/psl|sales|offtake/);
+                      return useLacs ? formatCurrencyInLacs(v, { prefix: '' }) : formatNumber(v);
+                    }
                     
                     let formattedVal = v;
                     if (typeof v === 'number') {

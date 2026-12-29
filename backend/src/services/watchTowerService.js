@@ -17,6 +17,7 @@ import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
 import customParseFormat from 'dayjs/plugin/customParseFormat.js';
 import { getTableColumns, resolveColumn, columnExists } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl, getPricingSource, normalizeLocations, normalizeChannels, parseMultiSelectFilter, buildInClause } from './pricingAnalysisService.js';
 
 dayjs.extend(isoWeek);
@@ -41,6 +42,17 @@ const normalizeFilterArray = (value) => {
         return [];
     }
     return arr;
+};
+
+const buildResellerNameSqlCondition = (resellerArr, col = 'Reseller_Name') => {
+    const parts = resellerArr.map(r => {
+        const lower = String(r || '').trim().toLowerCase();
+        if (lower === 'rk world' || lower === 'rkworld') {
+            return `(lower(ifNull(${col}, '')) LIKE '%rk world%' OR lower(ifNull(${col}, '')) LIKE '%rkworld%')`;
+        }
+        return `${col} = '${escapeStr(r)}'`;
+    });
+    return parts.length > 1 ? `(${parts.join(' OR ')})` : parts[0];
 };
 
 const getDrlResellerConds = (filters = {}) => {
@@ -805,10 +817,20 @@ const scaleMarsMetrics = (row, key) => {
     return row;
 };
 
-const formatCurrency = (value) => {
+const isPidiliteDb = () => {
+    const db = getCurrentDbName();
+    return typeof db === 'string' && db.trim().toLowerCase() === 'pidilite';
+};
+
+const formatCurrency = (value, { forceLacs = false } = {}) => {
     const val = parseFloat(value);
     if (isNaN(val)) return "₹0";
     if (val < 0.01 && val > -0.01) return "₹0";
+    if (forceLacs) {
+        if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
+        if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
+        return `₹${val.toFixed(2)}`;
+    }
     if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
     if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
     if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -1074,7 +1096,9 @@ const generateKpiColumns = ({
     const wtOsaChange = safeChange(wtOsa, prevWtOsa, calcPPChange);
     const listingPercentChange = safeChange(listingPercent, prevListingPercent, calcPPChange);
 
+    const pidiliteMode = isPidiliteDb();
     const fmtCurr = (v) => isNA(v) ? "N/A" : formatCurrency(v);
+    const fmtCurrSalesOrSpend = (v) => isNA(v) ? "N/A" : formatCurrency(v, { forceLacs: pidiliteMode });
     const fmtPct = (v) => isNA(v) ? "N/A" : `${(parseFloat(v) || 0).toFixed(2)}%`;
     const fmtX = (v) => isNA(v) ? "N/A" : `${(parseFloat(v) || 0).toFixed(2)}x`;
     const fmtRs = (v) => isNA(v) ? "N/A" : `₹${(parseFloat(v) || 0).toFixed(2)}`;
@@ -1089,15 +1113,15 @@ const generateKpiColumns = ({
     };
 
     const cols = [
-        { title: "Offtakes", value: fmtCurr(offtake), change: { text: fmtChg(offtakeChange), positive: offtakeChange >= 0 }, meta: { units: `${formatUnits(offtakeUnits)} units`, change: fmtChg(offtakeChange) }, rawVal: offtake },
-        { title: "SP Offtake", value: fmtCurr(spOfftake), change: { text: fmtChg(spOfftakeChange), positive: spOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(spOfftakeChange) }, rawVal: spOfftake },
-        { title: "MRP Offtake", value: fmtCurr(mrpOfftake), change: { text: fmtChg(mrpOfftakeChange), positive: mrpOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(mrpOfftakeChange) }, rawVal: mrpOfftake },
+        { title: "Offtakes", value: fmtCurrSalesOrSpend(offtake), change: { text: fmtChg(offtakeChange), positive: offtakeChange >= 0 }, meta: { units: `${formatUnits(offtakeUnits)} units`, change: fmtChg(offtakeChange) }, rawVal: offtake },
+        { title: "SP Offtake", value: fmtCurrSalesOrSpend(spOfftake), change: { text: fmtChg(spOfftakeChange), positive: spOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(spOfftakeChange) }, rawVal: spOfftake },
+        { title: "MRP Offtake", value: fmtCurrSalesOrSpend(mrpOfftake), change: { text: fmtChg(mrpOfftakeChange), positive: mrpOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(mrpOfftakeChange) }, rawVal: mrpOfftake },
         { title: "Quantity Sold", value: fmtUnits(offtakeUnits), change: { text: fmtChg(quantitySoldChange), positive: quantitySoldChange >= 0 }, meta: { units: "units", change: fmtChg(quantitySoldChange) }, rawVal: offtakeUnits },
         { title: "Category Size", value: fmtCurr(categorySize), change: { text: fmtChg(categorySizeChange), positive: categorySizeChange >= 0 }, meta: { units: "market", change: fmtChg(categorySizeChange) } },
-        { title: "Spend", value: fmtCurr(spend), change: { text: fmtChg(spendChange), positive: spendChange >= 0 }, meta: { units: "spend", change: fmtChg(spendChange) } },
+        { title: "Spend", value: fmtCurrSalesOrSpend(spend), change: { text: fmtChg(spendChange), positive: spendChange >= 0 }, meta: { units: "spend", change: fmtChg(spendChange) } },
         { title: "TACoS", value: fmtPct(computedTacos), change: { text: fmtChg(tacosChange, true), positive: tacosChange <= 0 }, meta: { units: "Spend / Sales", change: fmtChg(tacosChange, true) } },
         { title: "ROAS", value: fmtX(roas), change: { text: fmtChg(roasChange), positive: roasChange >= 0 }, meta: { units: "return", change: fmtChg(roasChange) } },
-        { title: "Inorg Sales", value: fmtCurr(inorgSales), change: { text: fmtChg(inorgSalesChange), positive: inorgSalesChange >= 0 }, meta: { units: `${formatUnits(inorgUnits)} units`, change: fmtChg(inorgSalesChange) } },
+        { title: "Inorg Sales", value: fmtCurrSalesOrSpend(inorgSales), change: { text: fmtChg(inorgSalesChange), positive: inorgSalesChange >= 0 }, meta: { units: `${formatUnits(inorgUnits)} units`, change: fmtChg(inorgSalesChange) } },
         { title: "Conversion", value: fmtPct(conversion), change: { text: fmtChg(conversionChange, true), positive: conversionChange >= 0 }, meta: { units: "Orders / Clicks", change: fmtChg(conversionChange, true) } },
         { title: "OSA", value: fmtPct(availability), change: { text: fmtChg(availabilityChange, true), positive: availabilityChange >= 0 }, meta: { units: "stores", change: fmtChg(availabilityChange, true) } },
         { title: "Wt OSA", value: fmtPct(wtOsa), change: { text: fmtChg(wtOsaChange, true), positive: wtOsaChange >= 0 }, meta: { units: "OSA × Listing %", change: fmtChg(wtOsaChange, true) } },
@@ -1416,8 +1440,10 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         // Get the optimized data source (Materialized View table or raw table)
         const src = await getWatchtowerSource(filters);
 
+        const pidiliteMode = isPidiliteDb();
+
         // Helper for currency formatting
-        const formatCurrency = (value) => {
+        const formatCurrency = (value, { forceLacs = false } = {}) => {
             if (value === null || value === undefined) return "N/A";
             const val = parseFloat(value);
             if (isNaN(val)) return "N/A";
@@ -1425,6 +1451,11 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             // Return "0" for negligible amounts (less than 1 paisa)
             if (val < 0.01 && val > -0.01) return "₹0";
 
+            if (forceLacs) {
+                if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lacs`;
+                if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
+                return `₹${val.toFixed(2)}`;
+            }
             if (val >= 10000000) return `₹${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹${(val / 100000).toFixed(2)} Lac`;
             if (val >= 1000) return `₹${(val / 1000).toFixed(2)} K`;
@@ -2401,7 +2432,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
         }
 
         const offtakeChart = mapToWeeks(offtakeData, weekBuckets, 'total_sales');
-        const formattedOfftake = formatCurrency(totalOfftake);
+        const formattedOfftake = formatCurrency(totalOfftake, { forceLacs: pidiliteMode });
 
         // Calculate Offtake Trend
         let offtakeChange = 0;
@@ -3088,9 +3119,9 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 performanceMetricsKpis.push({
                     id: "inorganic",
                     label: "INORGANIC SALES",
-                    value: currentInorg !== null ? formatCurrency(currentInorg) : "N/A",
-                    prevValue: momInorg !== null ? formatCurrency(momInorg) : "N/A",
-                    organicSales: currentOrganic !== null ? formatCurrency(currentOrganic) : "N/A",
+                    value: currentInorg !== null ? formatCurrency(currentInorg, { forceLacs: pidiliteMode }) : "N/A",
+                    prevValue: momInorg !== null ? formatCurrency(momInorg, { forceLacs: pidiliteMode }) : "N/A",
+                    organicSales: currentOrganic !== null ? formatCurrency(currentOrganic, { forceLacs: pidiliteMode }) : "N/A",
                     unit: "",
                     tag: inorgChange !== null ? `${inorgChange >= 0 ? '+' : ''}${inorgChange.toFixed(2)}%` : "N/A",
                     tagTone: inorgChange !== null ? (inorgChange >= 0 ? "positive" : "warning") : "neutral",
@@ -3104,8 +3135,8 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 performanceMetricsKpis.push({
                     id: "spend",
                     label: "SPEND",
-                    value: currentSpend !== null ? formatCurrency(currentSpend) : "N/A",
-                    prevValue: momSpend !== null ? formatCurrency(momSpend) : "N/A",
+                    value: currentSpend !== null ? formatCurrency(currentSpend, { forceLacs: pidiliteMode }) : "N/A",
+                    prevValue: momSpend !== null ? formatCurrency(momSpend, { forceLacs: pidiliteMode }) : "N/A",
                     unit: "",
                     tag: spendChange !== null ? `${spendChange >= 0 ? '+' : ''}${spendChange.toFixed(2)}%` : "N/A",
                     tagTone: spendChange !== null ? (spendChange >= 0 ? "positive" : "warning") : "neutral",
@@ -3346,13 +3377,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
             return filterPrestigeKpiColumns([
                 {
                     title: "Offtakes",
-                    value: formatCurrency(offtake),
+                    value: formatCurrency(offtake, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(offtakeChange), positive: offtakeChange >= 0 },
                     meta: { units: "units", change: formatChange(offtakeChange) }
                 },
                 {
                     title: "Spend",
-                    value: formatCurrency(spend),
+                    value: formatCurrency(spend, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(spendChange), positive: spendChange >= 0 },
                     meta: { units: "₹0", change: formatChange(spendChange) }
                 },
@@ -3364,7 +3395,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 },
                 {
                     title: "Inorg Sales",
-                    value: formatCurrency(inorgSales),
+                    value: formatCurrency(inorgSales, { forceLacs: pidiliteMode }),
                     change: { text: formatChange(inorgSalesChange), positive: inorgSalesChange >= 0 },
                     meta: { units: "sum(Ad_sales)", change: formatChange(inorgSalesChange) }
                 },
@@ -3893,10 +3924,10 @@ const computeSummaryMetrics = async (filters, options = {}) => {
 
         // Generate columns helper for Month Overview (similar to generateColumns but for a single month row)
         const generateMonthColumns = (offtake, availability, sos, marketShare, spend = 0, roas = 0, inorgSales = 0, conversion = 0, cpm = 0, cpc = 0, buyBoxPct = 0) => filterPrestigeKpiColumns([
-            { title: "Offtakes", value: formatCurrency(offtake), meta: { units: "", change: "▲0.0%" } },
-            { title: "Spend", value: formatCurrency(spend), meta: { units: "", change: "▲0.0%" } },
+            { title: "Offtakes", value: formatCurrency(offtake, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
+            { title: "Spend", value: formatCurrency(spend, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
             { title: "ROAS", value: `${roas.toFixed(2)}x`, meta: { units: "", change: "▲0.0%" } },
-            { title: "Inorg Sales", value: formatCurrency(inorgSales), meta: { units: "", change: "▲0.0%" } },
+            { title: "Inorg Sales", value: formatCurrency(inorgSales, { forceLacs: pidiliteMode }), meta: { units: "", change: "▲0.0%" } },
             { title: "Conversion", value: `${conversion.toFixed(2)}%`, meta: { units: "Orders / Clicks", change: "▲0.0%" } },
             { title: "OSA", value: `${availability.toFixed(2)}%`, meta: { units: "", change: "▲0.0%" } },
             { title: "SOS", value: `${sos.toFixed(2)}%`, meta: { units: "", change: "▲0.0%" } },
@@ -4386,13 +4417,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                     columns: filterPrestigeKpiColumns([
                         {
                             title: "Offtakes",
-                            value: formatCurrency(catOfftake),
+                            value: formatCurrency(catOfftake, { forceLacs: pidiliteMode }),
                             change: { text: "▲0.0%", positive: true }, // Placeholder for change
                             meta: { units: "units", change: "▲0.0%" }
                         },
                         {
                             title: "Spend",
-                            value: formatCurrency(catSpend),
+                            value: formatCurrency(catSpend, { forceLacs: pidiliteMode }),
                             change: { text: "▲0.0%", positive: true },
                             meta: { units: "currency", change: "▲0.0%" }
                         },
@@ -4406,7 +4437,7 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                             title: "Inorg Sales",
                             value: catOfftake > 0 ? `${((catAdSales / catOfftake) * 100).toFixed(2)}%` : "0%",
                             change: { text: "▲0.0%", positive: true },
-                            meta: { units: formatCurrency(catAdSales), change: "▲0.0%" }
+                            meta: { units: formatCurrency(catAdSales, { forceLacs: pidiliteMode }), change: "▲0.0%" }
                         },
                         {
                             title: "Conversion",
@@ -4908,13 +4939,13 @@ const computeSummaryMetrics = async (filters, options = {}) => {
                 label: brandName,
                 type: "Brand",
                 columns: filterPrestigeKpiColumns([
-                    { title: "Offtakes", value: formatCurrency(currSales), meta: { units: `${(currSales / 100000).toFixed(2)} L`, change: `${salesTrend >= 0 ? '▲' : '▼'}${Math.abs(salesTrend).toFixed(2)}%` } },
-                    { title: "Spend", value: formatCurrency(currSpend), meta: { units: formatCurrency(currSpend), change: `${spendTrend >= 0 ? '▲' : '▼'}${Math.abs(spendTrend).toFixed(2)}%` } },
-                    { title: "ROAS", value: `${currRoas.toFixed(2)}x`, meta: { units: `${formatCurrency(currAdSales)}`, change: `${roasTrend >= 0 ? '▲' : '▼'}${Math.abs(roasTrend).toFixed(2)}%` } },
+                    { title: "Offtakes", value: formatCurrency(currSales, { forceLacs: pidiliteMode }), meta: { units: `${(currSales / 100000).toFixed(2)} L`, change: `${salesTrend >= 0 ? '▲' : '▼'}${Math.abs(salesTrend).toFixed(2)}%` } },
+                    { title: "Spend", value: formatCurrency(currSpend, { forceLacs: pidiliteMode }), meta: { units: formatCurrency(currSpend, { forceLacs: pidiliteMode }), change: `${spendTrend >= 0 ? '▲' : '▼'}${Math.abs(spendTrend).toFixed(2)}%` } },
+                    { title: "ROAS", value: `${currRoas.toFixed(2)}x`, meta: { units: `${formatCurrency(currAdSales, { forceLacs: pidiliteMode })}`, change: `${roasTrend >= 0 ? '▲' : '▼'}${Math.abs(roasTrend).toFixed(2)}%` } },
                     {
                         title: "Inorg Sales",
                         value: `${currInorgPct.toFixed(2)}%`,
-                        meta: { units: formatCurrency(currAdSales), change: `${inorgPctTrend >= 0 ? '▲' : '▼'}${Math.abs(inorgPctTrend).toFixed(2)}%` }
+                        meta: { units: formatCurrency(currAdSales, { forceLacs: pidiliteMode }), change: `${inorgPctTrend >= 0 ? '▲' : '▼'}${Math.abs(inorgPctTrend).toFixed(2)}%` }
                     },
                     { title: "Conversion", value: `${currConv.toFixed(2)}%`, meta: { units: `${(currOrders / 1000).toFixed(2)}k`, change: `${convTrend >= 0 ? '▲' : '▼'}${Math.abs(convTrend).toFixed(2)}%` } },
                     { title: "Availability", value: `${currAvail.toFixed(2)}%`, meta: { units: `${currDeno}`, change: `${availTrend >= 0 ? '▲' : '▼'}${Math.abs(availTrend).toFixed(2)}%` } },
@@ -8154,9 +8185,8 @@ const getMonthOverview = async (filters) => {
 };
 
 const overviewComparisonDates = (filters, startDate, endDate) => {
-    const durationDays = endDate.diff(startDate, 'day');
-    let momEnd = startDate.clone().subtract(1, 'day').endOf('day');
-    let momStart = momEnd.clone().subtract(durationDays, 'day').startOf('day');
+    let momStart = startDate.clone().subtract(1, 'month').startOf('day');
+    let momEnd = endDate.clone().subtract(1, 'month').endOf('day');
     if (filters.compareStartDate && filters.compareEndDate) {
         const requestedStart = dayjs(filters.compareStartDate);
         const requestedEnd = dayjs(filters.compareEndDate);
@@ -9904,9 +9934,29 @@ const getKpiTrends = async (filters) => {
         return conds;
     };
 
-    // Numerator conditions - use flag=0 for our brands
+    // Numerator conditions - filter by selected brand (or dimension='brand'), else flag=1 for our brands
+    const kwCols = await getTableColumns('rb_kw_olap');
+    const kwBrandCol = columnExists(kwCols, 'brand_name_th')
+        ? resolveColumn(kwCols, 'brand_name_th')
+        : (columnExists(kwCols, 'brand') ? resolveColumn(kwCols, 'brand') : 'brand_name_th');
+    const validSosBrands = (brandArr || []).filter(b => b && b !== 'All');
+    const hasSosBrandArrFilter = validSosBrands.length > 0;
+    const hasSosDimBrandFilter = Boolean(dimension && dimension.toLowerCase() === 'brand' && dimensionValue && dimensionValue !== 'All');
+
     const sosNumConds = buildSosConds();
-    sosNumConds.push(`toString(flag) = '1'`);
+    if (hasSosBrandArrFilter || hasSosDimBrandFilter) {
+        if (hasSosBrandArrFilter) {
+            const brandIn = validSosBrands
+                .map(b => `'${escapeStr(String(b).toLowerCase().trim())}'`)
+                .join(', ');
+            sosNumConds.push(`lower(trim(BOTH '\t\n ' FROM ${kwBrandCol})) IN (${brandIn})`);
+        }
+        if (hasSosDimBrandFilter) {
+            sosNumConds.push(`lower(trim(BOTH '\t\n ' FROM ${kwBrandCol})) = '${escapeStr(String(dimensionValue).toLowerCase().trim())}'`);
+        }
+    } else {
+        sosNumConds.push(`toString(flag) = '1'`);
+    }
     if (hasSkuNameFilter) {
         sosNumConds.push(`(${skuArrArr.map(s => `lower(keyword_search_product) LIKE '%${escapeStr(s.toLowerCase())}%'`).join(' OR ')})`);
     } else if (hasSkuCodeFilter) {
@@ -10332,8 +10382,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
         // Helper to add reseller condition to a conditions array
         const addResellerCondition = (conditions) => {
             if (resellerArr && resellerArr.length > 0) {
-                const resCol = isDrl ? 'seller_name' : 'Reseller_Name';
-                conditions.push(`${resCol} IN (${resellerArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                conditions.push(buildResellerNameSqlCondition(resellerArr, 'Reseller_Name'));
             }
         };
         const addSubCatCondition = (conditions, subCatCol = src.f.subCategory) => {
@@ -10380,7 +10429,7 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             const table = 'drl.rb_pdp_olap';
             const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
             const platformFilter = (platform && platform !== 'All') ? escapeStr(platform.toLowerCase()) : 'amazon';
-            const resCol = 'seller_name';
+            const resCol = 'Reseller_Name';
             const dateFilterClause = dateRange
                 ? `AND toDate(DATE) BETWEEN '${dateRange.startStr}' AND '${dateRange.endStr}'`
                 : (maxAllowedDate ? `AND toDate(DATE) <= '${escapeStr(String(maxAllowedDate))}'` : '');
@@ -10417,11 +10466,28 @@ const getTrendsFilterOptions = async ({ filterType, platform, brand, subBrand, c
             }
             try {
                 const results = await queryClickHouse(query);
-                let resellerList = results.map(r => r.Reseller_Name).filter(Boolean);
+                const rawList = results.map(r => r.Reseller_Name).filter(Boolean);
+                const resellerList = [];
+                const seen = new Set();
+                let hasRkWorld = false;
+                for (const val of rawList) {
+                    const l = String(val).trim().toLowerCase();
+                    if (!l) continue;
+                    if (l.includes('rk world') || l.includes('rkworld')) {
+                        hasRkWorld = true;
+                        continue;
+                    }
+                    if (!seen.has(l)) {
+                        seen.add(l);
+                        resellerList.push(val);
+                    }
+                }
+                if (hasRkWorld) resellerList.push('rk world');
                 const hasBuyMore = resellerList.some(r => r.toLowerCase().includes('buy') && r.toLowerCase().includes('more'));
                 if (!hasBuyMore) {
                     resellerList.unshift('buy more');
                 }
+                resellerList.sort((a, b) => a.localeCompare(b));
                 return { options: resellerList };
             } catch (err) {
                 console.error('[getTrendsFilterOptions] Error executing reseller options query:', err);
@@ -10651,8 +10717,7 @@ const getCompetitionData = async (filters = {}) => {
         if (filters.maxAllowedDate && startDate.isAfter(dayjs(filters.maxAllowedDate).endOf('day'))) {
             startDate = dayjs(filters.maxAllowedDate).endOf('day');
         }
-        const momStartDate = startDate.clone().subtract(days, 'days');
-        const momEndDate = startDate.clone().subtract(1, 'day');
+        const { prevStart: momStartDate, prevEnd: momEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
 
         // Helper to escape strings for ClickHouse
         const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
@@ -10772,8 +10837,7 @@ const getCompetitionData = async (filters = {}) => {
             }
         }
 
-        const msMomStartDate = msStartDate.clone().subtract(days, 'days');
-        const msMomEndDate = msStartDate.clone().subtract(1, 'day');
+        const { prevStart: msMomStartDate, prevEnd: msMomEndDate } = getComparisonPeriodRange(filters, msStartDate, msEndDate);
 
         // Build Market Share conditions for rb_brand_ms
         const buildMsConds = (startDt = msStartDate, endDt = msEndDate, includeBrandFilter = false) => {
@@ -11623,7 +11687,7 @@ const getCompetitionFilterOptions = async (filters = {}) => {
 
         const addResellerCondition = (conds) => {
             if (resellerArr && resellerArr.length > 0) {
-                conds.push(`Reseller_Name IN (${resellerArr.map(r => `'${escapeStr(r)}'`).join(',')})`);
+                conds.push(buildResellerNameSqlCondition(resellerArr, 'Reseller_Name'));
             }
         };
 
@@ -12075,7 +12139,7 @@ const getCompetitionBrandTrends = async (filters = {}) => {
             ? normalizeFilterArray(filters.resellerName)
             : null;
         if (resellerArrTrends && resellerArrTrends.length > 0) {
-            baseConds.push(`Reseller_Name IN (${resellerArrTrends.map(r => `'${escapeStr(r)}'`).join(', ')})`);
+            baseConds.push(buildResellerNameSqlCondition(resellerArrTrends, 'Reseller_Name'));
         }
 
         // Market Share conditions for rb_brand_ms table (platform-level totals)
@@ -13005,16 +13069,7 @@ const getRcaData = async (filters = {}) => {
         const endStr = endDate.format('YYYY-MM-DD');
 
         // Previous period for delta calculation
-        let prevStartDate, prevEndDate;
-        if (filters.compareStartDate && filters.compareEndDate) {
-            prevStartDate = dayjs(filters.compareStartDate);
-            prevEndDate = dayjs(filters.compareEndDate);
-        } else {
-            // Shift back by the same duration
-            const diff = endDate.diff(startDate, 'day') + 1;
-            prevEndDate = startDate.subtract(1, 'day');
-            prevStartDate = prevEndDate.subtract(diff - 1, 'day');
-        }
+        const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
         const prevStartStr = prevStartDate.format('YYYY-MM-DD');
         const prevEndStr = prevEndDate.format('YYYY-MM-DD');
 
@@ -13807,6 +13862,11 @@ const getRcaData = async (filters = {}) => {
 
         // Formatting helpers
         const formatLac = (val) => {
+            if (isPidiliteDb()) {
+                if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} Lacs`;
+                if (val >= 1000) return `₹ ${(val / 1000).toFixed(2)} K`;
+                return `₹ ${val.toFixed(0)} `;
+            }
             if (val >= 10000000) return `₹ ${(val / 10000000).toFixed(2)} Cr`;
             if (val >= 100000) return `₹ ${(val / 100000).toFixed(2)} lac`;
             if (val >= 1000) return `₹ ${(val / 1000).toFixed(2)} K`;
@@ -14280,10 +14340,10 @@ const getSkuOverview = async (filters) => {
         if (startDate.isAfter(maxAllowedDay)) startDate = maxAllowedDay;
     }
 
-    // Comparison period logic (MoM / same duration)
-    const diff = endDate.diff(startDate, 'day') + 1;
-    const prevEndDate = startDate.subtract(1, 'day').endOf('day');
-    const prevStartDate = prevEndDate.subtract(diff - 1, 'day').startOf('day');
+    // Comparison period logic (exact previous month dates or explicit compare range)
+    const { prevStart: rawPrevStart, prevEnd: rawPrevEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+    const prevStartDate = rawPrevStart.startOf('day');
+    const prevEndDate = rawPrevEnd.endOf('day');
 
     const escapeStr = (str) => str ? str.replace(/'/g, "''") : '';
 
@@ -15899,7 +15959,7 @@ const getSubBrands = async (filters = {}) => {
             conditions.push(`lower(${catCol}) IN (${catArr.map(c => `'${_esc(c.toLowerCase())}'`).join(', ')})`);
         }
         if (resellerArr && resellerArr.length > 0 && columnExists(pdpCols, 'Reseller_Name')) {
-            conditions.push(`Reseller_Name IN (${resellerArr.map(r => `'${_esc(r)}'`).join(', ')})`);
+            conditions.push(buildResellerNameSqlCondition(resellerArr, 'Reseller_Name'));
         }
         const dateRange = await resolveFilterDateRange({ period, startDate, endDate, maxAllowedDate });
         if (dateRange) {

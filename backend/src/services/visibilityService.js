@@ -2,6 +2,7 @@ import dayjs from 'dayjs';
 import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 import { buildDynamicSkuUrl } from './pricingAnalysisService.js';
 import { getTier1Cities } from './availabilityService.js';
 
@@ -640,16 +641,8 @@ async function getVisibilityOverviewData(filters = {}) {
             }
         }
 
-        // Previous period: use compare dates if provided, else shift back by duration
-        const durationDays = endDate.diff(startDate, 'day') + 1;
-        let prevStart, prevEnd;
-        if (filters.compareStartDate && filters.compareEndDate) {
-            prevStart = dayjs(filters.compareStartDate);
-            prevEnd = dayjs(filters.compareEndDate);
-        } else {
-            prevStart = startDate.subtract(durationDays, 'day');
-            prevEnd = startDate.subtract(1, 'day');
-        }
+        // Previous period: use compare dates if provided, else exact same dates of previous month
+        const { prevStart, prevEnd } = getComparisonPeriodRange(filters, startDate, endDate);
 
         const dateRanges = {
             current: {
@@ -1112,15 +1105,9 @@ class VisibilityService {
             // Fetch previous period dates
             const start = dayjs(startDate);
             const end = dayjs(endDate);
-            const duration = end.diff(start, 'day') + 1;
-            let prevStart, prevEnd;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStart = filters.compareStartDate;
-                prevEnd = filters.compareEndDate;
-            } else {
-                prevStart = start.subtract(duration, 'day').format('YYYY-MM-DD');
-                prevEnd = start.subtract(1, 'day').format('YYYY-MM-DD');
-            }
+            const { prevStart: _pStart, prevEnd: _pEnd } = getComparisonPeriodRange(filters, start, end);
+            const prevStart = _pStart.format('YYYY-MM-DD');
+            const prevEnd = _pEnd.format('YYYY-MM-DD');
 
             // Query builder helper for current/prev/sparkline
             const getMatrixQueries = async (dimColumn, dimAlias, filtersToExclude = []) => {
@@ -1663,16 +1650,9 @@ class VisibilityService {
                 let startDate = filters.startDate ? dayjs(filters.startDate).format('YYYY-MM-DD') : maxDate;
                 let endDate = filters.endDate ? dayjs(filters.endDate).format('YYYY-MM-DD') : (filters.maxAllowedDate && dayjs(maxDate).isAfter(dayjs(filters.maxAllowedDate)) ? filters.maxAllowedDate : maxDate);
 
-                const start = dayjs(startDate);
-                const end = dayjs(endDate);
-                const durationDays = end.diff(start, 'day') + 1;
-                let prevStart = start.subtract(durationDays, 'day').format('YYYY-MM-DD');
-                let prevEnd = start.subtract(1, 'day').format('YYYY-MM-DD');
-
-                if (filters.compareStartDate && filters.compareEndDate) {
-                    prevStart = dayjs(filters.compareStartDate).format('YYYY-MM-DD');
-                    prevEnd = dayjs(filters.compareEndDate).format('YYYY-MM-DD');
-                }
+                const { prevStart: _pStart, prevEnd: _pEnd } = getComparisonPeriodRange(filters, startDate, endDate);
+                const prevStart = _pStart.format('YYYY-MM-DD');
+                const prevEnd = _pEnd.format('YYYY-MM-DD');
 
                 let rankCondition = '';
                 if (filters.rank && filters.rank !== 'All') {
@@ -2043,13 +2023,9 @@ class VisibilityService {
 
                 const currStart = start.format('YYYY-MM-DD');
                 const currEnd = end.format('YYYY-MM-DD');
-                let prevStartStr = start.subtract(duration, 'day').format('YYYY-MM-DD');
-                let prevEndStr = start.subtract(1, 'day').format('YYYY-MM-DD');
-
-                if (filters.compareStartDate && filters.compareEndDate) {
-                    prevStartStr = dayjs(filters.compareStartDate).format('YYYY-MM-DD');
-                    prevEndStr = dayjs(filters.compareEndDate).format('YYYY-MM-DD');
-                }
+                const { prevStart: _pStartStr, prevEnd: _pEndStr } = getComparisonPeriodRange(filters, currStart, currEnd);
+                const prevStartStr = _pStartStr.format('YYYY-MM-DD');
+                const prevEndStr = _pEndStr.format('YYYY-MM-DD');
 
                 let rankCondition = '';
                 if (filters.rank && filters.rank !== 'All') {
@@ -2770,8 +2746,6 @@ class VisibilityService {
 
             const currentEnd = latestDate;
             const currentStart = currentEnd.subtract(days, 'day');
-            let prevEnd = currentStart.subtract(1, 'day');
-            let prevStart = prevEnd.subtract(days, 'day');
 
             let dateFrom = currentStart.format('YYYY-MM-DD');
             let dateTo = currentEnd.format('YYYY-MM-DD');
@@ -2780,18 +2754,11 @@ class VisibilityService {
             if (filters.startDate && filters.endDate) {
                 dateFrom = dayjs(filters.startDate).format('YYYY-MM-DD');
                 dateTo = dayjs(filters.endDate).format('YYYY-MM-DD');
-                const diffDays = dayjs(dateTo).diff(dayjs(dateFrom), 'day') + 1;
-                prevEnd = dayjs(dateFrom).subtract(1, 'day');
-                prevStart = prevEnd.subtract(diffDays - 1, 'day');
             }
 
-            let prevDateFrom = prevStart.format('YYYY-MM-DD');
-            let prevDateTo = prevEnd.format('YYYY-MM-DD');
-
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevDateFrom = dayjs(filters.compareStartDate).format('YYYY-MM-DD');
-                prevDateTo = dayjs(filters.compareEndDate).format('YYYY-MM-DD');
-            }
+            const { prevStart: _prevS, prevEnd: _prevE } = getComparisonPeriodRange(filters, dateFrom, dateTo);
+            const prevDateFrom = _prevS.format('YYYY-MM-DD');
+            const prevDateTo = _prevE.format('YYYY-MM-DD');
 
             // Build conditions
             const platform = filters.platform || null;
@@ -3758,16 +3725,10 @@ class VisibilityService {
                 startDate = startDate || maxDate;
             }
 
-            // Compute previous period: use compare dates if provided, else shift back
-            const durationDays = dayjs(endDate).diff(dayjs(startDate), 'day') + 1;
-            let prevEnd, prevStart;
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStart = filters.compareStartDate;
-                prevEnd = filters.compareEndDate;
-            } else {
-                prevEnd = dayjs(startDate).subtract(1, 'day').format('YYYY-MM-DD');
-                prevStart = dayjs(startDate).subtract(durationDays, 'day').format('YYYY-MM-DD');
-            }
+            // Compute previous period: use compare dates if provided, else exact same dates of previous month
+            const { prevStart: _pS, prevEnd: _pE } = getComparisonPeriodRange(filters, startDate, endDate);
+            const prevStart = _pS.format('YYYY-MM-DD');
+            const prevEnd = _pE.format('YYYY-MM-DD');
 
             // Build filter conditions — same helpers as calculateAllSOS
             const platformCond = buildCHCondition(platform, 'platform_name');
@@ -5091,14 +5052,9 @@ class VisibilityService {
             const dateTo = endDate ? dayjs(endDate).format('YYYY-MM-DD') : dayjs().format('YYYY-MM-DD');
 
             // Calculate previous period
-            const diffDays = dayjs(dateTo).diff(dayjs(dateFrom), 'day') + 1;
-            let prevEnd = dayjs(dateFrom).subtract(1, 'day').format('YYYY-MM-DD');
-            let prevStart = dayjs(prevEnd).subtract(diffDays - 1, 'day').format('YYYY-MM-DD');
-
-            if (filters.compareStartDate && filters.compareEndDate) {
-                prevStart = dayjs(filters.compareStartDate).format('YYYY-MM-DD');
-                prevEnd = dayjs(filters.compareEndDate).format('YYYY-MM-DD');
-            }
+            const { prevStart: _pS, prevEnd: _pE } = getComparisonPeriodRange(filters, dateFrom, dateTo);
+            const prevStart = _pS.format('YYYY-MM-DD');
+            const prevEnd = _pE.format('YYYY-MM-DD');
 
             // Standard conditions to match getSearchTermsPerformance
             const platformCondition = buildCHCondition(platform, 'platform_name');
