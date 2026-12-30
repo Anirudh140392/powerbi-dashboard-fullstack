@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
-import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
+import { weightedSosQuery, rollUpWeightedSos } from './weightedSos.js';
+import { queryClickHouse, getCurrentDbName, isMaricoDb } from '../config/clickhouse.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn } from '../utils/schemaHelper.js';
 import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
@@ -162,6 +163,50 @@ function buildCHCondition(value, column, options = {}) {
         return `LOWER(${column}) IN (${list.map(v => `'${escapeCH(String(v).toLowerCase())}'`).join(', ')})`;
     }
     return `${column} IN (${list.map(v => `'${escapeCH(v)}'`).join(', ')})`;
+}
+
+const ownSearchBrands = `SELECT DISTINCT lower(Brand) FROM rb_pdp_olap WHERE Comp_flag = 0 AND Brand IS NOT NULL AND Brand != '' AND lower(Brand) NOT IN ('other', 'others')`;
+
+async function getWeightedSearchTerms({ where, brand, sovTable, drilldown = false }) {
+    const columns = await getTableColumns('rb_kw_olap');
+    const match = isAllValue(brand) ? `lower(brand) IN (${ownSearchBrands})` : buildCHCondition(brand, 'brand');
+    const query = weightedSosQuery({ columns, where, match });
+    if (!query) return null;
+
+    // The SOV table can cover just a subset of dates and platforms. Keep its
+    // impression-based metric separate so it never limits rb_kw_olap results.
+    const sovQuery = sovTable && `
+        SELECT lower(keyword) AS term, lower(location_name) AS city,
+               grouping(keyword) AS all_terms, grouping(location_name) AS all_cities,
+               round(100 * sumIf(toFloat64(weighted_impressions), ${match})
+                     / nullIf(sum(toFloat64(weighted_impressions)), 0), 2) AS sov
+        FROM rb_kw_olap_sow WHERE ${where} AND notEmpty(keyword)
+        GROUP BY GROUPING SETS ((keyword), (location_name), ())
+    `;
+    // A missing optional metric must not discard the search terms themselves.
+    const readMetric = async sql => {
+        if (!sql) return [];
+        try {
+            return await queryClickHouse(sql, {}, { readonly: 1 });
+        } catch (error) {
+            console.warn('[VisibilityService] Search share query failed:', error.message);
+            return [];
+        }
+    };
+    const [rows, sov] = await Promise.all([readMetric(query), readMetric(sovQuery)]);
+    const result = rollUpWeightedSos(rows, drilldown);
+    if (sov.length) {
+        const byTerm = new Map();
+        const byCity = new Map();
+        for (const row of sov) {
+            if (!Number(row.all_terms)) byTerm.set(row.term, row.sov);
+            else if (!Number(row.all_cities)) byCity.set(row.city, row.sov);
+            else result.summary.overallSOV = row.sov;
+        }
+        for (const [term, item] of result.keywords) item.overallSOV = byTerm.get(term?.toLowerCase()) ?? null;
+        for (const [city, item] of result.cities) item.overallSOV = byCity.get(city?.toLowerCase()) ?? null;
+    }
+    return result;
 }
 
 // Match each search listing once so repeated keyword appearances cannot multiply PDP observations.
@@ -4120,7 +4165,7 @@ class VisibilityService {
 
              const dimColumn = viewMode === 'keyword' ? 'keyword' : (viewMode === 'brand' ? 'brand_name_th' : 'keyword_search_product');
             // Use own brand names from rb_pdp_olap (Comp_flag=0) instead of flag=1
-            const ownBrandSubquery = `SELECT DISTINCT lower(Brand) FROM rb_pdp_olap WHERE Comp_flag = 0 AND Brand IS NOT NULL AND Brand != '' AND lower(Brand) NOT IN ('other', 'others')`;
+            const ownBrandSubquery = ownSearchBrands;
             const numeratorCondition = (sku && sku !== 'All')
                 ? `lowerUTF8(t1.keyword_search_product) = lowerUTF8('${escapeCH(sku)}')`
                 : ((brand && brand !== 'All') || viewMode === 'brand' || viewMode === 'sku') ? '1=1' : `lower(t1.brand) IN (${ownBrandSubquery})`;
@@ -4145,6 +4190,13 @@ class VisibilityService {
                         rankCondition,
                     ],
                 }));
+            }
+
+            const weightedView = viewMode === 'keyword' && isMaricoDb(targetDb) && isAllValue(sku);
+            const sovTable = weightedView && kwTable === 'rb_kw_olap_sow';
+            if (sovTable) {
+                kwTable = 'rb_kw_olap';
+                hasWeightedImp = false;
             }
 
             const runSearchTermsQueries = async (activeTable, activeWeightedImp) => {
@@ -4805,6 +4857,21 @@ class VisibilityService {
                 }
             }
 
+            if (weightedView) {
+                const where = `DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                    AND ${platformCondition} AND ${channelCondition} AND ${locationCondition}
+                    AND ${categoryCondition} AND ${globalKeywordTypeCondition}
+                    AND ${localKeywordTypeCondition} AND ${keywordCondition} ${rankCondition}`;
+                const weighted = await getWeightedSearchTerms({ where, brand, sovTable });
+                if (weighted) {
+                    for (const item of items) Object.assign(item, weighted.keywords.get(item.name));
+                    if (summary) {
+                        const { searchVolume, ...metrics } = weighted.summary;
+                        Object.assign(summary, metrics, { totalSearchVolume: searchVolume });
+                        for (const loc of summary.locations) Object.assign(loc, weighted.cities.get(loc.city));
+                    }
+                }
+            }
             return { items, mode: viewMode, summary };
         } catch (error) {
             console.error('[VisibilityService] Error in getSearchTermsPerformance:', error);
@@ -4908,6 +4975,26 @@ class VisibilityService {
                 }));
             }
 
+            const weightedView = viewMode === 'keyword' && isMaricoDb(targetDb) && isAllValue(sku);
+            const sovTable = weightedView && kwTable === 'rb_kw_olap_sow';
+            if (sovTable) {
+                kwTable = 'rb_kw_olap';
+                hasWeightedImp = false;
+            }
+            const keywordFilters = weightedView ? `
+                AND ${buildCHCondition(location, 'location_name')}
+                AND ${buildCHCondition(category, 'keyword_category', { isCategory: true })}
+                AND ${buildCHCondition(keywordType, 'keyword_type')}
+                AND ${buildCHCondition(keywordTypeFilter, 'keyword_type')}` : '';
+            const where = `DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                      AND ${platformCondition}
+                      AND ${channelCondition}
+                      AND ${keywordWhereCondition}
+                      AND ${rankCondition}
+                      AND ${locationTypeFilter}
+                      ${keywordFilters}
+                      AND location_name IS NOT NULL AND location_name != '' AND lower(location_name) NOT IN ('other', 'others')`;
+
             const runDrilldownQuery = async (activeTable, activeWeightedImp) => {
                 let volColSelect = 'null AS search_volume';
                 try {
@@ -4961,13 +5048,7 @@ class VisibilityService {
                         COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) AS top_10_days,
                         COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) AS top_20_days
                     FROM ${activeTable}
-                    WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                      AND ${platformCondition}
-                      AND ${channelCondition}
-                      AND ${keywordWhereCondition}
-                      AND ${rankCondition}
-                      AND ${locationTypeFilter}
-                      AND location_name IS NOT NULL AND location_name != '' AND lower(location_name) NOT IN ('other', 'others')
+                    WHERE ${where}
                     GROUP BY city
                     HAVING den_overall > 0
                     ORDER BY overall_sos DESC
@@ -5025,6 +5106,9 @@ class VisibilityService {
                 }
             }
 
+            const weighted = weightedView
+                ? await getWeightedSearchTerms({ where, brand, sovTable, drilldown: true })
+                : null;
             return {
                 locations: results.map(row => ({
                     city: row.city,
@@ -5041,7 +5125,8 @@ class VisibilityService {
                     top5Days: Number(row.top_5_days) || 0,
                     top10Days: Number(row.top_10_days) || 0,
                     top20Days: Number(row.top_20_days) || 0,
-                    offtakeShare: row.offtake_share != null ? Number(row.offtake_share) : null
+                    offtakeShare: row.offtake_share != null ? Number(row.offtake_share) : null,
+                    ...weighted?.cities.get(row.city)
                 }))
             };
         } catch (error) {
