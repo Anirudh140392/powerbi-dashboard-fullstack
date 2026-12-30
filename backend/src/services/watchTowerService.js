@@ -287,6 +287,7 @@ async function getWatchtowerSource(filters = {}) {
                 compFlag: r('comp_flag'),
                 compFlagMapping: r('comp_flag'),
                 mrp: r('mrp'),
+                offtakeMrp: columnExists(aggCols, 'offtake_mrp') ? r('offtake_mrp') : null,
                 sellingPrice: r('selling_price'),
                 sellingPriceRaw: r('selling_price'),
                 product: r('product'),
@@ -356,6 +357,7 @@ async function getWatchtowerSource(filters = {}) {
             compFlag: compFlagCol,
             compFlagMapping: compFlagCol,
             mrp: wrap(mrpCol),
+            offtakeMrp: columnExists(cols, 'offtake_mrp') ? wrap(resolveColumn(cols, 'offtake_mrp')) : null,
             sellingPrice: wrap(sellingPriceCol),
             sellingPriceRaw: `toFloat64OrNull(toString(${sellingPriceCol}))`,
             product: productCol,
@@ -483,7 +485,7 @@ const extractChannel = (filters) => {
     if (!rawChannel) return null;
     const channelArr = normalizeFilterArray(rawChannel);
     return channelArr && channelArr.length > 0 ? (channelArr.length === 1 ? channelArr[0] : channelArr) : null;
-};const normalizePlatKey = (str) => {
+}; const normalizePlatKey = (str) => {
     if (!str) return '';
     return String(str).toLowerCase().trim().replace(/[_-\s]+/g, ' ');
 };
@@ -533,7 +535,7 @@ const buildPlatformChannelCond = (platform, channel, columnName = 'Platform', fo
 
     if (platform && platform !== 'All') {
         const platforms = Array.isArray(platform) ? platform : (typeof platform === 'string' && platform.includes(',') ? platform.split(',') : [platform]);
-        
+
         const buildSinglePlatformCond = (pStr) => {
             const pLower = pStr.trim().toLowerCase();
             const pEsc = escapeStr(pLower);
@@ -6629,9 +6631,19 @@ const getPlatformOverview = async (filters) => {
     const skuMasterJoin = !src.isAgg
         ? `LEFT JOIN (SELECT lower(trimBoth(web_pid)) as l_pid, any(toFloat64OrZero(toString(mrp))) as master_mrp FROM rb_sku_platform GROUP BY l_pid) AS sku_master ON lower(trimBoth(${src.f.webPid || 'Web_Pid'})) = sku_master.l_pid`
         : ``;
-    const mrpOfftakeExpr = !src.isAgg
-        ? `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(sku_master.master_mrp > 0, sku_master.master_mrp, ifNull(${src.f.mrp}, 0)) * ${src.f.qty} ELSE 0 END) as mrp_offtake`
-        : `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ifNull(${src.f.mrp}, 0) * ${src.f.qty} ELSE 0 END) as mrp_offtake`;
+    const isZeptoOrInstamartSql = `lower(replaceAll(trim(toString(ifNull(${src.f.platform}, ''))), ' ', '')) IN ('zepto', 'instamart')`;
+    const salesRowExpr = drlResellerInfo.pdpOfftakeCond
+        ? `CASE WHEN ${drlResellerInfo.pdpOfftakeCond} THEN ${src.f.sales} ELSE 0 END`
+        : src.f.sales;
+    const nonZeptoInstamartMrpUnitExpr = src.f.offtakeMrp
+        ? src.f.offtakeMrp
+        : (!src.isAgg
+            ? `if(sku_master.master_mrp > 0, sku_master.master_mrp, ifNull(${src.f.mrp}, 0))`
+            : `ifNull(${src.f.mrp}, 0)`);
+    const nonZeptoInstamartQtyCond = `${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''}`;
+    const nonZeptoInstamartAvgMrpCond = `${nonZeptoInstamartQtyCond} AND ${nonZeptoInstamartMrpUnitExpr} > 0`;
+    const isZeptoOrInstamartGroupSql = `lower(replaceAll(trim(toString(ifNull(any(${src.f.platform}), ''))), ' ', '')) IN ('zepto', 'instamart')`;
+    const mrpOfftakeExpr = `if(${isZeptoOrInstamartGroupSql}, SUM(${salesRowExpr}), SUM(CASE WHEN ${nonZeptoInstamartQtyCond} THEN ${src.f.qty} ELSE 0 END) * ifNull(AVG(if(${nonZeptoInstamartAvgMrpCond}, ${nonZeptoInstamartMrpUnitExpr}, NULL)), 0)) as mrp_offtake`;
     const spOfftakeExpr = `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(${src.f.sellingPrice} > 0, ${src.f.sellingPrice}, 0) * ${src.f.qty} ELSE 0 END) as sp_offtake`;
 
     const { kwTable: kwTableForSov, hasWeightedImp } = await resolveKwTableForSov(momStart.format('YYYY-MM-DD'), endDate.format('YYYY-MM-DD'));
@@ -7159,9 +7171,9 @@ const getPlatformOverview = async (filters) => {
     const allPmConds = buildPmConds(startDate, endDate);
     const prevAllPmConds = buildPmConds(momStart, momEnd);
 
-    const allMrpOfftakeExpr = !src.isAgg
-        ? `SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(sku_master.master_mrp > 0, sku_master.master_mrp, ifNull(${src.f.mrp}, 0)) * ${src.f.quantitySold} ELSE 0 END) as total_mrp_offtake`
-        : `SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ifNull(${src.f.mrp}, 0) * ${src.f.quantitySold} ELSE 0 END) as total_mrp_offtake`;
+    const allNonZeptoInstamartQtyCond = `NOT (${isZeptoOrInstamartSql}) AND ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''}`;
+    const allNonZeptoInstamartAvgMrpCond = `${allNonZeptoInstamartQtyCond} AND ${nonZeptoInstamartMrpUnitExpr} > 0`;
+    const allMrpOfftakeExpr = `(SUM(if(${isZeptoOrInstamartSql}, ${salesRowExpr}, 0)) + (SUM(if(${allNonZeptoInstamartQtyCond}, ${src.f.qty}, 0)) * ifNull(AVG(if(${allNonZeptoInstamartAvgMrpCond}, ${nonZeptoInstamartMrpUnitExpr}, NULL)), 0))) as total_mrp_offtake`;
     const allSpOfftakeExpr = `SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(${src.f.sellingPrice} > 0, ${src.f.sellingPrice}, 0) * ${src.f.qty} ELSE 0 END) as total_sp_offtake`;
 
     const [allMetricsResult, prevAllMetricsResult, allPmMetricsResult, prevAllPmMetricsResult] = await Promise.all([
@@ -7229,11 +7241,21 @@ const getPlatformOverview = async (filters) => {
     let allOfftake = allMetricsResult.length > 0 ? parseFloat(allMetrics.total_sales || 0) : null;
     let allOfftakeUnits = allMetricsResult.length > 0 ? parseFloat(allMetrics.total_qty || 0) : null;
     let allSpOfftake = allMetricsResult.length > 0 ? parseFloat(allMetrics.total_sp_offtake || 0) : null;
-    let allMrpOfftake = allMetricsResult.length > 0 ? parseFloat(allMetrics.total_mrp_offtake || 0) : null;
+    let allMrpOfftake = 0;
     let prevAllOfftake = prevAllMetricsResult.length > 0 ? parseFloat(prevAllMetrics.total_sales || 0) : null;
     let prevAllOfftakeUnits = prevAllMetricsResult.length > 0 ? parseFloat(prevAllMetrics.total_qty || 0) : null;
     let prevAllSpOfftake = prevAllMetricsResult.length > 0 ? parseFloat(prevAllMetrics.total_sp_offtake || 0) : null;
-    let prevAllMrpOfftake = prevAllMetricsResult.length > 0 ? parseFloat(prevAllMetrics.total_mrp_offtake || 0) : null;
+    let prevAllMrpOfftake = 0;
+
+    if (bulkPlatformMap.size > 0) {
+        bulkPlatformMap.forEach(m => {
+            allMrpOfftake += (m.curr.mrpOfftake || 0);
+            prevAllMrpOfftake += (m.prev.mrpOfftake || 0);
+        });
+    } else {
+        allMrpOfftake = allMetricsResult.length > 0 ? parseFloat(allMetrics.total_mrp_offtake || 0) : null;
+        prevAllMrpOfftake = prevAllMetricsResult.length > 0 ? parseFloat(prevAllMetrics.total_mrp_offtake || 0) : null;
+    }
 
     if (isDrlDb) {
         let drlSumSales = 0, drlSumQty = 0, drlPrevSumSales = 0, drlPrevSumQty = 0;
@@ -16617,10 +16639,10 @@ const getCrossPlatformBrandMatrix = async (filters) => {
                 itemKeyMap.set(lowerKey, key);
             }
             if (!itemMap.has(key)) {
-                itemMap.set(key, { 
-                    item: key, 
+                itemMap.set(key, {
+                    item: key,
                     brand: brandName ? String(brandName).trim() : key,
-                    platforms: {} 
+                    platforms: {}
                 });
             }
             return itemMap.get(key);
