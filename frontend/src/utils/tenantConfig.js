@@ -17,6 +17,16 @@ export const isPrestigeAccount = (user = null) => {
     }
 };
 
+export const isMaricoAccount = (user = null) => {
+    try {
+        const u = user || JSON.parse(sessionStorage.getItem('user') || sessionStorage.getItem('kiryana_user') || localStorage.getItem('user') || '{}');
+        const activeDb = (sessionStorage.getItem('activeWorkspaceDb') || u?.dbName || u?.db_name || u?.database || u?.company_name || '').toLowerCase().trim();
+        return activeDb.includes('marico');
+    } catch {
+        return false;
+    }
+};
+
 /**
  * Checks if a KPI key or label is one of the hidden KPIs for Prestige:
  * 1. Ad spend (Spend, Ad Spend, spend, ad_spend, Promo Spends)

@@ -33,7 +33,7 @@ import { useNavigate } from 'react-router-dom'
 import { cn } from '../../../lib/utils'
 import FlipkartLogo from '@/lib/Flipkart logo.png'
 import { copyToClipboard } from '../../../utils/clipboard'
-import { isPrestigeAccount, isPrestigeHiddenKpi, isDrlAccount, isDrlHiddenKpi } from '../../../utils/tenantConfig'
+import { isPrestigeAccount, isPrestigeHiddenKpi, isDrlAccount, isDrlHiddenKpi, isMaricoAccount } from '../../../utils/tenantConfig'
 import {
     ALL_ENTITY_IDENTIFIERS,
     buildMergedLockGrid,
@@ -133,6 +133,8 @@ const kpiLabels = {
     wtDiscount: 'Wt Discount',
     listingPercent: 'Listing %',
     marketShare: 'Mkt Share',
+    mktShareMrp: 'Mkt Share on MRP',
+    mktShareAsp: 'Mkt Share on ASP',
     conversion: 'Conversion',
     shareOfVolume: 'SOS',
     overall_sov: 'Overall SOV',
@@ -141,6 +143,8 @@ const kpiLabels = {
     inorgSales: 'Inorganic Sales',
     asp: 'ASP',
     categorySize: 'Cat Size',
+    catSizeMrp: 'Cat Size on MRP',
+    catSizeAsp: 'Cat Size on ASP',
     discount: 'Discount',
     deliveryTime: 'Delivery Time',
     aov: 'AOV'
@@ -183,8 +187,14 @@ const BACKEND_TITLE_TO_KEY = {
     'Organic SOV': 'organic_sov',
     'Mkt Share': 'marketShare',
     'Market Share': 'marketShare',
+    'Mkt Share on MRP': 'mktShareMrp',
+    'Mkt Share on ASP': 'mktShareAsp',
+    'Mkt share on MRP': 'mktShareMrp',
+    'Mkt share on ASP': 'mktShareAsp',
     'Cat Size': 'categorySize',
     'Category Size': 'categorySize',
+    'Cat Size on MRP': 'catSizeMrp',
+    'Cat Size on ASP': 'catSizeAsp',
     'CPM': 'cpm',
     'CPC': 'cpc',
     'ASP': 'asp',
@@ -232,6 +242,10 @@ const BASE_DEFAULT_KPI_KEYS = [
     'shareOfVolume',
     'marketShare',
     'categorySize',
+    'mktShareMrp',
+    'mktShareAsp',
+    'catSizeMrp',
+    'catSizeAsp',
     'roas_x',
     'conversion'
 ]
@@ -341,6 +355,10 @@ const KPIS = [
     { key: 'shareOfVolume', label: 'SOS' },
     { key: 'marketShare', label: 'Mkt Share' },
     { key: 'categorySize', label: 'Cat Size' },
+    { key: 'mktShareMrp', label: 'Mkt Share on MRP' },
+    { key: 'mktShareAsp', label: 'Mkt Share on ASP' },
+    { key: 'catSizeMrp', label: 'Cat Size on MRP' },
+    { key: 'catSizeAsp', label: 'Cat Size on ASP' },
     { key: 'roas_x', label: 'ROAS' },
     { key: 'conversion', label: 'Conversion' },
     { key: 'buyBoxPct', label: 'Buy Box %' },
@@ -445,6 +463,7 @@ const PlatformOverviewNew = ({
     const { user } = useAuth();
     const isPrestige = useMemo(() => isPrestigeAccount(user), [user]);
     const isDrl = useMemo(() => isDrlAccount(user), [user]);
+    const isMarico = useMemo(() => isMaricoAccount(user), [user]);
 
     const [drlSource, setDrlSource] = useState('all'); // 'all' (Combined - default for DRL) | 'rk' | 'buymore'
 
@@ -673,6 +692,12 @@ const PlatformOverviewNew = ({
         if (isDrl) {
             baseKpis = baseKpis.filter(k => !isDrlHiddenKpi(k.key));
         }
+        const isMaricoPlatformTab = isMarico && dimension === 'platform';
+        if (isMaricoPlatformTab) {
+            baseKpis = baseKpis.filter(k => k.key !== 'marketShare' && k.key !== 'categorySize');
+        } else {
+            baseKpis = baseKpis.filter(k => !['mktShareMrp', 'mktShareAsp', 'catSizeMrp', 'catSizeAsp'].includes(k.key));
+        }
 
         if (dimension === 'location') {
             return baseKpis.filter(k => !PM_KPIS.includes(k.key) && k.key !== 'shareOfVolume' && k.key !== 'organic_sov' && k.key !== 'overall_sov');
@@ -692,7 +717,7 @@ const PlatformOverviewNew = ({
         }
         if (dimension === 'brand') return baseKpis.filter(k => k.key !== 'categorySize' && k.key !== 'marketShare');
         return baseKpis;
-    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, chosenBrandPlatforms]);
+    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, isMarico, chosenBrandPlatforms]);
 
     const defaultKpiKeys = useMemo(() => {
         let base = [...BASE_DEFAULT_KPI_KEYS];
@@ -701,6 +726,12 @@ const PlatformOverviewNew = ({
         }
         if (isDrl) {
             base = base.filter(k => !isDrlHiddenKpi(k));
+        }
+        const isMaricoPlatformTab = isMarico && dimension === 'platform';
+        if (isMaricoPlatformTab) {
+            base = base.filter(k => k !== 'marketShare' && k !== 'categorySize');
+        } else {
+            base = base.filter(k => !['mktShareMrp', 'mktShareAsp', 'catSizeMrp', 'catSizeAsp'].includes(k));
         }
         const activePlat = dimension === 'sku' ? skuPlatformFilter : activePlatformFilter;
         const allowBuyBox = isBuyBoxPlatform(activePlat);

@@ -11,7 +11,7 @@ import RcaSkuDim from '../models/RcaSkuDim.js';
 import RbPlatform from '../models/RbPlatform.js';
 import { Op, Sequelize } from 'sequelize';
 import sequelize from '../config/db.js';
-import { queryClickHouse, getCurrentDbName, calculateConversion, shouldUseImpressionsConversion, buildPmConversionSql } from '../config/clickhouse.js';
+import { queryClickHouse, getCurrentDbName, isMaricoDb, calculateConversion, shouldUseImpressionsConversion, buildPmConversionSql } from '../config/clickhouse.js';
 import dayjs from 'dayjs';
 import isoWeek from 'dayjs/plugin/isoWeek.js';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
@@ -1038,8 +1038,11 @@ const buildSpMrpOfftakeSql = (src, drlResellerInfo = null, {
  */
 const generateKpiColumns = ({
     offtake, availability, sos, marketShare, spend, roas, inorgSales, conversion, cpm, cpc, asp, aov = 0, promoMyBrand = 0, promoCompete = 0, categorySize, adSov = 0, organicSov = 0, buyBoxPct = 0, deliveryTime = null, tacos = null, wtOsa = null, wtDiscount = null, listingPercent = null, spOfftake = null, mrpOfftake = null, overallSov = null,
+    mktShareMrp = null, mktShareAsp = null, catSizeMrp = null, catSizeAsp = null,
     prevOfftake = 0, prevAvailability = 0, prevSos = 0, prevMarketShare = 0, prevSpend = 0, prevRoas = 0, prevInorgSales = 0, prevConversion = 0, prevCpm = 0, prevCpc = 0, prevAsp = 0, prevAov = 0, prevPromoMyBrand = 0, prevPromoCompete = 0, prevCategorySize = 0, prevAdSov = 0, prevOrganicSov = 0, prevBuyBoxPct = 0, prevDeliveryTime = null, prevTacos = null, prevWtOsa = null, prevWtDiscount = null, prevListingPercent = null, prevSpOfftake = null, prevMrpOfftake = null, prevOverallSov = null,
-    offtakeUnits = 0, inorgUnits = 0, prevOfftakeUnits = 0, prevInorgUnits = 0
+    prevMktShareMrp = null, prevMktShareAsp = null, prevCatSizeMrp = null, prevCatSizeAsp = null,
+    offtakeUnits = 0, inorgUnits = 0, prevOfftakeUnits = 0, prevInorgUnits = 0,
+    isMaricoPlatformOverview = false
 }) => {
     const isNA = (val) => val === null || val === undefined || val === 0 || val === "0";
 
@@ -1086,6 +1089,10 @@ const generateKpiColumns = ({
     const aovChange = safeChange(aov, prevAov, calcChange);
     const wtOsaChange = safeChange(wtOsa, prevWtOsa, calcPPChange);
     const listingPercentChange = safeChange(listingPercent, prevListingPercent, calcPPChange);
+    const mktShareMrpChange = safeChange(mktShareMrp, prevMktShareMrp, calcPPChange);
+    const mktShareAspChange = safeChange(mktShareAsp, prevMktShareAsp, calcPPChange);
+    const catSizeMrpChange = safeChange(catSizeMrp, prevCatSizeMrp, calcChange);
+    const catSizeAspChange = safeChange(catSizeAsp, prevCatSizeAsp, calcChange);
 
     const pidiliteMode = isPidiliteDb();
     const fmtCurr = (v) => isNA(v) ? "N/A" : formatCurrency(v);
@@ -1108,7 +1115,9 @@ const generateKpiColumns = ({
         { title: "SP Offtake", value: fmtCurrSalesOrSpend(spOfftake), change: { text: fmtChg(spOfftakeChange), positive: spOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(spOfftakeChange) }, rawVal: spOfftake },
         { title: "MRP Offtake", value: fmtCurrSalesOrSpend(mrpOfftake), change: { text: fmtChg(mrpOfftakeChange), positive: mrpOfftakeChange >= 0 }, meta: { units: "sales", change: fmtChg(mrpOfftakeChange) }, rawVal: mrpOfftake },
         { title: "Quantity Sold", value: fmtUnits(offtakeUnits), change: { text: fmtChg(quantitySoldChange), positive: quantitySoldChange >= 0 }, meta: { units: "units", change: fmtChg(quantitySoldChange) }, rawVal: offtakeUnits },
-        { title: "Category Size", value: fmtCurr(categorySize), change: { text: fmtChg(categorySizeChange), positive: categorySizeChange >= 0 }, meta: { units: "market", change: fmtChg(categorySizeChange) } },
+        ...(!isMaricoPlatformOverview ? [
+            { title: "Category Size", value: fmtCurr(categorySize), change: { text: fmtChg(categorySizeChange), positive: categorySizeChange >= 0 }, meta: { units: "market", change: fmtChg(categorySizeChange) } }
+        ] : []),
         { title: "Spend", value: fmtCurrSalesOrSpend(spend), change: { text: fmtChg(spendChange), positive: spendChange >= 0 }, meta: { units: "spend", change: fmtChg(spendChange) } },
         { title: "TACoS", value: fmtPct(computedTacos), change: { text: fmtChg(tacosChange, true), positive: tacosChange <= 0 }, meta: { units: "Spend / Sales", change: fmtChg(tacosChange, true) } },
         { title: "ROAS", value: fmtX(roas), change: { text: fmtChg(roasChange), positive: roasChange >= 0 }, meta: { units: "return", change: fmtChg(roasChange) } },
@@ -1121,7 +1130,14 @@ const generateKpiColumns = ({
         { title: "Overall SOV", value: fmtPct(overallSov), change: { text: fmtChg(overallSovChange, true), positive: overallSovChange >= 0 }, meta: { units: "weighted", change: fmtChg(overallSovChange, true) } },
         { title: "Ad SOV", value: fmtPct(adSov), change: { text: fmtChg(adSovChange, true), positive: adSovChange >= 0 }, meta: { units: "sponsored", change: fmtChg(adSovChange, true) } },
         { title: "Organic SOV", value: fmtPct(organicSov), change: { text: fmtChg(organicSovChange, true), positive: organicSovChange >= 0 }, meta: { units: "organic", change: fmtChg(organicSovChange, true) } },
-        { title: "Market Share", value: fmtPct(marketShare), change: { text: fmtChg(marketShareChange, true), positive: marketShareChange >= 0 }, meta: { units: "Category", change: fmtChg(marketShareChange, true) } },
+        ...(isMaricoPlatformOverview ? [
+            { title: "Mkt Share on MRP", value: fmtPct(mktShareMrp), change: { text: fmtChg(mktShareMrpChange, true), positive: mktShareMrpChange >= 0 }, meta: { units: "Category", change: fmtChg(mktShareMrpChange, true) }, rawVal: mktShareMrp },
+            { title: "Mkt Share on ASP", value: fmtPct(mktShareAsp), change: { text: fmtChg(mktShareAspChange, true), positive: mktShareAspChange >= 0 }, meta: { units: "Category", change: fmtChg(mktShareAspChange, true) }, rawVal: mktShareAsp },
+            { title: "Cat Size on MRP", value: fmtCurr(catSizeMrp), change: { text: fmtChg(catSizeMrpChange), positive: catSizeMrpChange >= 0 }, meta: { units: "market", change: fmtChg(catSizeMrpChange) }, rawVal: catSizeMrp },
+            { title: "Cat Size on ASP", value: fmtCurr(catSizeAsp), change: { text: fmtChg(catSizeAspChange), positive: catSizeAspChange >= 0 }, meta: { units: "market", change: fmtChg(catSizeAspChange) }, rawVal: catSizeAsp }
+        ] : [
+            { title: "Market Share", value: fmtPct(marketShare), change: { text: fmtChg(marketShareChange, true), positive: marketShareChange >= 0 }, meta: { units: "Category", change: fmtChg(marketShareChange, true) } }
+        ]),
         { title: "Buy Box %", value: fmtPct(buyBoxPct), change: { text: fmtChg(buyBoxPctChange, true), positive: buyBoxPctChange >= 0 }, meta: { units: "Calculated", change: fmtChg(buyBoxPctChange, true) } },
         { title: "Delivery Time", value: fmtDays(deliveryTime), change: { text: fmtChg(deliveryTimeChange), positive: deliveryTimeChange <= 0 }, meta: { units: "Calculated", change: fmtChg(deliveryTimeChange) } },
         { title: "Promo-My", value: fmtPct(promoMyBrand), change: { text: fmtChg(promoMyBrandChange, true), positive: promoMyBrandChange >= 0 }, meta: { units: "Depth", change: fmtChg(promoMyBrandChange, true) } },
@@ -6593,6 +6609,7 @@ const getPlatformOverview = async (filters) => {
 
 
     const dbNameForOverview = getCurrentDbName();
+    const isMaricoOverview = isMaricoDb(dbNameForOverview);
     const isDrlDb = dbNameForOverview === 'drl';
     const buymorePlatforms = ['amazon', 'flipkart', 'jiomart', 'meesho', 'myntra', 'pharmeasy', 'shopify'];
 
@@ -6603,7 +6620,7 @@ const getPlatformOverview = async (filters) => {
     const validBrandResult = await queryClickHouse(`
             SELECT DISTINCT brand_name 
             FROM rca_sku_dim 
-            WHERE toString(comp_flag) = '0' AND brand_name IS NOT NULL`);
+            WHERE toString(comp_flag) = '0' AND brand_name IS NOT NULL AND trimBoth(brand_name) != ''`);
     const validBrandNames = validBrandResult.map(b => b.brand_name).filter(Boolean);
     // Handle brand being either a string or an array
     const brandsForNumerator = (brand && brand !== 'All')
@@ -7161,6 +7178,101 @@ const getPlatformOverview = async (filters) => {
     });
     console.log(`[getPlatformOverview] Bulk query complete for ${platformDefinitions.length} platforms`);
 
+    // Marico-specific row-wise Mkt Share & Cat Size (mrp * qty and sp * qty) from rb_ms_olap
+    const currMaricoShareMap = new Map();
+    const prevMaricoShareMap = new Map();
+    let allMaricoShare = { catSizeMrp: null, catSizeAsp: null, mktShareMrp: null, mktShareAsp: null };
+    let prevAllMaricoShare = { catSizeMrp: null, catSizeAsp: null, mktShareMrp: null, mktShareAsp: null };
+
+    if (isMaricoOverview) {
+        const msCols = await getTableColumns('rb_ms_olap');
+        const msQtyCol = columnExists(msCols, 'qty_sold')
+            ? resolveColumn(msCols, 'qty_sold')
+            : (columnExists(msCols, 'quantity_sold') ? resolveColumn(msCols, 'quantity_sold') : null);
+        const msMrpCol = columnExists(msCols, 'mrp') ? resolveColumn(msCols, 'mrp') : null;
+        const msSpCol = columnExists(msCols, 'selling_price')
+            ? resolveColumn(msCols, 'selling_price')
+            : (columnExists(msCols, 'price_sp') ? resolveColumn(msCols, 'price_sp') : null);
+
+        if (msQtyCol && msMrpCol && msSpCol) {
+            const buildMaricoMsConds = (start, end) => {
+                const conds = [`toDate(created_on) BETWEEN '${start.format('YYYY-MM-DD')}' AND '${end.format('YYYY-MM-DD')}'`];
+                if (locationArr && locationArr.length > 0) {
+                    const locCond = buildLocationQueryCond(locationArr, platformArr, 'location', 'platform');
+                    if (locCond) conds.push(locCond);
+                }
+                if (categoryArr && categoryArr.length > 0) {
+                    conds.push(`category IN (${categoryArr.map(c => `'${escapeStr(c)}'`).join(', ')})`);
+                }
+                const platformCond = buildPlatformChannelCond((platformArr && platformArr.length > 0) ? platformArr : 'All', channel, 'platform');
+                if (platformCond) conds.push(platformCond);
+                return conds.join(' AND ');
+            };
+
+            // Numerator uses selected brand(s) or all own brands (never restricts denominator)
+            const maricoNumeratorBrands = (brandArr && brandArr.length > 0 && !brandArr.includes('All'))
+                ? brandArr
+                : (validBrandNames.length > 0 ? validBrandNames : await getGlobalOurBrandsList());
+            const maricoMsBrandCond = (maricoNumeratorBrands && maricoNumeratorBrands.length > 0)
+                ? `lower(trimBoth(group_brand)) IN (${maricoNumeratorBrands.map(b => `'${escapeStr(String(b).trim().toLowerCase())}'`).join(', ')})`
+                : `flag = 1`;
+
+            const qtyExpr = `ifNull(toFloat64OrZero(toString(${msQtyCol})), 0)`;
+            const mrpExpr = `ifNull(toFloat64OrZero(toString(${msMrpCol})), 0)`;
+            const spExpr = `ifNull(toFloat64OrZero(toString(${msSpCol})), 0)`;
+
+            const buildMaricoShareQuery = (start, end) => `
+                SELECT
+                    platform,
+                    SUM(${mrpExpr} * ${qtyExpr}) AS cat_size_mrp,
+                    SUM(${spExpr} * ${qtyExpr}) AS cat_size_asp,
+                    SUM(if(${maricoMsBrandCond}, ${mrpExpr} * ${qtyExpr}, 0)) AS brand_sales_mrp,
+                    SUM(if(${maricoMsBrandCond}, ${spExpr} * ${qtyExpr}, 0)) AS brand_sales_asp
+                FROM rb_ms_olap
+                WHERE ${buildMaricoMsConds(start, end)}
+                GROUP BY platform
+            `;
+
+            const [currMaricoRows, prevMaricoRows] = await Promise.all([
+                queryClickHouse(buildMaricoShareQuery(startDate, endDate)),
+                queryClickHouse(buildMaricoShareQuery(momStart, momEnd))
+            ]);
+
+            const populateMaricoShare = (rows, targetMap) => {
+                let sumCatMrp = 0, sumCatAsp = 0, sumBrandMrp = 0, sumBrandAsp = 0;
+                (rows || []).forEach(r => {
+                    const key = String(r.platform || '').trim().toLowerCase();
+                    if (!key) return;
+                    const catMrp = parseFloat(r.cat_size_mrp || 0);
+                    const catAsp = parseFloat(r.cat_size_asp || 0);
+                    const brandMrp = parseFloat(r.brand_sales_mrp || 0);
+                    const brandAsp = parseFloat(r.brand_sales_asp || 0);
+                    sumCatMrp += catMrp;
+                    sumCatAsp += catAsp;
+                    sumBrandMrp += brandMrp;
+                    sumBrandAsp += brandAsp;
+                    targetMap.set(key, {
+                        catSizeMrp: catMrp > 0 ? catMrp : null,
+                        catSizeAsp: catAsp > 0 ? catAsp : null,
+                        mktShareMrp: catMrp > 0 ? (brandMrp / catMrp) * 100 : null,
+                        mktShareAsp: catAsp > 0 ? (brandAsp / catAsp) * 100 : null
+                    });
+                });
+                return {
+                    catSizeMrp: sumCatMrp > 0 ? sumCatMrp : null,
+                    catSizeAsp: sumCatAsp > 0 ? sumCatAsp : null,
+                    mktShareMrp: sumCatMrp > 0 ? (sumBrandMrp / sumCatMrp) * 100 : null,
+                    mktShareAsp: sumCatAsp > 0 ? (sumBrandAsp / sumCatAsp) * 100 : null
+                };
+            };
+
+            allMaricoShare = populateMaricoShare(currMaricoRows, currMaricoShareMap);
+            prevAllMaricoShare = populateMaricoShare(prevMaricoRows, prevMaricoShareMap);
+        } else {
+            console.warn(`[getPlatformOverview] rb_ms_olap missing required columns in ${dbNameForOverview}: qty=${msQtyCol}, mrp=${msMrpCol}, sp=${msSpCol}`);
+        }
+    }
+
     // Helper functions (moved to module level)
 
     const platformOverview = [];
@@ -7483,8 +7595,11 @@ const getPlatformOverview = async (filters) => {
             logo: "https://cdn-icons-png.flaticon.com/512/711/711284.png",
             columns: generateKpiColumns({
                 offtake: allOfftake, spOfftake: allSpOfftake, mrpOfftake: allMrpOfftake, availability: allAvailability, wtOsa: allWtOsa, listingPercent: allListingPct, sos: allSos, overallSov: allOverallSov, marketShare: allMarketShare, spend: allSpend, roas: allRoas, inorgSales: allInorgSales, conversion: allConversion, cpm: allCpm, cpc: allCpc, asp: allAsp, aov: (allOrders > 0 ? allAdSales / allOrders : 0), promoMyBrand: allPromoMyBrand, promoCompete: allPromoCompete, wtDiscount: allWtDiscount, categorySize: sumCatSize, adSov: allAdSov, organicSov: allOrganicSov, tacos: allTacos,
+                mktShareMrp: allMaricoShare.mktShareMrp, mktShareAsp: allMaricoShare.mktShareAsp, catSizeMrp: allMaricoShare.catSizeMrp, catSizeAsp: allMaricoShare.catSizeAsp,
                 prevOfftake: prevAllOfftake, prevSpOfftake: prevAllSpOfftake, prevMrpOfftake: prevAllMrpOfftake, prevAvailability: prevAllAvailability, prevWtOsa: prevAllWtOsa, prevListingPercent: prevAllListingPct, prevSos: prevAllSos, prevOverallSov: prevAllOverallSov, prevMarketShare: prevAllMarketShare, prevSpend: prevAllSpend, prevRoas: prevAllRoas, prevInorgSales: prevAllInorgSales, prevConversion: prevAllConversion, prevCpm: prevAllCpm, prevCpc: prevAllCpc, prevAsp: prevAllAsp, prevAov: (prevAllOrders > 0 ? prevAllAdSales / prevAllOrders : 0), prevPromoMyBrand: prevAllPromoMyBrand, prevPromoCompete: prevAllPromoCompete, prevWtDiscount: prevAllWtDiscount, prevCategorySize: prevSumCatSize, prevAdSov: prevAllAdSov, prevOrganicSov: prevAllOrganicSov, prevTacos: prevAllTacos,
-                offtakeUnits: allOfftakeUnits, inorgUnits: allInorgUnits, prevOfftakeUnits: prevAllOfftakeUnits, prevInorgUnits: prevAllInorgUnits
+                prevMktShareMrp: prevAllMaricoShare.mktShareMrp, prevMktShareAsp: prevAllMaricoShare.mktShareAsp, prevCatSizeMrp: prevAllMaricoShare.catSizeMrp, prevCatSizeAsp: prevAllMaricoShare.catSizeAsp,
+                offtakeUnits: allOfftakeUnits, inorgUnits: allInorgUnits, prevOfftakeUnits: prevAllOfftakeUnits, prevInorgUnits: prevAllInorgUnits,
+                isMaricoPlatformOverview: isMaricoOverview
             })
         });
 
@@ -7664,6 +7779,8 @@ const getPlatformOverview = async (filters) => {
 
         const currCatSizeAbsolute = fuzzyGet(currCatSizeByPlatformMap, p.label) || null;
         const prevCatSizeAbsolute = fuzzyGet(prevCatSizeByPlatformMap, p.label) || null;
+        const currMaricoPlat = isMaricoOverview ? (currMaricoShareMap.get(p.label.toLowerCase()) || {}) : {};
+        const prevMaricoPlat = isMaricoOverview ? (prevMaricoShareMap.get(p.label.toLowerCase()) || {}) : {};
 
         platformOverview.push({
             key: p.key,
@@ -7672,8 +7789,11 @@ const getPlatformOverview = async (filters) => {
             logo: p.logo,
             columns: generateKpiColumns({
                 offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend: totalSpend, roas, inorgSales, conversion, cpm, cpc, asp, aov: (totalOrders > 0 ? totalAdSales / totalOrders : 0), promoMyBrand, promoCompete, wtDiscount, categorySize: currCatSizeAbsolute, adSov, organicSov, tacos,
+                mktShareMrp: currMaricoPlat.mktShareMrp ?? null, mktShareAsp: currMaricoPlat.mktShareAsp ?? null, catSizeMrp: currMaricoPlat.catSizeMrp ?? null, catSizeAsp: currMaricoPlat.catSizeAsp ?? null,
                 prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevCatSizeAbsolute, prevAdSov, prevOrganicSov, prevTacos,
-                offtakeUnits, inorgUnits, prevOfftakeUnits, prevInorgUnits
+                prevMktShareMrp: prevMaricoPlat.mktShareMrp ?? null, prevMktShareAsp: prevMaricoPlat.mktShareAsp ?? null, prevCatSizeMrp: prevMaricoPlat.catSizeMrp ?? null, prevCatSizeAsp: prevMaricoPlat.catSizeAsp ?? null,
+                offtakeUnits, inorgUnits, prevOfftakeUnits, prevInorgUnits,
+                isMaricoPlatformOverview: isMaricoOverview
             })
         });
     }
