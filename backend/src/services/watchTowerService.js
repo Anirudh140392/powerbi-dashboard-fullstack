@@ -9286,6 +9286,32 @@ const getBrandsOverview = async (filters) => {
     const prevAdSovMap = buildSosNumMap(prevAdSovData);
     const currOrgSovMap = buildSosNumMap(currOrgSovData);
     const prevOrgSovMap = buildSosNumMap(prevOrgSovData);
+    const currSovMap = buildSosNumMap(currSovNumData);
+    const prevSovMap = buildSosNumMap(prevSovNumData);
+
+    // Build Market Share maps (Brand MS = Brand Sales / Total Cat Sales)
+    const currCatTotalSales = parseFloat(currCatSizeTotal[0]?.cat_size || 0);
+    const prevCatTotalSales = parseFloat(prevCatSizeTotal[0]?.cat_size || 0);
+
+    const currMsMap = new Map(currMsDenom.map(r => [
+        String(r.brand || '').toLowerCase(),
+        currCatTotalSales > 0 ? (parseFloat(r.total_sales || 0) / currCatTotalSales) * 100 : null
+    ]));
+    const prevMsMap = new Map(prevMsDenom.map(r => [
+        String(r.brand || '').toLowerCase(),
+        prevCatTotalSales > 0 ? (parseFloat(r.total_sales || 0) / prevCatTotalSales) * 100 : null
+    ]));
+
+    const brandsOverview = brands.map(brandName => {
+        const brandKey = brandName.toLowerCase();
+        let currRaw = currBrandMap.get(brandKey) || {};
+        let prevRaw = prevBrandMap.get(brandKey) || {};
+        let currPmRaw = currPmBrandMap.get(brandKey) || {};
+        let prevPmRaw = prevPmBrandMap.get(brandKey) || {};
+
+        const hasPdp = currBrandMap.has(brandKey);
+        const hasPm = currPmBrandMap.has(brandKey);
+        const hasMsCheck = currMsMap.has(brandKey);
     const hasSosCheck = currSosMap.has(brandKey) || currAdSovMap.has(brandKey) || currOrgSovMap.has(brandKey);
 
     const prevHasPdp = prevBrandMap.has(brandKey);
