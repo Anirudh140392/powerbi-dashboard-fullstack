@@ -2907,12 +2907,24 @@ export default function TrendsCompetitionDrawer({
       return true;
     });
 
+    const PER_KPI_AVAILABILITY_KEY = {
+      Offtake: 'Offtake', Offtakes: 'Offtake', offtake: 'Offtake',
+      QuantitySold: 'QuantitySold', Quantity_Sold: 'QuantitySold', quantitySold: 'QuantitySold', Quantity: 'QuantitySold', QtySold: 'QuantitySold',
+      Availability: 'Availability', Osa: 'Availability', osa: 'Availability',
+      Discount: 'Discount', discount: 'Discount', 'Promo-My': 'Discount', PromoMyBrand: 'Discount',
+      Assortment: 'Assortment', Listing: 'Assortment',
+    };
+
     const mapped = filtered.map((m) => {
       let sourceGroup = KPI_SOURCE_MAP[m.id];
       if (dynamicKey !== "pricing" && (m.id === "Discount" || m.id === "discount")) {
         sourceGroup = "pdp";
       }
-      const isMetricNA = kpiAvailability && sourceGroup ? !kpiAvailability[sourceGroup] : false;
+      const perKpiKey = dynamicKey !== "pricing" ? PER_KPI_AVAILABILITY_KEY[m.id] : undefined;
+      const availVal = perKpiKey && kpiAvailability && kpiAvailability[perKpiKey] !== undefined
+        ? kpiAvailability[perKpiKey]
+        : (kpiAvailability && sourceGroup ? kpiAvailability[sourceGroup] : undefined);
+      const isMetricNA = availVal !== undefined ? !availVal : false;
       return { ...m, isMetricNA };
     });
 
@@ -4218,15 +4230,6 @@ export default function TrendsCompetitionDrawer({
                                 <Box
                                   key={`${rowSkuName}___${rowWebPid || ''}___${rowSapCode || ''}`}
                                   onClick={() => {
-                                    if (drawerFilters.SKU === 'All') {
-                                      // When 'All' is active and user clicks a particular row, select ONLY this row
-                                      setDrawerFilters(prev => ({
-                                        ...prev,
-                                        SKU: rowSkuName,
-                                        SKUWebPid: rowWebPid || 'All'
-                                      }));
-                                      return;
-                                    }
                                     const currentSelected = getSelectedRows();
                                     const rowKey = rowWebPid || rowSkuName;
                                     const exists = currentSelected.some(s => (s.webPid || s.skuName) === rowKey);

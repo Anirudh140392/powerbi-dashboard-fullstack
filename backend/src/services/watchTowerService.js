@@ -9718,6 +9718,7 @@ const getKpiTrends = async (filters) => {
             SUM(${drlResellerInfo.pdpOfftakeCond ? `CASE WHEN ${drlResellerInfo.pdpOfftakeCond} THEN ${src.f.sales} ELSE 0 END` : src.f.sales}) as total_sales,
             SUM(CASE WHEN toString(${src.f.compFlag}) = '0' ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ifNull(toFloat64OrZero(toString(${src.f.qty})), 0) ELSE 0 END) as total_qty,
             countIf(${src.isAgg ? 'total_sales > 0' : `Sales IS NOT NULL AND toString(Sales) != '' AND toString(Sales) != 'null' ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''}`}) as valid_sales_count,
+            countIf(${src.isAgg ? 'total_qty > 0' : `${src.f.qty} IS NOT NULL AND toString(${src.f.qty}) != '' AND toString(${src.f.qty}) != 'null' ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''}`}) as valid_qty_count,
             SUM(${src.f.adSales}) as total_Ad_sales,
             SUM(${src.f.spend}) as total_ad_spend,
             SUM(${src.f.orders}) as total_ad_orders,
@@ -9882,12 +9883,16 @@ const getKpiTrends = async (filters) => {
                     if (buySales > 0 || buyQty > 0) {
                         row.valid_sales_count = (parseInt(row.valid_sales_count || 0, 10)) + 1;
                     }
+                    if (buyQty > 0) {
+                        row.valid_qty_count = (parseInt(row.valid_qty_count || 0, 10)) + 1;
+                    }
                 } else {
                     const newRow = {
                         date_group: groupKey,
                         total_sales: buySales,
                         total_qty: buyQty,
                         valid_sales_count: buySales > 0 ? 1 : 0,
+                        valid_qty_count: buyQty > 0 ? 1 : 0,
                         total_Ad_sales: 0,
                         total_ad_spend: 0,
                         total_ad_orders: 0,
@@ -10067,11 +10072,11 @@ const getKpiTrends = async (filters) => {
     // Evaluate if each individual KPI has at least one valid data point across the entire selected date range.
     // If a specific KPI is completely missing (null/0) for all dates, it will be marked as unavailable
     // and return null (showing "N/A" on the UI) for all data points.
-    const hasOfftakesData = kpiResults.some(r => parseFloat(r.total_sales || 0) > 0);
-    const hasQuantitySoldData = kpiResults.some(r => parseFloat(r.total_qty || 0) > 0);
+    const hasOfftakesData = kpiResults.some(r => parseInt(r.valid_sales_count || 0, 10) > 0 || parseFloat(r.total_sales || 0) > 0);
+    const hasQuantitySoldData = kpiResults.some(r => parseInt(r.valid_qty_count || 0, 10) > 0 || parseFloat(r.total_qty || 0) > 0);
     const hasAvailabilityData = kpiResults.some(r => r.total_availability !== null && r.total_availability !== undefined);
     const hasAssortmentData = kpiResults.some(r => parseInt(r.assortment_count || 0, 10) > 0);
-    const hasDiscountData = kpiResults.some(r => parseFloat(r.avg_discount || 0) > 0);
+    const hasDiscountData = kpiResults.some(r => r.avg_discount !== null && r.avg_discount !== undefined);
     const hasPricingData = kpiResults.some(r => parseFloat(r.avg_selling_price || 0) > 0);
 
     // When SKU is selected, detect availability from PDP data; otherwise from PM data
@@ -10117,6 +10122,11 @@ const getKpiTrends = async (filters) => {
     const kpiAvailability = {
         // PDP table KPIs: Offtakes, Availability/OSA, Discount/Promo-My, Assortment, Listing
         pdp: hasPdpData,
+        Offtake: hasOfftakesData,
+        QuantitySold: hasQuantitySoldData,
+        Availability: hasAvailabilityData,
+        Discount: hasDiscountData,
+        Assortment: hasAssortmentData,
         // PM table KPIs: InorganicSales, Conversion, ROAS, BMI/Sales, Spend, CPM, CPC
         pm: hasPmData,
         // KW table KPIs: ShareOfSearch (SOS)
@@ -10214,7 +10224,8 @@ const getKpiTrends = async (filters) => {
 
         // 6. Offtakes (Total Sales) - Return raw value for frontend formatting
         const offtakes = totalSales;
-        const quantitySold = (hasPdpBucketData && row.total_qty !== null && row.total_qty !== undefined) ? parseFloat(row.total_qty) : null;
+        const hasValidQty = (row.valid_qty_count !== undefined ? parseInt(row.valid_qty_count, 10) > 0 : (row.total_qty !== null && row.total_qty !== undefined)) || (parseFloat(row.total_qty || 0) > 0);
+        const quantitySold = (hasPdpBucketData && hasValidQty && row.total_qty !== null && row.total_qty !== undefined) ? parseFloat(row.total_qty) : null;
 
         // 7. Spend (Ad Spend) - Return raw value for frontend formatting
         const spend = effectiveAdSpend;
