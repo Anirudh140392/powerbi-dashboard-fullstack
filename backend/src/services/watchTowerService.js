@@ -494,7 +494,7 @@ const extractChannel = (filters) => {
     if (!rawChannel) return null;
     const channelArr = normalizeFilterArray(rawChannel);
     return channelArr && channelArr.length > 0 ? (channelArr.length === 1 ? channelArr[0] : channelArr) : null;
-};const normalizePlatKey = (str) => {
+}; const normalizePlatKey = (str) => {
     if (!str) return '';
     return String(str).toLowerCase().trim().replace(/[_-\s]+/g, ' ');
 };
@@ -544,7 +544,7 @@ const buildPlatformChannelCond = (platform, channel, columnName = 'Platform', fo
 
     if (platform && platform !== 'All') {
         const platforms = Array.isArray(platform) ? platform : (typeof platform === 'string' && platform.includes(',') ? platform.split(',') : [platform]);
-        
+
         const buildSinglePlatformCond = (pStr) => {
             const pLower = pStr.trim().toLowerCase();
             const pEsc = escapeStr(pLower);
@@ -9286,151 +9286,151 @@ const getBrandsOverview = async (filters) => {
     const prevAdSovMap = buildSosNumMap(prevAdSovData);
     const currOrgSovMap = buildSosNumMap(currOrgSovData);
     const prevOrgSovMap = buildSosNumMap(prevOrgSovData);
-        const hasSosCheck = currSosMap.has(brandKey) || currAdSovMap.has(brandKey) || currOrgSovMap.has(brandKey);
+    const hasSosCheck = currSosMap.has(brandKey) || currAdSovMap.has(brandKey) || currOrgSovMap.has(brandKey);
 
-        const prevHasPdp = prevBrandMap.has(brandKey);
-        const prevHasPm = prevPmBrandMap.has(brandKey);
-        const prevHasMsCheck = prevMsMap.has(brandKey);
-        const prevHasSosCheck = prevSosMap.has(brandKey) || prevAdSovMap.has(brandKey) || prevOrgSovMap.has(brandKey);
+    const prevHasPdp = prevBrandMap.has(brandKey);
+    const prevHasPm = prevPmBrandMap.has(brandKey);
+    const prevHasMsCheck = prevMsMap.has(brandKey);
+    const prevHasSosCheck = prevSosMap.has(brandKey) || prevAdSovMap.has(brandKey) || prevOrgSovMap.has(brandKey);
 
-        // Scale Mars metrics
-        const curr = scaleMarsMetrics(currRaw, brandName);
-        const prev = scaleMarsMetrics(prevRaw, brandName);
+    // Scale Mars metrics
+    const curr = scaleMarsMetrics(currRaw, brandName);
+    const prev = scaleMarsMetrics(prevRaw, brandName);
 
-        const offtake = hasPdp ? parseFloat(curr.total_sales || 0) : null;
-        const offtakeUnits = hasPdp ? parseFloat(curr.total_qty || 0) : null;
-        const spOfftake = hasPdp ? parseFloat(curr.total_sp_offtake || 0) : null;
-        const mrpOfftake = hasPdp ? parseFloat(curr.total_mrp_offtake || 0) : null;
-        const spend = hasPm ? parseFloat(currPmRaw.total_spend || 0) : null;
-        const adSales = hasPm ? parseFloat(currPmRaw.total_Ad_sales || 0) : null;
-        const orders = hasPm ? parseFloat(currPmRaw.total_orders || 0) : null;
-        const clicks = hasPm ? parseFloat(currPmRaw.total_clicks || 0) : null;
-        const impressions = hasPm ? parseFloat(currPmRaw.total_impressions || 0) : null;
-        const availability = hasPdp ? (curr.total_deno > 0 ? (curr.total_neno / curr.total_deno) * 100 : null) : null;
-        const listingPercent = hasPdp ? parseFloat(curr.avg_listing_percent || 0) : null;
-        const wtOsa = (availability !== null && listingPercent !== null) ? (availability * listingPercent) / 100 : null;
-        // Buy Box %: ((SUM(buy_box_neno_osa)*1.0) / SUM(deno_osa)) * 100
-        const buyBoxPct = hasPdp ? (parseFloat(curr.total_deno || 0) > 0 ? (parseFloat(curr.total_buy_box_neno || 0) * 1.0 / parseFloat(curr.total_deno)) * 100 : null) : null;
-        const deliveryTime = hasPdp ? (parseFloat(curr.avg_delivery_days || null)) : null;
-        const boConvOpts = { platform: boPlatform, table: pmSrc.table };
-        const boUseImpConv = shouldUseImpressionsConversion(boConvOpts);
-        const roas = hasPm ? (spend > 0 ? adSales / spend : null) : null;
-        const conversionDenom = boUseImpConv ? impressions : clicks;
-        const conversion = hasPm ? (conversionDenom > 0 ? calculateConversion(orders, impressions, clicks, boConvOpts) : null) : null;
-        const cpm = hasPm ? (impressions > 0 ? (spend / impressions) * 1000 : null) : null;
-        const cpc = hasPm ? (clicks > 0 ? spend / clicks : null) : null;
-        const asp = hasPdp ? parseFloat(curr.avg_asp || 0) : null;
-        const aov = (hasPm && orders > 0) ? adSales / orders : null;
+    const offtake = hasPdp ? parseFloat(curr.total_sales || 0) : null;
+    const offtakeUnits = hasPdp ? parseFloat(curr.total_qty || 0) : null;
+    const spOfftake = hasPdp ? parseFloat(curr.total_sp_offtake || 0) : null;
+    const mrpOfftake = hasPdp ? parseFloat(curr.total_mrp_offtake || 0) : null;
+    const spend = hasPm ? parseFloat(currPmRaw.total_spend || 0) : null;
+    const adSales = hasPm ? parseFloat(currPmRaw.total_Ad_sales || 0) : null;
+    const orders = hasPm ? parseFloat(currPmRaw.total_orders || 0) : null;
+    const clicks = hasPm ? parseFloat(currPmRaw.total_clicks || 0) : null;
+    const impressions = hasPm ? parseFloat(currPmRaw.total_impressions || 0) : null;
+    const availability = hasPdp ? (curr.total_deno > 0 ? (curr.total_neno / curr.total_deno) * 100 : null) : null;
+    const listingPercent = hasPdp ? parseFloat(curr.avg_listing_percent || 0) : null;
+    const wtOsa = (availability !== null && listingPercent !== null) ? (availability * listingPercent) / 100 : null;
+    // Buy Box %: ((SUM(buy_box_neno_osa)*1.0) / SUM(deno_osa)) * 100
+    const buyBoxPct = hasPdp ? (parseFloat(curr.total_deno || 0) > 0 ? (parseFloat(curr.total_buy_box_neno || 0) * 1.0 / parseFloat(curr.total_deno)) * 100 : null) : null;
+    const deliveryTime = hasPdp ? (parseFloat(curr.avg_delivery_days || null)) : null;
+    const boConvOpts = { platform: boPlatform, table: pmSrc.table };
+    const boUseImpConv = shouldUseImpressionsConversion(boConvOpts);
+    const roas = hasPm ? (spend > 0 ? adSales / spend : null) : null;
+    const conversionDenom = boUseImpConv ? impressions : clicks;
+    const conversion = hasPm ? (conversionDenom > 0 ? calculateConversion(orders, impressions, clicks, boConvOpts) : null) : null;
+    const cpm = hasPm ? (impressions > 0 ? (spend / impressions) * 1000 : null) : null;
+    const cpc = hasPm ? (clicks > 0 ? spend / clicks : null) : null;
+    const asp = hasPdp ? parseFloat(curr.avg_asp || 0) : null;
+    const aov = (hasPm && orders > 0) ? adSales / orders : null;
 
-        const promoMyBrand = hasPdp ? (parseFloat(curr.my_mrp_val || 0) > 0
-            ? ((parseFloat(curr.my_mrp_val) - parseFloat(curr.my_actual_sales)) / parseFloat(curr.my_mrp_val)) * 100
-            : null) : null;
-        const promoCompete = hasPdp ? (parseFloat(curr.comp_mrp_val || 0) > 0
-            ? ((parseFloat(curr.comp_mrp_val) - parseFloat(curr.comp_actual_sales)) / parseFloat(curr.comp_mrp_val)) * 100
-            : null) : null;
-        const wtDiscount = hasPdp ? parseFloat(curr.my_wt_discount || 0) : null;
+    const promoMyBrand = hasPdp ? (parseFloat(curr.my_mrp_val || 0) > 0
+        ? ((parseFloat(curr.my_mrp_val) - parseFloat(curr.my_actual_sales)) / parseFloat(curr.my_mrp_val)) * 100
+        : null) : null;
+    const promoCompete = hasPdp ? (parseFloat(curr.comp_mrp_val || 0) > 0
+        ? ((parseFloat(curr.comp_mrp_val) - parseFloat(curr.comp_actual_sales)) / parseFloat(curr.comp_mrp_val)) * 100
+        : null) : null;
+    const wtDiscount = hasPdp ? parseFloat(curr.my_wt_discount || 0) : null;
 
-        const sosNum = currSosMap.get(brandKey) || 0;
-        const sos = hasSosCheck ? (currTotalOverall > 0 ? (sosNum / currTotalOverall) * 100 : null) : null;
+    const sosNum = currSosMap.get(brandKey) || 0;
+    const sos = hasSosCheck ? (currTotalOverall > 0 ? (sosNum / currTotalOverall) * 100 : null) : null;
 
-        const marketShare = (hasMsCheck && !hasTier23) ? (currMsMap.get(brandKey) || null) : null;
+    const marketShare = (hasMsCheck && !hasTier23) ? (currMsMap.get(brandKey) || null) : null;
 
-        // Previous
-        const prevOfftake = prevHasPdp ? parseFloat(prev.total_sales || 0) : null;
-        const prevOfftakeUnits = prevHasPdp ? parseFloat(prev.total_qty || 0) : null;
-        const prevSpOfftake = prevHasPdp ? parseFloat(prev.total_sp_offtake || 0) : null;
-        const prevMrpOfftake = prevHasPdp ? parseFloat(prev.total_mrp_offtake || 0) : null;
-        const prevSpend = prevHasPm ? parseFloat(prevPmRaw.total_spend || 0) : null;
-        const prevAdSales = prevHasPm ? parseFloat(prevPmRaw.total_Ad_sales || 0) : null;
-        const prevOrders = prevHasPm ? parseFloat(prevPmRaw.total_orders || 0) : null;
-        const prevClicks = prevHasPm ? parseFloat(prevPmRaw.total_clicks || 0) : null;
-        const prevImpressions = prevHasPm ? parseFloat(prevPmRaw.total_impressions || 0) : null;
+    // Previous
+    const prevOfftake = prevHasPdp ? parseFloat(prev.total_sales || 0) : null;
+    const prevOfftakeUnits = prevHasPdp ? parseFloat(prev.total_qty || 0) : null;
+    const prevSpOfftake = prevHasPdp ? parseFloat(prev.total_sp_offtake || 0) : null;
+    const prevMrpOfftake = prevHasPdp ? parseFloat(prev.total_mrp_offtake || 0) : null;
+    const prevSpend = prevHasPm ? parseFloat(prevPmRaw.total_spend || 0) : null;
+    const prevAdSales = prevHasPm ? parseFloat(prevPmRaw.total_Ad_sales || 0) : null;
+    const prevOrders = prevHasPm ? parseFloat(prevPmRaw.total_orders || 0) : null;
+    const prevClicks = prevHasPm ? parseFloat(prevPmRaw.total_clicks || 0) : null;
+    const prevImpressions = prevHasPm ? parseFloat(prevPmRaw.total_impressions || 0) : null;
 
-        const prevAvailability = prevHasPdp ? (prev.total_deno > 0 ? (prev.total_neno / prev.total_deno) * 100 : null) : null;
-        const prevListingPercent = prevHasPdp ? parseFloat(prev.avg_listing_percent || 0) : null;
-        const prevWtOsa = (prevAvailability !== null && prevListingPercent !== null) ? (prevAvailability * prevListingPercent) / 100 : null;
-        const prevBuyBoxPct = prevHasPdp ? (parseFloat(prev.total_deno || 0) > 0 ? (parseFloat(prev.total_buy_box_neno || 0) * 1.0 / parseFloat(prev.total_deno)) * 100 : null) : null;
-        const prevDeliveryTime = prevHasPdp ? (parseFloat(prev.avg_delivery_days || null)) : null;
-        const prevRoas = prevHasPm ? (prevSpend > 0 ? prevAdSales / prevSpend : null) : null;
-        const prevConversionDenom = boUseImpConv ? prevImpressions : prevClicks;
-        const prevConversion = prevHasPm ? (prevConversionDenom > 0 ? calculateConversion(prevOrders, prevImpressions, prevClicks, boConvOpts) : null) : null;
-        const prevCpm = prevHasPm ? (prevImpressions > 0 ? (prevSpend / prevImpressions) * 1000 : null) : null;
-        const prevCpc = prevHasPm ? (prevClicks > 0 ? prevSpend / prevClicks : null) : null;
-        const prevAsp = prevHasPdp ? parseFloat(prev.avg_asp || 0) : null;
-        const prevAov = (prevHasPm && prevOrders > 0) ? prevAdSales / prevOrders : null;
+    const prevAvailability = prevHasPdp ? (prev.total_deno > 0 ? (prev.total_neno / prev.total_deno) * 100 : null) : null;
+    const prevListingPercent = prevHasPdp ? parseFloat(prev.avg_listing_percent || 0) : null;
+    const prevWtOsa = (prevAvailability !== null && prevListingPercent !== null) ? (prevAvailability * prevListingPercent) / 100 : null;
+    const prevBuyBoxPct = prevHasPdp ? (parseFloat(prev.total_deno || 0) > 0 ? (parseFloat(prev.total_buy_box_neno || 0) * 1.0 / parseFloat(prev.total_deno)) * 100 : null) : null;
+    const prevDeliveryTime = prevHasPdp ? (parseFloat(prev.avg_delivery_days || null)) : null;
+    const prevRoas = prevHasPm ? (prevSpend > 0 ? prevAdSales / prevSpend : null) : null;
+    const prevConversionDenom = boUseImpConv ? prevImpressions : prevClicks;
+    const prevConversion = prevHasPm ? (prevConversionDenom > 0 ? calculateConversion(prevOrders, prevImpressions, prevClicks, boConvOpts) : null) : null;
+    const prevCpm = prevHasPm ? (prevImpressions > 0 ? (prevSpend / prevImpressions) * 1000 : null) : null;
+    const prevCpc = prevHasPm ? (prevClicks > 0 ? prevSpend / prevClicks : null) : null;
+    const prevAsp = prevHasPdp ? parseFloat(prev.avg_asp || 0) : null;
+    const prevAov = (prevHasPm && prevOrders > 0) ? prevAdSales / prevOrders : null;
 
-        const prevPromoMyBrand = prevHasPdp ? (parseFloat(prev.my_mrp_val || 0) > 0
-            ? ((parseFloat(prev.my_mrp_val) - parseFloat(prev.my_actual_sales)) / parseFloat(prev.my_mrp_val)) * 100
-            : null) : null;
-        const prevPromoCompete = prevHasPdp ? (parseFloat(prev.comp_mrp_val || 0) > 0
-            ? ((parseFloat(prev.comp_mrp_val) - parseFloat(prev.comp_actual_sales)) / parseFloat(prev.comp_mrp_val)) * 100
-            : null) : null;
-        const prevWtDiscount = prevHasPdp ? parseFloat(prev.my_wt_discount || 0) : null;
+    const prevPromoMyBrand = prevHasPdp ? (parseFloat(prev.my_mrp_val || 0) > 0
+        ? ((parseFloat(prev.my_mrp_val) - parseFloat(prev.my_actual_sales)) / parseFloat(prev.my_mrp_val)) * 100
+        : null) : null;
+    const prevPromoCompete = prevHasPdp ? (parseFloat(prev.comp_mrp_val || 0) > 0
+        ? ((parseFloat(prev.comp_mrp_val) - parseFloat(prev.comp_actual_sales)) / parseFloat(prev.comp_mrp_val)) * 100
+        : null) : null;
+    const prevWtDiscount = prevHasPdp ? parseFloat(prev.my_wt_discount || 0) : null;
 
-        const prevSosNum = prevSosMap.get(brandKey) || 0;
-        const prevSos = prevHasSosCheck ? (prevTotalOverall > 0 ? (prevSosNum / prevTotalOverall) * 100 : null) : null;
-        const prevMarketShare = (prevHasMsCheck && !hasTier23) ? (prevMsMap.get(brandKey) || null) : null;
+    const prevSosNum = prevSosMap.get(brandKey) || 0;
+    const prevSos = prevHasSosCheck ? (prevTotalOverall > 0 ? (prevSosNum / prevTotalOverall) * 100 : null) : null;
+    const prevMarketShare = (prevHasMsCheck && !hasTier23) ? (prevMsMap.get(brandKey) || null) : null;
 
-        // Ad SOV (spons)
-        const adSovNum = currAdSovMap.get(brandKey) || 0;
-        const adSov = hasSosCheck ? (currTotalSpons > 0 ? (adSovNum / currTotalSpons) * 100 : null) : null;
-        const prevAdSovNum = prevAdSovMap.get(brandKey) || 0;
-        const prevAdSov = prevHasSosCheck ? (prevTotalSpons > 0 ? (prevAdSovNum / prevTotalSpons) * 100 : null) : null;
+    // Ad SOV (spons)
+    const adSovNum = currAdSovMap.get(brandKey) || 0;
+    const adSov = hasSosCheck ? (currTotalSpons > 0 ? (adSovNum / currTotalSpons) * 100 : null) : null;
+    const prevAdSovNum = prevAdSovMap.get(brandKey) || 0;
+    const prevAdSov = prevHasSosCheck ? (prevTotalSpons > 0 ? (prevAdSovNum / prevTotalSpons) * 100 : null) : null;
 
-        // Organic SOV (organic)
-        const orgSovNum = currOrgSovMap.get(brandKey) || 0;
-        const organicSov = hasSosCheck ? (currTotalOrganic > 0 ? (orgSovNum / currTotalOrganic) * 100 : null) : null;
-        const prevOrgSovNum = prevOrgSovMap.get(brandKey) || 0;
-        const prevOrganicSov = prevHasSosCheck ? (prevTotalOrganic > 0 ? (prevOrgSovNum / prevTotalOrganic) * 100 : null) : null;
+    // Organic SOV (organic)
+    const orgSovNum = currOrgSovMap.get(brandKey) || 0;
+    const organicSov = hasSosCheck ? (currTotalOrganic > 0 ? (orgSovNum / currTotalOrganic) * 100 : null) : null;
+    const prevOrgSovNum = prevOrgSovMap.get(brandKey) || 0;
+    const prevOrganicSov = prevHasSosCheck ? (prevTotalOrganic > 0 ? (prevOrgSovNum / prevTotalOrganic) * 100 : null) : null;
 
-        // Overall SOV (weighted_impressions)
-        const sovNum = currSovMap.get(brandKey) || 0;
-        const overallSov = (hasWeightedImp && (hasSosCheck || currTotalSov > 0)) ? (currTotalSov > 0 ? (sovNum / currTotalSov) * 100 : null) : null;
-        const prevSovNum = prevSovMap.get(brandKey) || 0;
-        const prevOverallSov = (hasWeightedImp && (prevHasSosCheck || prevTotalSov > 0)) ? (prevTotalSov > 0 ? (prevSovNum / prevTotalSov) * 100 : null) : null;
+    // Overall SOV (weighted_impressions)
+    const sovNum = currSovMap.get(brandKey) || 0;
+    const overallSov = (hasWeightedImp && (hasSosCheck || currTotalSov > 0)) ? (currTotalSov > 0 ? (sovNum / currTotalSov) * 100 : null) : null;
+    const prevSovNum = prevSovMap.get(brandKey) || 0;
+    const prevOverallSov = (hasWeightedImp && (prevHasSosCheck || prevTotalSov > 0)) ? (prevTotalSov > 0 ? (prevSovNum / prevTotalSov) * 100 : null) : null;
 
-        return {
-            key: brandKey.replace(/\s+/g, '_'),
-            label: brandName,
-            type: "Brand",
-            logo: brandImageMap.get(brandKey) || null,
-            columns: generateKpiColumns({
-                offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? currBrandCatSize : null, adSov, organicSov, buyBoxPct, deliveryTime,
-                prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? prevBrandCatSize : null, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
-                offtakeUnits: offtakeUnits, inorgUnits: orders, prevOfftakeUnits: prevOfftakeUnits, prevInorgUnits: prevOrders
-            })
-        };
-    });
+    return {
+        key: brandKey.replace(/\s+/g, '_'),
+        label: brandName,
+        type: "Brand",
+        logo: brandImageMap.get(brandKey) || null,
+        columns: generateKpiColumns({
+            offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend, roas, inorgSales: adSales, conversion, cpm, cpc, asp, aov, promoMyBrand, promoCompete, wtDiscount, categorySize: hasMsCheck ? currBrandCatSize : null, adSov, organicSov, buyBoxPct, deliveryTime,
+            prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales: prevAdSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevHasMsCheck ? prevBrandCatSize : null, prevAdSov, prevOrganicSov, prevBuyBoxPct, prevDeliveryTime,
+            offtakeUnits: offtakeUnits, inorgUnits: orders, prevOfftakeUnits: prevOfftakeUnits, prevInorgUnits: prevOrders
+        })
+    };
+});
 
-    // Sort brands: those with values (offtake > 0) first, then by offtake descending
-    // Brands with all zeros go to the end
-    const sortedBrandsOverview = brandsOverview.sort((a, b) => {
-        // Get offtake value from columns (first column is Offtakes)
-        const getOfftakeValue = (brand) => {
-            const offtakeCol = brand.columns.find(c => c.title === 'Offtakes');
-            if (!offtakeCol) return 0;
-            // Parse the formatted currency value back to number
-            const valStr = offtakeCol.value.replace(/[₹,]/g, '').trim();
-            if (valStr.includes('Cr')) return parseFloat(valStr) * 10000000;
-            if (valStr.includes('lac')) return parseFloat(valStr) * 100000;
-            if (valStr.includes('L')) return parseFloat(valStr) * 100000;
-            if (valStr.includes('K')) return parseFloat(valStr) * 1000;
-            return parseFloat(valStr) || 0;
-        };
+// Sort brands: those with values (offtake > 0) first, then by offtake descending
+// Brands with all zeros go to the end
+const sortedBrandsOverview = brandsOverview.sort((a, b) => {
+    // Get offtake value from columns (first column is Offtakes)
+    const getOfftakeValue = (brand) => {
+        const offtakeCol = brand.columns.find(c => c.title === 'Offtakes');
+        if (!offtakeCol) return 0;
+        // Parse the formatted currency value back to number
+        const valStr = offtakeCol.value.replace(/[₹,]/g, '').trim();
+        if (valStr.includes('Cr')) return parseFloat(valStr) * 10000000;
+        if (valStr.includes('lac')) return parseFloat(valStr) * 100000;
+        if (valStr.includes('L')) return parseFloat(valStr) * 100000;
+        if (valStr.includes('K')) return parseFloat(valStr) * 1000;
+        return parseFloat(valStr) || 0;
+    };
 
-        const aVal = getOfftakeValue(a);
-        const bVal = getOfftakeValue(b);
+    const aVal = getOfftakeValue(a);
+    const bVal = getOfftakeValue(b);
 
-        // Brands with values > 0 come first
-        if (aVal > 0 && bVal === 0) return -1;
-        if (aVal === 0 && bVal > 0) return 1;
+    // Brands with values > 0 come first
+    if (aVal > 0 && bVal === 0) return -1;
+    if (aVal === 0 && bVal > 0) return 1;
 
-        // Among brands with values, sort by offtake descending
-        return bVal - aVal;
-    });
+    // Among brands with values, sort by offtake descending
+    return bVal - aVal;
+});
 
-    console.log(`[getBrandsOverview] OPTIMIZED: Returning ${sortedBrandsOverview.length} brands (sorted by offtake)`);
-    return sortedBrandsOverview;
+console.log(`[getBrandsOverview] OPTIMIZED: Returning ${sortedBrandsOverview.length} brands (sorted by offtake)`);
+return sortedBrandsOverview;
 };
 
 /**
@@ -16641,10 +16641,10 @@ const getCrossPlatformBrandMatrix = async (filters) => {
                 itemKeyMap.set(lowerKey, key);
             }
             if (!itemMap.has(key)) {
-                itemMap.set(key, { 
-                    item: key, 
+                itemMap.set(key, {
+                    item: key,
                     brand: brandName ? String(brandName).trim() : key,
-                    platforms: {} 
+                    platforms: {}
                 });
             }
             return itemMap.get(key);
@@ -16866,3 +16866,4 @@ export default {
     getMsls,
     getSubBrands
 };
+
