@@ -145,7 +145,7 @@ const kpiLabels = {
     aov: 'AOV'
 };
 
-const FEATURED_SOS = 'Featured Overall SOS';
+const WEIGHTED_OVERALL_SOS = 'Wt Overall SOS';
 
 // Map backend KPI title → frontend kpiKey
 const BACKEND_TITLE_TO_KEY = {
@@ -175,7 +175,7 @@ const BACKEND_TITLE_TO_KEY = {
     'SOS': 'shareOfVolume',
     'Share of Search': 'shareOfVolume',
     'Overall SOV': 'overall_sov',
-    [FEATURED_SOS]: 'overall_sov',
+    [WEIGHTED_OVERALL_SOS]: 'overall_sov',
     'Overall Sov': 'overall_sov',
     'overall_sov': 'overall_sov',
     'SOV': 'overall_sov',
@@ -250,7 +250,7 @@ const mapApiEntityToFrontend = (apiEntity, dimension) => {
                     value: dimension === 'brand' || col.platform ? (col.value ?? 'N/A') : (col.value || '0'),
                     rawVal: col.rawVal ?? col.rawValue ?? null,
                     meta: col.meta || null,
-                    delta: dimension === 'brand' || col.platform || col.title === FEATURED_SOS ? brandDelta(col.change?.text) : {
+                    delta: dimension === 'brand' || col.platform || col.title === WEIGHTED_OVERALL_SOS ? brandDelta(col.change?.text) : {
                         value: changeText.replace(/^[+-]/, ''),
                         dir: isPositive ? 'up' : 'down'
                     }
@@ -460,8 +460,8 @@ const PlatformOverviewNew = ({
     const [layoutsByTab, setLayoutsByTab] = useState({})
     const [dimension, setDimension] = useState('platform')
     const [apiData, setApiData] = useState({})
-    const useFeaturedSos = dimension === 'platform' && (
-        apiData.platform?.[0]?.columns?.some(col => col.title === FEATURED_SOS)
+    const useWeightedSos = dimension === 'platform' && (
+        apiData.platform?.[0]?.columns?.some(col => col.title === WEIGHTED_OVERALL_SOS)
         ?? safeLower(sessionStorage.getItem('activeWorkspaceDb') || user?.dbName).includes('marico')
     )
     const comparisonTab = ['brand', 'location', 'month', 'category'].includes(dimension)
@@ -664,8 +664,8 @@ const PlatformOverviewNew = ({
         }
         if (dimension === 'platform') {
             baseKpis = baseKpis.filter(k => k.key !== 'deliveryTime');
-            if (useFeaturedSos) {
-                baseKpis = baseKpis.map(k => k.key === 'overall_sov' ? { ...k, label: FEATURED_SOS } : k);
+            if (useWeightedSos) {
+                baseKpis = baseKpis.map(k => k.key === 'overall_sov' ? { ...k, label: WEIGHTED_OVERALL_SOS } : k);
             }
         }
 
@@ -702,7 +702,7 @@ const PlatformOverviewNew = ({
         }
         if (dimension === 'brand') return baseKpis.filter(k => k.key !== 'categorySize' && k.key !== 'marketShare');
         return baseKpis;
-    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, chosenBrandPlatforms, useFeaturedSos]);
+    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, chosenBrandPlatforms, useWeightedSos]);
 
     const defaultKpiKeys = useMemo(() => {
         let base = [...BASE_DEFAULT_KPI_KEYS];

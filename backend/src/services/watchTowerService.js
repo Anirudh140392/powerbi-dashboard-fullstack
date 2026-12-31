@@ -1036,7 +1036,7 @@ const buildSpMrpOfftakeSql = (src, drlResellerInfo = null, {
  * Shared KPI column generator with change calculations
  */
 const generateKpiColumns = ({
-    featuredSosColumn = null,
+    weightedSosColumn = null,
     offtake, availability, sos, marketShare, spend, roas, inorgSales, conversion, cpm, cpc, asp, aov = 0, promoMyBrand = 0, promoCompete = 0, categorySize, adSov = 0, organicSov = 0, buyBoxPct = 0, deliveryTime = null, tacos = null, wtOsa = null, wtDiscount = null, listingPercent = null, spOfftake = null, mrpOfftake = null, overallSov = null,
     prevOfftake = 0, prevAvailability = 0, prevSos = 0, prevMarketShare = 0, prevSpend = 0, prevRoas = 0, prevInorgSales = 0, prevConversion = 0, prevCpm = 0, prevCpc = 0, prevAsp = 0, prevAov = 0, prevPromoMyBrand = 0, prevPromoCompete = 0, prevCategorySize = 0, prevAdSov = 0, prevOrganicSov = 0, prevBuyBoxPct = 0, prevDeliveryTime = null, prevTacos = null, prevWtOsa = null, prevWtDiscount = null, prevListingPercent = null, prevSpOfftake = null, prevMrpOfftake = null, prevOverallSov = null,
     offtakeUnits = 0, inorgUnits = 0, prevOfftakeUnits = 0, prevInorgUnits = 0
@@ -1118,7 +1118,7 @@ const generateKpiColumns = ({
         { title: "Wt OSA", value: fmtPct(wtOsa), change: { text: fmtChg(wtOsaChange, true), positive: wtOsaChange >= 0 }, meta: { units: "OSA × Listing %", change: fmtChg(wtOsaChange, true) } },
         { title: "Listing %", value: fmtPct(listingPercent), change: { text: fmtChg(listingPercentChange, true), positive: listingPercentChange >= 0 }, meta: { units: "Calculated", change: fmtChg(listingPercentChange, true) } },
         { title: "Share of Search", value: fmtPct(sos), change: { text: fmtChg(sosChange, true), positive: sosChange >= 0 }, meta: { units: "index", change: fmtChg(sosChange, true) } },
-        featuredSosColumn ?? { title: "Overall SOV", value: fmtPct(overallSov), change: { text: fmtChg(overallSovChange, true), positive: overallSovChange >= 0 }, meta: { units: "weighted", change: fmtChg(overallSovChange, true) } },
+        weightedSosColumn ?? { title: "Overall SOV", value: fmtPct(overallSov), change: { text: fmtChg(overallSovChange, true), positive: overallSovChange >= 0 }, meta: { units: "weighted", change: fmtChg(overallSovChange, true) } },
         { title: "Ad SOV", value: fmtPct(adSov), change: { text: fmtChg(adSovChange, true), positive: adSovChange >= 0 }, meta: { units: "sponsored", change: fmtChg(adSovChange, true) } },
         { title: "Organic SOV", value: fmtPct(organicSov), change: { text: fmtChg(organicSovChange, true), positive: organicSovChange >= 0 }, meta: { units: "organic", change: fmtChg(organicSovChange, true) } },
         { title: "Market Share", value: fmtPct(marketShare), change: { text: fmtChg(marketShareChange, true), positive: marketShareChange >= 0 }, meta: { units: "Category", change: fmtChg(marketShareChange, true) } },
@@ -6636,14 +6636,14 @@ const getPlatformOverview = async (filters) => {
         : `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN ifNull(${src.f.mrp}, 0) * ${src.f.qty} ELSE 0 END) as mrp_offtake`;
     const spOfftakeExpr = `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(${src.f.sellingPrice} > 0, ${src.f.sellingPrice}, 0) * ${src.f.qty} ELSE 0 END) as sp_offtake`;
 
-    const useFeaturedSos = isMaricoDb();
-    const { kwTable: kwTableForSov, hasWeightedImp } = useFeaturedSos
+    const useWeightedSos = isMaricoDb();
+    const { kwTable: kwTableForSov, hasWeightedImp } = useWeightedSos
         ? { hasWeightedImp: false }
         : await resolveKwTableForSov(momStart.format('YYYY-MM-DD'), endDate.format('YYYY-MM-DD'));
 
-    const kwColumns = useFeaturedSos ? await getTableColumns('rb_kw_olap') : null;
-    const loadFeaturedSos = async (where) => {
-        if (!useFeaturedSos) return null;
+    const kwColumns = useWeightedSos ? await getTableColumns('rb_kw_olap') : null;
+    const loadWeightedSos = async (where) => {
+        if (!useWeightedSos) return null;
         const match = brandArr?.length && !brandArr.includes('All')
             ? sosNumCondition : `lower(brand) IN (${ownSearchBrands})`;
         const sql = weightedSosQuery({ columns: kwColumns, where, match, overview: true });
@@ -6657,7 +6657,7 @@ const getPlatformOverview = async (filters) => {
         }
     };
 
-    const [currData, prevData, currPmData, prevPmData, currSosOurBrands, currSosTotal, prevSosOurBrands, prevSosTotal, currMsNum, currMsDenom, prevMsNum, prevMsDenom, currCatSizeByPlatform, prevCatSizeByPlatform, currAdSovOur, currAdSovTotal, prevAdSovOur, prevAdSovTotal, currOrgSovOur, currOrgSovTotal, prevOrgSovOur, prevOrgSovTotal, currSovOur, currSovTotal, prevSovOur, prevSovTotal, currFeatured, prevFeatured] = await Promise.all([
+    const [currData, prevData, currPmData, prevPmData, currSosOurBrands, currSosTotal, prevSosOurBrands, prevSosTotal, currMsNum, currMsDenom, prevMsNum, prevMsDenom, currCatSizeByPlatform, prevCatSizeByPlatform, currAdSovOur, currAdSovTotal, prevAdSovOur, prevAdSovTotal, currOrgSovOur, currOrgSovTotal, prevOrgSovOur, prevOrgSovTotal, currSovOur, currSovTotal, prevSovOur, prevSovTotal, currWeightedSos, prevWeightedSos] = await Promise.all([
         // Query 1: Current period offtake metrics by platform
         queryClickHouse(`
                     SELECT ${src.f.platform} as Platform,
@@ -6878,22 +6878,22 @@ const getPlatformOverview = async (filters) => {
                     WHERE ${prevSosConds}
                     GROUP BY platform_name
                 `) : Promise.resolve([]),
-        loadFeaturedSos(currSosConds),
-        loadFeaturedSos(prevSosConds)
+        loadWeightedSos(currSosConds),
+        loadWeightedSos(prevSosConds)
     ]);
 
     // All uses the weighted keyword rollup across platforms, not an average of percentages.
-    const featuredSosColumn = (platform) => {
-        if (!useFeaturedSos) return null;
+    const weightedSosColumn = (platform) => {
+        if (!useWeightedSos) return null;
         const read = summary => platform
             ? summary?.platforms.find(row => arePlatformsMatching(row.platform, platform))?.weightedOverallSOS
             : summary?.weightedOverallSOS;
-        const value = read(currFeatured);
-        const previous = read(prevFeatured);
+        const value = read(currWeightedSos);
+        const previous = read(prevWeightedSos);
         const delta = value != null && previous != null ? calcPPChange(value, previous) : null;
         const change = delta == null ? 'N/A' : formatChange(delta, true);
         return {
-            title: 'Featured Overall SOS',
+            title: 'Wt Overall SOS',
             value: value == null ? 'N/A' : `${value.toFixed(2)}%`,
             change: { text: change, positive: delta >= 0 },
             meta: { units: 'weighted', change }
@@ -7501,7 +7501,7 @@ const getPlatformOverview = async (filters) => {
             type: 'Overall',
             logo: "https://cdn-icons-png.flaticon.com/512/711/711284.png",
             columns: generateKpiColumns({
-                featuredSosColumn: featuredSosColumn(),
+                weightedSosColumn: weightedSosColumn(),
                 offtake: allOfftake, spOfftake: allSpOfftake, mrpOfftake: allMrpOfftake, availability: allAvailability, wtOsa: allWtOsa, listingPercent: allListingPct, sos: allSos, overallSov: allOverallSov, marketShare: allMarketShare, spend: allSpend, roas: allRoas, inorgSales: allInorgSales, conversion: allConversion, cpm: allCpm, cpc: allCpc, asp: allAsp, aov: (allOrders > 0 ? allAdSales / allOrders : 0), promoMyBrand: allPromoMyBrand, promoCompete: allPromoCompete, wtDiscount: allWtDiscount, categorySize: sumCatSize, adSov: allAdSov, organicSov: allOrganicSov, tacos: allTacos,
                 prevOfftake: prevAllOfftake, prevSpOfftake: prevAllSpOfftake, prevMrpOfftake: prevAllMrpOfftake, prevAvailability: prevAllAvailability, prevWtOsa: prevAllWtOsa, prevListingPercent: prevAllListingPct, prevSos: prevAllSos, prevOverallSov: prevAllOverallSov, prevMarketShare: prevAllMarketShare, prevSpend: prevAllSpend, prevRoas: prevAllRoas, prevInorgSales: prevAllInorgSales, prevConversion: prevAllConversion, prevCpm: prevAllCpm, prevCpc: prevAllCpc, prevAsp: prevAllAsp, prevAov: (prevAllOrders > 0 ? prevAllAdSales / prevAllOrders : 0), prevPromoMyBrand: prevAllPromoMyBrand, prevPromoCompete: prevAllPromoCompete, prevWtDiscount: prevAllWtDiscount, prevCategorySize: prevSumCatSize, prevAdSov: prevAllAdSov, prevOrganicSov: prevAllOrganicSov, prevTacos: prevAllTacos,
                 offtakeUnits: allOfftakeUnits, inorgUnits: allInorgUnits, prevOfftakeUnits: prevAllOfftakeUnits, prevInorgUnits: prevAllInorgUnits
@@ -7691,7 +7691,7 @@ const getPlatformOverview = async (filters) => {
             type: p.type,
             logo: p.logo,
             columns: generateKpiColumns({
-                featuredSosColumn: featuredSosColumn(p.label),
+                weightedSosColumn: weightedSosColumn(p.label),
                 offtake, spOfftake, mrpOfftake, availability, wtOsa, listingPercent, sos, overallSov, marketShare, spend: totalSpend, roas, inorgSales, conversion, cpm, cpc, asp, aov: (totalOrders > 0 ? totalAdSales / totalOrders : 0), promoMyBrand, promoCompete, wtDiscount, categorySize: currCatSizeAbsolute, adSov, organicSov, tacos,
                 prevOfftake, prevSpOfftake, prevMrpOfftake, prevAvailability, prevWtOsa, prevListingPercent, prevSos, prevOverallSov, prevMarketShare, prevSpend, prevRoas, prevInorgSales, prevConversion, prevCpm, prevCpc, prevAsp, prevAov, prevPromoMyBrand, prevPromoCompete, prevWtDiscount, prevCategorySize: prevCatSizeAbsolute, prevAdSov, prevOrganicSov, prevTacos,
                 offtakeUnits, inorgUnits, prevOfftakeUnits, prevInorgUnits
