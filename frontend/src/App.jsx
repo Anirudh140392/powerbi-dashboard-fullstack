@@ -2,54 +2,62 @@ import React from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 
 import { LocalizationProvider } from "@mui/x-date-pickers";
-import SalesMainPage from "./pages/Sales/SalesMainPage";
 import { AdapterDayjs } from "@mui/x-date-pickers/AdapterDayjs";
-import WatchTower from "./pages/ControlTower/WatchTower";
-import CategoryRca from "./pages/Analytics/CategoryRca";
-import VolumeCohort from "./pages/Analytics/PortfoliosAnalysis";
-import PricePerPack from "./pages/Analytics/PricePerPack";
-import PriceAnalysis from "./pages/Analytics/PriceAnalysis";
-import MainPerformanceMarketings from "./pages/PerformanceMarketing/MainPerformanceMarketings";
-import ContentScoreDashboards from "./pages/ContentScoreDashboard/ContentScoreDashboards";
-import PricingAnalysis from "./pages/AllPricingAnalysis/PricingAnalysis";
-import MarketShares from "./pages/AllMarketShares/MarketShares";
-import AvailablityAnalysis from "./pages/AllAvailablityAnalysis/AvailablityAnalysis";
-import OnShelfAvailability from "./pages/OnShelfAvailability/OnShelfAvailability";
-import VisibilityAnalysis from "./pages/AllVisibilityAnalysis/VisibilityAnalysis";
-import PiyConcept from "./pages/PiyConcept/PiyConcept";
 
 import { FilterProvider } from "./utils/FilterContext";
 import { AuthProvider, useAuth } from "./utils/AuthContext";
 import ProtectedRoute from "./components/ProtectedRoute";
-import LoginPage from "./pages/Login/LoginPage";
-import InventeryConceptMains from "./pages/InventeryConcept/InventeryConceptMains";
-import ScheduledReports from "./pages/Reports/ScheduledReports";
-import DownloadReport from "./pages/Reports/DownloadReport";
-import ReportStudio from "./pages/ReportStudio/ReportStudio";
-import GeoIntelligenceMap from "./pages/GeoAnalysis/GeoIntelligenceMap.jsx";
-import Insights from "./pages/Insights/Insights";
-import CompareSkuMatrix from "./components/ControlTower/WatchTower/CompareSkuMatrix";
 import { HelpProvider } from "./utils/HelpContext";
 import { SocketProvider } from "./utils/SocketContext";
-import HelpDrawer from "./components/CommonLayout/HelpDrawer";
-import WalkthroughModal from "./components/CommonLayout/WalkthroughModal";
-import AdminPanel from "./pages/Admin/AdminPanel";
-import PriorityAction from "./pages/SupplyChain/PriorityAction";
-import PDSScore from "./pages/PDSScore/PDSScore";
-import ReviewRatingPage from "./pages/ReviewRating/ReviewRatingPage";
-import ContentAnalysisPage from "./pages/ContentAnalysis/ContentAnalysisPage";
-import PrimarySummaryPage from "./pages/PrimarySummary/PrimarySummaryPage";
-import SecondarySummaryPage from "./pages/SecondarySummary/SecondarySummaryPage";
-import AcceptInvitePage from "./pages/Login/AcceptInvitePage";
-import SelectWorkspacePage from "./pages/Login/SelectWorkspacePage";
-import CrossPlatformPricing from "./pages/Analytics/CrossPlatformPricing";
-import MopAnalysis from "./pages/Analytics/MopAnalysis";
-import ApiLogsPage from "./pages/ApiLogs/ApiLogsPage";
 import VisitorTracker from "./components/VisitorTracker";
 import ErrorBoundary from "./components/ErrorBoundary";
 
-// Lazy-loaded so a DS Tester failure stays contained to its own chunk/page.
+// Route-level code splitting keeps the initial bundle small and fast to parse.
+const SalesMainPage = React.lazy(() => import("./pages/Sales/SalesMainPage"));
+const WatchTower = React.lazy(() => import("./pages/ControlTower/WatchTower"));
+const CategoryRca = React.lazy(() => import("./pages/Analytics/CategoryRca"));
+const VolumeCohort = React.lazy(() => import("./pages/Analytics/PortfoliosAnalysis"));
+const PricePerPack = React.lazy(() => import("./pages/Analytics/PricePerPack"));
+const PriceAnalysis = React.lazy(() => import("./pages/Analytics/PriceAnalysis"));
+const MainPerformanceMarketings = React.lazy(() => import("./pages/PerformanceMarketing/MainPerformanceMarketings"));
+const ContentScoreDashboards = React.lazy(() => import("./pages/ContentScoreDashboard/ContentScoreDashboards"));
+const PricingAnalysis = React.lazy(() => import("./pages/AllPricingAnalysis/PricingAnalysis"));
+const MarketShares = React.lazy(() => import("./pages/AllMarketShares/MarketShares"));
+const AvailablityAnalysis = React.lazy(() => import("./pages/AllAvailablityAnalysis/AvailablityAnalysis"));
+const OnShelfAvailability = React.lazy(() => import("./pages/OnShelfAvailability/OnShelfAvailability"));
+const VisibilityAnalysis = React.lazy(() => import("./pages/AllVisibilityAnalysis/VisibilityAnalysis"));
+const PiyConcept = React.lazy(() => import("./pages/PiyConcept/PiyConcept"));
+const LoginPage = React.lazy(() => import("./pages/Login/LoginPage"));
+const InventeryConceptMains = React.lazy(() => import("./pages/InventeryConcept/InventeryConceptMains"));
+const ScheduledReports = React.lazy(() => import("./pages/Reports/ScheduledReports"));
+const DownloadReport = React.lazy(() => import("./pages/Reports/DownloadReport"));
+const ReportStudio = React.lazy(() => import("./pages/ReportStudio/ReportStudio"));
+const GeoIntelligenceMap = React.lazy(() => import("./pages/GeoAnalysis/GeoIntelligenceMap.jsx"));
+const Insights = React.lazy(() => import("./pages/Insights/Insights"));
+const CompareSkuMatrix = React.lazy(() => import("./components/ControlTower/WatchTower/CompareSkuMatrix"));
+const HelpDrawer = React.lazy(() => import("./components/CommonLayout/HelpDrawer"));
+const WalkthroughModal = React.lazy(() => import("./components/CommonLayout/WalkthroughModal"));
+const AdminPanel = React.lazy(() => import("./pages/Admin/AdminPanel"));
+const PriorityAction = React.lazy(() => import("./pages/SupplyChain/PriorityAction"));
+const PDSScore = React.lazy(() => import("./pages/PDSScore/PDSScore"));
+const ReviewRatingPage = React.lazy(() => import("./pages/ReviewRating/ReviewRatingPage"));
+const ContentAnalysisPage = React.lazy(() => import("./pages/ContentAnalysis/ContentAnalysisPage"));
+const PrimarySummaryPage = React.lazy(() => import("./pages/PrimarySummary/PrimarySummaryPage"));
+const SecondarySummaryPage = React.lazy(() => import("./pages/SecondarySummary/SecondarySummaryPage"));
+const AcceptInvitePage = React.lazy(() => import("./pages/Login/AcceptInvitePage"));
+const SelectWorkspacePage = React.lazy(() => import("./pages/Login/SelectWorkspacePage"));
+const CrossPlatformPricing = React.lazy(() => import("./pages/Analytics/CrossPlatformPricing"));
+const MopAnalysis = React.lazy(() => import("./pages/Analytics/MopAnalysis"));
+const ApiLogsPage = React.lazy(() => import("./pages/ApiLogs/ApiLogsPage"));
 const DsTesterPage = React.lazy(() => import("../../ds_tester/frontend/DsTesterPage"));
+
+function PageLoader() {
+  return (
+    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh", background: "#f8fafc", color: "#64748b", fontSize: 14, fontWeight: 500 }}>
+      Loading dashboard…
+    </div>
+  );
+}
 
 function AppContent() {
   const { isLoggedIn, user } = useAuth();
@@ -65,6 +73,7 @@ function AppContent() {
       <HelpProvider>
         <FilterProvider key={sessionKey}>
         <SocketProvider>
+          <React.Suspense fallback={<PageLoader />}>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/accept-invite" element={<AcceptInvitePage />} />
@@ -270,8 +279,13 @@ function AppContent() {
             {/* Catch-all fallback */}
             <Route path="*" element={<Navigate to="/watch-tower" replace />} />
           </Routes>
-          <HelpDrawer />
-          <WalkthroughModal />
+          </React.Suspense>
+          {isLoggedIn && (
+            <React.Suspense fallback={null}>
+              <HelpDrawer />
+              <WalkthroughModal />
+            </React.Suspense>
+          )}
         </SocketProvider>
       </FilterProvider>
     </HelpProvider>

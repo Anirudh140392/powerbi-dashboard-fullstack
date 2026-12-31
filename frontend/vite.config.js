@@ -171,19 +171,12 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
-            if (id.includes('echarts') || id.includes('recharts') || id.includes('chart.js') || id.includes('d3-')) {
-              return 'vendor-charts';
+            if (id.includes('/node_modules/react/') || id.includes('/node_modules/react-dom/') || id.includes('/node_modules/react-router-dom/')) {
+              return 'vendor-react';
             }
-            if (id.includes('@mui') || id.includes('@emotion')) {
-              return 'vendor-mui';
-            }
-            if (id.includes('lucide-react') || id.includes('react-icons')) {
-              return 'vendor-icons';
-            }
-            if (id.includes('reactflow') || id.includes('maplibre-gl')) {
+            if (id.includes('/node_modules/reactflow/') || id.includes('/node_modules/maplibre-gl/')) {
               return 'vendor-visuals';
             }
-            return 'vendor';
           }
         },
       },

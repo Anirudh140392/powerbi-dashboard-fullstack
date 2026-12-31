@@ -1,6 +1,5 @@
 import React, { createContext, useState, useContext, useEffect, useCallback } from "react";
 import axios from "axios";
-import fpPromise from "@fingerprintjs/fingerprintjs";
 import { getFirstAllowedRoute, isRouteAllowed } from "../components/ProtectedRoute";
 
 const AuthContext = createContext(null);
@@ -66,9 +65,10 @@ export const AuthProvider = ({ children }) => {
 
     const login = async (credentials) => {
         try {
-            // Get FingerprintJS visitorId (used as secondary/fallback device signal)
+            // Get FingerprintJS visitorId (lazy-loaded only during login)
             let visitorId = '';
             try {
+                const { default: fpPromise } = await import("@fingerprintjs/fingerprintjs");
                 const fp = await fpPromise.load();
                 const result = await fp.get();
                 visitorId = result.visitorId;
@@ -228,6 +228,7 @@ export const AuthProvider = ({ children }) => {
         try {
             let visitorId = '';
             try {
+                const { default: fpPromise } = await import("@fingerprintjs/fingerprintjs");
                 const fp = await fpPromise.load();
                 const result = await fp.get();
                 visitorId = result.visitorId;
