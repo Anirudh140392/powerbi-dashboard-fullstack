@@ -692,9 +692,12 @@ const PlatformOverviewNew = ({
         if (isDrl) {
             baseKpis = baseKpis.filter(k => !isDrlHiddenKpi(k.key));
         }
-        const isMaricoPlatformTab = isMarico && dimension === 'platform';
-        if (isMaricoPlatformTab) {
+        const isMaricoFourKpiTab = isMarico && ['platform', 'city', 'month', 'category'].includes(dimension);
+        const isMaricoSkuTab = isMarico && dimension === 'sku';
+        if (isMaricoFourKpiTab) {
             baseKpis = baseKpis.filter(k => k.key !== 'marketShare' && k.key !== 'categorySize');
+        } else if (isMaricoSkuTab) {
+            baseKpis = baseKpis.filter(k => k.key !== 'marketShare' && k.key !== 'categorySize' && k.key !== 'catSizeMrp' && k.key !== 'catSizeAsp');
         } else {
             baseKpis = baseKpis.filter(k => !['mktShareMrp', 'mktShareAsp', 'catSizeMrp', 'catSizeAsp'].includes(k.key));
         }
@@ -727,9 +730,12 @@ const PlatformOverviewNew = ({
         if (isDrl) {
             base = base.filter(k => !isDrlHiddenKpi(k));
         }
-        const isMaricoPlatformTab = isMarico && dimension === 'platform';
-        if (isMaricoPlatformTab) {
+        const isMaricoFourKpiTab = isMarico && ['platform', 'city', 'month', 'category'].includes(dimension);
+        const isMaricoSkuTab = isMarico && dimension === 'sku';
+        if (isMaricoFourKpiTab) {
             base = base.filter(k => k !== 'marketShare' && k !== 'categorySize');
+        } else if (isMaricoSkuTab) {
+            base = base.filter(k => k !== 'marketShare' && k !== 'categorySize' && k !== 'catSizeMrp' && k !== 'catSizeAsp');
         } else {
             base = base.filter(k => !['mktShareMrp', 'mktShareAsp', 'catSizeMrp', 'catSizeAsp'].includes(k));
         }
