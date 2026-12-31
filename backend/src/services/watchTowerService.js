@@ -1003,6 +1003,9 @@ const filterPrestigeKpiColumns = (cols = []) => (
         : cols
 );
 
+const isZeptoOrInstamartPlatformSql = (platformExpr) =>
+    `lower(replaceAll(trim(toString(ifNull(${platformExpr}, ''))), ' ', '')) IN ('zepto', 'instamart')`;
+
 /**
  * Builds shared SQL fragments for row-level SP Offtake and MRP Offtake
  * (using rb_sku_platform.master_mrp fallback when available on raw OLAP tables).
@@ -1011,7 +1014,8 @@ const buildSpMrpOfftakeSql = (src, drlResellerInfo = null, {
     useCompFlagMapping = false,
     spAlias = 'total_sp_offtake',
     mrpAlias = 'total_mrp_offtake',
-    mrpExpr = null
+    mrpExpr = null,
+    useSalesForZeptoInstamart = false
 } = {}) => {
     const compFlagExpr = useCompFlagMapping ? src.f.compFlagMapping : src.f.compFlag;
     const resellerCond = drlResellerInfo?.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : '';
@@ -1023,14 +1027,20 @@ const buildSpMrpOfftakeSql = (src, drlResellerInfo = null, {
     const skuMasterJoin = webPidCol
         ? `LEFT JOIN (SELECT lower(trimBoth(web_pid)) as sku_master_l_pid, any(toFloat64OrZero(toString(mrp))) as sku_master_mrp FROM rb_sku_platform GROUP BY sku_master_l_pid) AS sku_master ON lower(trimBoth(${webPidCol})) = sku_master.sku_master_l_pid`
         : '';
-    const mrpUnitExpr = webPidCol
+    const fallbackMrpUnitExpr = webPidCol
         ? `if(ifNull(sku_master.sku_master_mrp, 0) > 0, sku_master.sku_master_mrp, ${baseMrpExpr})`
         : baseMrpExpr;
+    const mrpUnitExpr = (useSalesForZeptoInstamart && src.f.offtakeMrp)
+        ? src.f.offtakeMrp
+        : fallbackMrpUnitExpr;
+    const mrpRowExpr = useSalesForZeptoInstamart && src.f.platform
+        ? `if(${isZeptoOrInstamartPlatformSql(src.f.platform)}, ${src.f.sales}, ${mrpUnitExpr} * ${qtyExpr})`
+        : `${mrpUnitExpr} * ${qtyExpr}`;
 
     return {
         skuMasterJoin,
         spSelectSql: `SUM(CASE WHEN ${compFlagExpr} = 0 ${resellerCond} THEN ${spUnitExpr} * ${qtyExpr} ELSE 0 END) as ${spAlias}`,
-        mrpSelectSql: `SUM(CASE WHEN ${compFlagExpr} = 0 ${resellerCond} THEN ${mrpUnitExpr} * ${qtyExpr} ELSE 0 END) as ${mrpAlias}`
+        mrpSelectSql: `SUM(CASE WHEN ${compFlagExpr} = 0 ${resellerCond} THEN ${mrpRowExpr} ELSE 0 END) as ${mrpAlias}`
     };
 };
 
@@ -6779,19 +6789,17 @@ const getPlatformOverview = async (filters) => {
     const skuMasterJoin = !src.isAgg
         ? `LEFT JOIN (SELECT lower(trimBoth(web_pid)) as l_pid, any(toFloat64OrZero(toString(mrp))) as master_mrp FROM rb_sku_platform GROUP BY l_pid) AS sku_master ON lower(trimBoth(${src.f.webPid || 'Web_Pid'})) = sku_master.l_pid`
         : ``;
-    const isZeptoOrInstamartSql = `lower(replaceAll(trim(toString(ifNull(${src.f.platform}, ''))), ' ', '')) IN ('zepto', 'instamart')`;
-    const salesRowExpr = drlResellerInfo.pdpOfftakeCond
-        ? `CASE WHEN ${drlResellerInfo.pdpOfftakeCond} THEN ${src.f.sales} ELSE 0 END`
-        : src.f.sales;
-    const nonZeptoInstamartMrpUnitExpr = src.f.offtakeMrp
-        ? src.f.offtakeMrp
-        : (!src.isAgg
-            ? `if(sku_master.master_mrp > 0, sku_master.master_mrp, ifNull(${src.f.mrp}, 0))`
-            : `ifNull(${src.f.mrp}, 0)`);
-    const nonZeptoInstamartQtyCond = `${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''}`;
-    const nonZeptoInstamartAvgMrpCond = `${nonZeptoInstamartQtyCond} AND ${nonZeptoInstamartMrpUnitExpr} > 0`;
-    const isZeptoOrInstamartGroupSql = `lower(replaceAll(trim(toString(ifNull(any(${src.f.platform}), ''))), ' ', '')) IN ('zepto', 'instamart')`;
-    const mrpOfftakeExpr = `if(${isZeptoOrInstamartGroupSql}, SUM(${salesRowExpr}), SUM(CASE WHEN ${nonZeptoInstamartQtyCond} THEN ${src.f.qty} ELSE 0 END) * ifNull(AVG(if(${nonZeptoInstamartAvgMrpCond}, ${nonZeptoInstamartMrpUnitExpr}, NULL)), 0)) as mrp_offtake`;
+    const isZeptoOrInstamartSql = isZeptoOrInstamartPlatformSql(src.f.platform);
+    const buildPlatMrpOfftakeExpr = (compFlagExpr, alias) => {
+        const cond = `${compFlagExpr} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''}`;
+        const mrpUnitExpr = src.f.offtakeMrp
+            ? src.f.offtakeMrp
+            : (!src.isAgg
+                ? `if(sku_master.master_mrp > 0, sku_master.master_mrp, ifNull(${src.f.mrp}, 0))`
+                : `ifNull(${src.f.mrp}, 0)`);
+        return `SUM(CASE WHEN ${cond} THEN if(${isZeptoOrInstamartSql}, ${src.f.sales}, ${mrpUnitExpr} * ${src.f.qty}) ELSE 0 END) as ${alias}`;
+    };
+    const mrpOfftakeExpr = buildPlatMrpOfftakeExpr(src.f.compFlagMapping, 'mrp_offtake');
     const spOfftakeExpr = `SUM(CASE WHEN ${src.f.compFlagMapping} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(${src.f.sellingPrice} > 0, ${src.f.sellingPrice}, 0) * ${src.f.qty} ELSE 0 END) as sp_offtake`;
 
     const useWeightedSos = isMaricoDb();
@@ -7453,9 +7461,7 @@ const getPlatformOverview = async (filters) => {
     const allPmConds = buildPmConds(startDate, endDate);
     const prevAllPmConds = buildPmConds(momStart, momEnd);
 
-    const allNonZeptoInstamartQtyCond = `NOT (${isZeptoOrInstamartSql}) AND ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''}`;
-    const allNonZeptoInstamartAvgMrpCond = `${allNonZeptoInstamartQtyCond} AND ${nonZeptoInstamartMrpUnitExpr} > 0`;
-    const allMrpOfftakeExpr = `(SUM(if(${isZeptoOrInstamartSql}, ${salesRowExpr}, 0)) + (SUM(if(${allNonZeptoInstamartQtyCond}, ${src.f.qty}, 0)) * ifNull(AVG(if(${allNonZeptoInstamartAvgMrpCond}, ${nonZeptoInstamartMrpUnitExpr}, NULL)), 0))) as total_mrp_offtake`;
+    const allMrpOfftakeExpr = buildPlatMrpOfftakeExpr(src.f.compFlag, 'total_mrp_offtake');
     const allSpOfftakeExpr = `SUM(CASE WHEN ${src.f.compFlag} = 0 ${drlResellerInfo.pdpOfftakeCond ? `AND ${drlResellerInfo.pdpOfftakeCond}` : ''} THEN if(${src.f.sellingPrice} > 0, ${src.f.sellingPrice}, 0) * ${src.f.qty} ELSE 0 END) as total_sp_offtake`;
 
     const [allMetricsResult, prevAllMetricsResult, allPmMetricsResult, prevAllPmMetricsResult] = await Promise.all([
@@ -8163,7 +8169,7 @@ const getMonthOverview = async (filters) => {
 
     const { kwTable: kwTableForSov, hasWeightedImp } = await resolveKwTableForSov(fetchStartDate.format('YYYY-MM-DD'), endDate.format('YYYY-MM-DD'));
 
-    const { skuMasterJoin: moSkuMasterJoin, spSelectSql: moSpSelectSql, mrpSelectSql: moMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoMonth, { useCompFlagMapping: false });
+    const { skuMasterJoin: moSkuMasterJoin, spSelectSql: moSpSelectSql, mrpSelectSql: moMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoMonth, { useCompFlagMapping: false, useSalesForZeptoInstamart: true });
 
     // ⚡ OPTIMIZED: Run all queries in PARALLEL with ClickHouse
     const [monthlyData, monthlyPmData, sosNumMonth, sosDenomMonth, msMonthData, catSizeMonth, adSovNumMonth, adSovDenomMonth, orgSovNumMonth, orgSovDenomMonth, sovNumMonth, sovDenomMonth] = await Promise.all([
@@ -8744,7 +8750,7 @@ const getCategoryOverview = async (filters) => {
         }
     }
 
-    const { skuMasterJoin: catSkuMasterJoin, spSelectSql: catSpSelectSql, mrpSelectSql: catMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoCat, { useCompFlagMapping: true });
+    const { skuMasterJoin: catSkuMasterJoin, spSelectSql: catSpSelectSql, mrpSelectSql: catMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoCat, { useCompFlagMapping: true, useSalesForZeptoInstamart: true });
 
     // ⚡ RUN ALL QUERIES IN PARALLEL
     const [
@@ -9333,7 +9339,7 @@ const getBrandsOverview = async (filters) => {
     const currSosConds = buildSosBrandConds(startDate, endDate);
     const prevSosConds = buildSosBrandConds(momStart, momEnd);
 
-    const { skuMasterJoin: brandSkuMasterJoin, spSelectSql: brandSpSelectSql, mrpSelectSql: brandMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoBrand, { useCompFlagMapping: false });
+    const { skuMasterJoin: brandSkuMasterJoin, spSelectSql: brandSpSelectSql, mrpSelectSql: brandMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoBrand, { useCompFlagMapping: false, useSalesForZeptoInstamart: true });
 
     // ⚡ RUN ALL QUERIES IN PARALLEL
     const [
@@ -14785,7 +14791,7 @@ const getSkuOverview = async (filters) => {
     const currSosSkuConds = buildSosSkuConds(startDate, endDate);
     const prevSosSkuConds = buildSosSkuConds(prevStartDate, prevEndDate);
 
-    const { skuMasterJoin: skuTabMasterJoin, spSelectSql: skuSpSelectSql, mrpSelectSql: skuMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoSku, { useCompFlagMapping: true });
+    const { skuMasterJoin: skuTabMasterJoin, spSelectSql: skuSpSelectSql, mrpSelectSql: skuMrpSelectSql } = buildSpMrpOfftakeSql(src, drlResellerInfoSku, { useCompFlagMapping: true, useSalesForZeptoInstamart: true });
 
     // Query SKU metrics for both periods
     const results = await Promise.all([
