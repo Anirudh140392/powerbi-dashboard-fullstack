@@ -134,8 +134,8 @@ const DEFAULT_FILTERS: GlobalFilterState = {
     sku: [],
     ratingBifurcation: null,
     dateRange: {
-        preset: '6M',
-        ...getDateRangeForPreset('6M'),
+        preset: 'MAX',
+        ...getDateRangeForPreset('MAX'),
     },
     trendPeriodMonths: 6,
     competitorPlatform: 'all',

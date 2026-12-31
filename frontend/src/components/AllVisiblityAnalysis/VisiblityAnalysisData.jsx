@@ -60,8 +60,11 @@ const NoDataAvailable = ({ title = 'No data available' }) => (
 
 // ---------------- TABBED HEATMAP TABLE COMPONENT ----------------
 // Isolates 'Advanced Filter' logic to only this segment
-const TabbedHeatmapTable = ({ apiMatrixData, filters }) => {
+const TabbedHeatmapTable = ({ apiMatrixData, filters, isEcommerceChannel = false }) => {
   const [activeTab, setActiveTab] = useState("platform");
+
+  const chanStr = (Array.isArray(filters?.channel) ? filters.channel.join(',') : String(filters?.channel || '')).toLowerCase();
+  const isEcommerce = isEcommerceChannel || ['ecommerce', 'e-commerce', 'ecom'].some(c => chanStr.includes(c));
 
   // 2. Local State for Matrix
   const [localMatrixFilters, setLocalMatrixFilters] = useState(filters);
@@ -239,7 +242,7 @@ const TabbedHeatmapTable = ({ apiMatrixData, filters }) => {
               dynamicKey="visibility"
               data={active.data}
               title={active.label}
-              titleAction={activeTab !== 'platform' && (
+              titleAction={activeTab !== 'platform' && !isEcommerce && (
                 <VisibilityPlatformComparison
                   key={active.key}
                   dimension={active.label}
@@ -898,6 +901,7 @@ const VisiblityAnalysisData = ({
 
     const ICON_MAP = {
       'Overall SOS': PieChart,
+      'Wt. Overall SOS': PieChart,
       'Overall SOV': Volume2,
       'Sponsored SOS': Target,
       'Organic SOS': TrendingUp,
@@ -905,6 +909,7 @@ const VisiblityAnalysisData = ({
 
     const KPI_INFO_TOOLTIPS = {
       'Overall SOS': "The proportion of a brand’s product visibility within the top search results, including both organic and sponsored placements.",
+      'Wt. Overall SOS': "For each keyword, we add the brand’s rank shares across organic and sponsored results, then average across cities and days. Keywords with more searches carry more weight.",
       'Overall SOS (Share of Search)': "The proportion of a brand’s product visibility within the top search results, including both organic and sponsored placements.",
       'Overall SOV': "The proportion of a brand’s search visibility weighted by position and search volume (Share of Voice).",
       'Sponsored SOS': "The proportion of a brand’s product visibility within sponsored or paid placements in search results.",
@@ -917,8 +922,8 @@ const VisiblityAnalysisData = ({
     };
 
     // Use real API data only — no random generators
-    const overviewCards = (apiData?.overview?.cards || []).filter(card => !String(card.title || '').includes('SOV'));
-    if (overviewCards.length > 0) {
+    const overviewCards = apiData?.overview?.cards;
+    if (overviewCards && overviewCards.length > 0) {
       return overviewCards.map((card, idx) => {
         // Parse numeric value from string like "19.6%"
         const numValue = parseFloat(card.value) || 0;
@@ -1113,7 +1118,7 @@ const VisiblityAnalysisData = ({
           ) : (loading?.matrix || apiData?.matrix === undefined) ? (
             <TabbedHeatmapTableSkeleton />
           ) : (
-            <TabbedHeatmapTable apiMatrixData={apiData?.matrix} filters={parentFilters} />
+            <TabbedHeatmapTable apiMatrixData={apiData?.matrix} filters={parentFilters} isEcommerceChannel={isEcommerceChannel} />
           )}
           {/* PULSEBOARD */}
           {/* <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">

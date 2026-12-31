@@ -25,7 +25,7 @@ import {
   LayoutGrid
 } from "lucide-react";
 import { FilterContext } from "../../utils/FilterContext";
-import { isPrestigeAccount, isPrestigeHiddenKpi } from "../../utils/tenantConfig";
+import { isPrestigeAccount, isPrestigeHiddenKpi, isPidiliteAccount, formatCurrencyInLacs } from "../../utils/tenantConfig";
 import {
   AvailabilityOverviewSkeleton,
   PlatformKpiMatrixSkeleton,
@@ -50,6 +50,10 @@ const avgForKeys = (rows) => (rows.length ? Math.round(average(rows)) : 0);
 
 const formatNumber = (value) =>
   Number.isFinite(value) ? value.toLocaleString("en-IN") : "NaN";
+const formatPslOrSalesValue = (value, isPidilite = false) => {
+  if (!Number.isFinite(Number(value))) return "NaN";
+  return isPidilite ? formatCurrencyInLacs(Number(value), { prefix: "" }) : formatNumber(Number(value));
+};
 const pct = (value) =>
   Number.isFinite(value) ? `${value.toFixed(1)}%` : "NaN";
 const clamp01 = (value) => Math.max(0, Math.min(1, value));
@@ -191,6 +195,7 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
         if (!isMounted) return;
 
         const isPrestige = isPrestigeAccount();
+  const isPidilite = isPidiliteAccount();
         const filterRows = (kpiObject) => {
           if (!kpiObject || !Array.isArray(kpiObject.rows)) return kpiObject;
           return {
@@ -438,6 +443,7 @@ const TabbedHeatmapTable = ({ olaMode = "absolute", loading = false, apiData, fi
         : { columns: ["kpi"], rows: [] };
 
     const isPrestige = isPrestigeAccount();
+  const isPidilite = isPidiliteAccount();
     const filterTabDataForTenant = (tabData) => {
       if (!isPrestige || !tabData?.rows) return tabData;
       return {
@@ -958,6 +964,7 @@ const OLADrillTable = ({ olaMode = "absolute" }) => {
 // ---------------------------------------------------------------------------
 
 const FormatPerformanceStudio = ({ olaMode = "absolute" }) => {
+  const isPidilite = isPidiliteAccount();
   const [activeName, setActiveName] = useState(FORMAT_ROWS[olaMode][0]?.name);
   const [compareName, setCompareName] = useState(null);
 
@@ -1074,7 +1081,7 @@ const FormatPerformanceStudio = ({ olaMode = "absolute" }) => {
                   <div className="text-left">
                     <div className="font-medium">{f.name}</div>
                     <div className="text-[10px] text-slate-500">
-                      Offtakes {f.offtakes} · ROAS {Number.isFinite(f.roas) ? `${f.roas.toFixed(1)}x` : "N/A"}
+                      Offtakes {isPidilite ? formatCurrencyInLacs(f.offtakes, { prefix: "₹" }) : f.offtakes} · ROAS {Number.isFinite(f.roas) ? `${f.roas.toFixed(1)}x` : "N/A"}
                     </div>
                   </div>
                 </div>
@@ -1119,7 +1126,7 @@ const FormatPerformanceStudio = ({ olaMode = "absolute" }) => {
               <div className="flex flex-col items-end gap-1 text-right">
                 <div className="text-[10px] text-slate-500">Offtakes</div>
                 <div className="text-lg font-semibold">
-                  {formatNumber(active.offtakes)}
+                  {formatPslOrSalesValue(active.offtakes, isPidilite)}
                 </div>
                 <div className="mt-1 text-[10px] text-slate-500">
                   Market share
@@ -1466,6 +1473,7 @@ export const AvailablityAnalysisData = ({ apiData, loading: parentLoading, apiEr
   }, [apiData?.kpiTrends]);
 
   const isPrestige = isPrestigeAccount();
+  const isPidilite = isPidiliteAccount();
   const isQuickCom = typeof selectedChannel === 'string'
     ? selectedChannel.toLowerCase().includes('quick')
     : (Array.isArray(selectedChannel) && selectedChannel.some(c => c.toLowerCase().includes('quick')));
@@ -1526,7 +1534,7 @@ export const AvailablityAnalysisData = ({ apiData, loading: parentLoading, apiEr
 
     const isPslNA = apiData?.overview && (apiData.overview.psl === null || apiData.overview.psl === undefined);
     const pslCardData = apiData?.overview ? {
-      value: isPslNA ? 'N/A' : `${currencySymbol}${formatNumber(apiData.overview.psl)}`,
+      value: isPslNA ? 'N/A' : `${currencySymbol}${formatPslOrSalesValue(apiData.overview.psl, isPidilite)}`,
       delta: isPslNA ? 0 : (Number(apiData.overview.psl || 0) - Number(apiData.overview.prevPsl || 0)),
       isNA: isPslNA,
       trend: apiData?.kpiTrends?.timeSeries?.map(p => ({ value: (p.Psl !== null && p.Psl !== undefined) ? p.Psl : null, label: p.date || '' })) || []
@@ -1588,9 +1596,11 @@ export const AvailablityAnalysisData = ({ apiData, loading: parentLoading, apiEr
       if (cfg.key === 'doi' || cfg.key === 'skucount') fixedDigits = 0;
 
       const absDeltaNum = Math.abs(delta);
-      const deltaFormatted = (cfg.key === 'skucount' || cfg.key === 'psl')
-        ? formatNumber(Number(absDeltaNum.toFixed(fixedDigits)))
-        : absDeltaNum.toFixed(fixedDigits);
+      const deltaFormatted = cfg.key === 'psl'
+        ? formatPslOrSalesValue(Number(absDeltaNum.toFixed(fixedDigits)), isPidilite)
+        : cfg.key === 'skucount'
+          ? formatNumber(Number(absDeltaNum.toFixed(fixedDigits)))
+          : absDeltaNum.toFixed(fixedDigits);
 
       const isCardNA = data.isNA || data.value === 'N/A';
       const deltaText = (data.isNotMetro || isCardNA) ? "" : `${delta >= 0 ? '▲' : '▼'} ${prefixStr}${deltaFormatted}${formatSuffix}`;

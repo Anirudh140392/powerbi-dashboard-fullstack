@@ -150,3 +150,13 @@ export function resolveCompanyName(): string {
     }
     return import.meta.env.VITE_COMPANY_NAME || 'prestige';
 }
+
+export function isPrestigeTenant(): boolean {
+    try {
+        const activeWs = typeof window !== 'undefined' ? window.sessionStorage.getItem('activeWorkspaceDb') : '';
+        const db = (activeWs || resolveDbName() || getActiveBrandName() || '').toLowerCase();
+        return db.includes('prestige');
+    } catch {
+        return false;
+    }
+}

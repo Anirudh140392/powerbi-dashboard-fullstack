@@ -171,14 +171,13 @@ export default function ReportStudio() {
         }
 
         if (!prevStartStr || !prevEndStr) {
-            const durationDays = dayjs(currEndStr).diff(dayjs(currStartStr), "day") + 1;
             const isFullMonth = dayjs(currStartStr).date() === 1 && dayjs(currEndStr).isSame(dayjs(currEndStr).endOf("month"), "day");
             if (isFullMonth) {
                 prevStartStr = dayjs(currStartStr).subtract(1, "month").startOf("month").format("YYYY-MM-DD");
                 prevEndStr = dayjs(currStartStr).subtract(1, "month").endOf("month").format("YYYY-MM-DD");
             } else {
-                prevEndStr = dayjs(currStartStr).subtract(1, "day").format("YYYY-MM-DD");
-                prevStartStr = dayjs(prevEndStr).subtract(durationDays - 1, "day").format("YYYY-MM-DD");
+                prevStartStr = dayjs(currStartStr).subtract(1, "month").format("YYYY-MM-DD");
+                prevEndStr = dayjs(currEndStr).subtract(1, "month").format("YYYY-MM-DD");
             }
         }
 

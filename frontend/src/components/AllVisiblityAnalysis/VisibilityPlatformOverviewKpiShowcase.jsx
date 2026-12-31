@@ -10,7 +10,6 @@ import {
     SlidersHorizontal,
     Info,
     Download,
-    ArrowRight,
     Layers,
     ChevronDown,
     ChevronUp,
@@ -379,7 +378,7 @@ const ComingSoonBadge = () => (
     </span>
 );
 
-const FilterDialog = ({ open, onClose, mode, value, onChange, selectedPlatform, city }) => {
+const FilterDialog = ({ open, onClose, mode, value, onChange, selectedPlatform, city, period, startDate, endDate }) => {
     const { selectedChannel } = useContext(FilterContext);
     const [activeTab, setActiveTab] = useState(
         mode === "brand" ? "category" : "sku"
@@ -405,6 +404,18 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, selectedPlatform, 
     // Dynamic rank options fetched from DB (max position)
     const [rankOptions, setRankOptions] = useState(["Top 10", "Top 20", "Top 30", "Top 40"]);
 
+    const cityParamStr = useMemo(() => {
+        const clean = getLocationParam(city);
+        return clean && clean.toLowerCase() !== 'all' ? clean : undefined;
+    }, [city]);
+
+    const activePeriodParam = period && period !== 'Custom' && period !== 'All' ? period : undefined;
+    const catKey = (localValue.categories || []).join(',');
+    const brandKey = (localValue.brands || []).join(',');
+    const skuKey = (localValue.skus || []).join(';;');
+    const kwTypeKey = (localValue.keywordType || []).join(',');
+    const kwKey = (localValue.keywords || []).join(',');
+
     useEffect(() => {
         if (!open) return;
 
@@ -412,43 +423,52 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, selectedPlatform, 
             setFilterOptions(prev => ({ ...prev, loading: true, error: null }));
 
             try {
-                const params = new URLSearchParams();
-                if (selectedChannel && selectedChannel !== 'All') params.append('channel', selectedChannel);
-                if (selectedPlatform && selectedPlatform !== 'All') params.append('platform', selectedPlatform);
+                const buildVisParams = (excludeKey) => {
+                    const p = {
+                        channel: selectedChannel && selectedChannel !== 'All' ? selectedChannel : undefined,
+                        platform: selectedPlatform && selectedPlatform !== 'All' ? selectedPlatform : undefined,
+                        city: cityParamStr,
+                        period: activePeriodParam,
+                        startDate: startDate || undefined,
+                        endDate: endDate || undefined,
+                    };
+                    if (excludeKey !== 'categories' && localValue.categories?.length) p.format = localValue.categories.join(',');
+                    if (excludeKey !== 'brands' && localValue.brands?.length) p.brand = localValue.brands.join(',');
+                    if (excludeKey !== 'skus' && localValue.skus?.length) p.sku = localValue.skus[0];
+                    if (excludeKey !== 'keywordType' && localValue.keywordType?.length) p.keywordType = localValue.keywordType.join(',');
+                    if (excludeKey !== 'keywords' && localValue.keywords?.length) p.keyword = localValue.keywords.join(',');
+                    return p;
+                };
 
-                // Fetch basic competition filters (Category, Brand, SKU) from watchtower (rb_pdp_olap)
-                const watchtowerPromise = axiosInstance.get(`/watchtower/competition-filter-options?${params.toString()}`);
-                
-                // Fetch Keyword Types and Keywords from rb_kw_olap table
-                const keywordTypePromise = axiosInstance.get(`/visibility-analysis/keyword-types?platform=${selectedPlatform || 'All'}`);
-                
-                const kwParams = new URLSearchParams();
-                kwParams.append('platform', selectedPlatform || 'All');
-                if (localValue.categories.length) kwParams.append('category', localValue.categories.join(','));
-                if (localValue.brands.length) kwParams.append('brand', localValue.brands.join(','));
-                const keywordPromise = axiosInstance.get(`/visibility-analysis/keywords?${kwParams.toString()}`);
-
-                const [watchtowerRes, keywordTypeRes, keywordRes, maxPosRes] = await Promise.all([
-                    watchtowerPromise,
-                    keywordTypePromise,
-                    keywordPromise,
-                    axiosInstance.get('/visibility-analysis/max-position').catch(err => {
+                const [catRes, brandRes, skuRes, keywordTypeRes, keywordRes, maxPosRes] = await Promise.all([
+                    axiosInstance.get('/visibility-analysis/filter-options', { params: { filterType: 'formats', ...buildVisParams('categories') } }),
+                    axiosInstance.get('/visibility-analysis/filter-options', { params: { filterType: 'brands', ownBrandsOnly: true, ...buildVisParams('brands') } }),
+                    axiosInstance.get('/visibility-analysis/filter-options', { params: { filterType: 'skus', ownBrandsOnly: true, ...buildVisParams('skus') } }),
+                    axiosInstance.get('/visibility-analysis/filter-options', { params: { filterType: 'keywordTypes', ...buildVisParams('keywordType') } }),
+                    axiosInstance.get('/visibility-analysis/filter-options', { params: { filterType: 'keywords', ownBrandsOnly: true, ...buildVisParams('keywords') } }),
+                    axiosInstance.get('/visibility-analysis/max-position', {
+                        params: {
+                            channel: selectedChannel && selectedChannel !== 'All' ? selectedChannel : undefined,
+                            platform: selectedPlatform && selectedPlatform !== 'All' ? selectedPlatform : undefined,
+                            period: activePeriodParam,
+                            startDate: startDate || undefined,
+                            endDate: endDate || undefined,
+                        }
+                    }).catch(err => {
                         console.error('[FilterDialog Visibility] Error fetching max-position:', err);
                         return { data: { maxPos: 40 } };
                     })
                 ]);
 
-                if (watchtowerRes.data) {
-                    setFilterOptions({
-                        categories: (watchtowerRes.data.categories || []).filter(o => o && o !== 'All'),
-                        brands: (watchtowerRes.data.brands || []).filter(o => o && o !== 'All'),
-                        skus: (watchtowerRes.data.skuNames || watchtowerRes.data.skus || []).filter(o => o && o !== 'All'),
-                        keywordTypes: (keywordTypeRes.data || []).filter(o => o && o !== 'All'),
-                        keywords: (keywordRes.data || []).filter(o => o && o !== 'All'),
-                        loading: false,
-                        error: null
-                    });
-                }
+                setFilterOptions({
+                    categories: (catRes.data?.options || []).filter(o => o && o !== 'All'),
+                    brands: (brandRes.data?.options || []).filter(o => o && o !== 'All'),
+                    skus: (skuRes.data?.options || []).filter(o => o && o !== 'All'),
+                    keywordTypes: (keywordTypeRes.data?.options || []).filter(o => o && o !== 'All'),
+                    keywords: (keywordRes.data?.options || []).filter(o => o && o !== 'All'),
+                    loading: false,
+                    error: null
+                });
 
                 // Dynamic rank options based on max position from DB
                 const maxPos = maxPosRes?.data?.maxPos;
@@ -475,7 +495,8 @@ const FilterDialog = ({ open, onClose, mode, value, onChange, selectedPlatform, 
         };
 
         fetchFilterOptions();
-    }, [open, activeTab, localValue.categories, localValue.brands, selectedPlatform, selectedChannel]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, activeTab, catKey, brandKey, skuKey, kwTypeKey, kwKey, cityParamStr, selectedPlatform, selectedChannel, activePeriodParam, startDate, endDate]);
 
     const getListForTab = () => {
         if (activeTab === "category") return filterOptions.categories;
@@ -1269,8 +1290,7 @@ const BrandTable = ({
     ourBrands = [],
     filters,
     loading,
-    onDownload,
-    onBrandSelect
+    onDownload
 }) => {
     const { user } = useAuth();
     const { brands: contextOwnBrands, selectedBrand } = useContext(FilterContext);
@@ -1504,20 +1524,6 @@ const BrandTable = ({
                                                             Our Brand {ourBrandOutsideTop10.rank ? `(#${ourBrandOutsideTop10.rank})` : ''}
                                                         </span>
                                                     </div>
-                                                    {onBrandSelect && (ourBrandOutsideTop10.name || ourBrandOutsideTop10.brand) && !ourBrandOutsideTop10.isFallback && (
-                                                        <button
-                                                            type="button"
-                                                            onClick={(e) => {
-                                                                e.stopPropagation();
-                                                                onBrandSelect(ourBrandOutsideTop10.name || ourBrandOutsideTop10.brand);
-                                                            }}
-                                                            className="px-2 py-0.5 text-[10px] font-semibold text-amber-900 bg-amber-100/90 hover:bg-amber-600 hover:text-white border border-amber-300 hover:border-amber-600 rounded transition-all duration-150 flex items-center gap-1 shrink-0 cursor-pointer shadow-2xs"
-                                                            title={`View SKUs for ${ourBrandOutsideTop10.name || ourBrandOutsideTop10.brand}`}
-                                                        >
-                                                            <span>SKUs</span>
-                                                            <ArrowRight className="h-3 w-3" />
-                                                        </button>
-                                                    )}
                                                 </div>
                                             </td>
                                             <td className="px-3 py-2.5 text-right text-slate-900 font-semibold border-r border-amber-200">
@@ -1564,20 +1570,6 @@ const BrandTable = ({
                                                                 </span>
                                                             )}
                                                         </div>
-                                                        {onBrandSelect && brandName && (
-                                                            <button
-                                                                type="button"
-                                                                onClick={(e) => {
-                                                                    e.stopPropagation();
-                                                                    onBrandSelect(brandName);
-                                                                }}
-                                                                className="px-2 py-0.5 text-[10px] font-semibold text-blue-600 bg-blue-50 hover:bg-blue-600 hover:text-white border border-blue-200 hover:border-blue-600 rounded transition-all duration-150 flex items-center gap-1 shrink-0 cursor-pointer shadow-xs"
-                                                                title={`View SKUs for ${brandName}`}
-                                                            >
-                                                                <span>SKUs</span>
-                                                                <ArrowRight className="h-3 w-3" />
-                                                            </button>
-                                                        )}
                                                     </div>
                                                 </td>
                                                 <td className="px-3 py-2 text-right text-slate-900 font-medium">
@@ -1838,37 +1830,62 @@ const LocationSelect = ({ cities, value, onChange }) => {
 /*                             Main Component                                 */
 /* -------------------------------------------------------------------------- */
 
-const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeStep, externalFilters, externalCity }) => {
+const normalizeExternalFilterArray = (val, splitOnComma = true) => {
+    if (!val || val === 'All') return [];
+    if (Array.isArray(val)) return val.map(v => String(v).trim()).filter(v => v && v !== 'All');
+    const raw = String(val);
+    const parts = raw.includes(';;')
+        ? raw.split(';;')
+        : (splitOnComma ? raw.split(',') : [raw]);
+    return parts.map(v => v.trim()).filter(v => v && v !== 'All');
+};
+
+const VisibilityPlatformOverviewKpiShowcase = ({
+    selectedPlatform,
+    period,
+    startDate,
+    endDate,
+    timeStep,
+    externalFilters,
+    externalCity,
+    onFiltersChange,
+    onCityChange,
+}) => {
     const { selectedChannel, compareStart, compareEnd } = useContext(FilterContext);
     const [tab, setTab] = useState("brand");
     const [city, setCity] = useState(() => {
         if (externalCity && externalCity !== "All India" && externalCity !== "All Cities" && externalCity !== "All" && externalCity !== "Select All") {
-            return [externalCity];
+            return Array.isArray(externalCity) ? externalCity : String(externalCity).split(',').map(s => s.trim()).filter(Boolean);
         }
         return ["All Cities"];
     });
     const [filterDialogOpen, setFilterDialogOpen] = useState(false);
-    const [filters, setFilters] = useState(externalFilters || {
-        categories: [],
-        brands: [],
-        skus: [],
-        keywords: [],
-        keywordType: [],
-        rank: 'All'
+    const [filters, setFilters] = useState(() => {
+        if (!externalFilters) {
+            return { categories: [], brands: [], skus: [], keywords: [], keywordType: [], rank: 'All' };
+        }
+        return {
+            categories: normalizeExternalFilterArray(externalFilters.categories ?? externalFilters.Format),
+            brands: normalizeExternalFilterArray(externalFilters.brands ?? externalFilters.Brand),
+            skus: normalizeExternalFilterArray(externalFilters.skus ?? externalFilters.SKU, false),
+            keywords: normalizeExternalFilterArray(externalFilters.keywords ?? externalFilters.Keyword),
+            keywordType: normalizeExternalFilterArray(externalFilters.keywordType ?? externalFilters.Keyword_Type),
+            rank: externalFilters.rank || 'All',
+        };
     });
     const [viewMode, setViewMode] = useState("table");
     const [isCrossPlatformOpen, setIsCrossPlatformOpen] = useState(false);
 
-    // Sync external filters if provided
+    // Sync external filters from Drawer whenever drawerFilters change
     useEffect(() => {
         if (externalFilters) {
             setFilters(prev => {
                 const mapped = {
-                    categories: (externalFilters.Format && externalFilters.Format !== 'All') ? [externalFilters.Format] : [],
-                    brands: (externalFilters.Brand && externalFilters.Brand !== 'All') ? [externalFilters.Brand] : [],
-                    skus: (externalFilters.SKU && externalFilters.SKU !== 'All') ? [externalFilters.SKU] : [],
-                    keywords: (externalFilters.Keyword && externalFilters.Keyword !== 'All') ? [externalFilters.Keyword] : [],
-                    keywordType: (externalFilters.Keyword_Type && externalFilters.Keyword_Type !== 'All') ? [externalFilters.Keyword_Type] : [],
+                    categories: normalizeExternalFilterArray(externalFilters.categories ?? externalFilters.Format),
+                    brands: normalizeExternalFilterArray(externalFilters.brands ?? externalFilters.Brand),
+                    skus: normalizeExternalFilterArray(externalFilters.skus ?? externalFilters.SKU, false),
+                    keywords: normalizeExternalFilterArray(externalFilters.keywords ?? externalFilters.Keyword),
+                    keywordType: normalizeExternalFilterArray(externalFilters.keywordType ?? externalFilters.Keyword_Type),
                     rank: externalFilters.rank || 'All'
                 };
 
@@ -1878,17 +1895,30 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                 return prev;
             });
         }
-    }, [JSON.stringify(externalFilters)]);
+    }, [externalFilters]);
 
     useEffect(() => {
         if (externalCity) {
             if (externalCity === "All India" || externalCity === "All Cities" || externalCity === "All" || externalCity === "Select All") {
-                setCity(["All Cities"]);
+                setCity(prev => (Array.isArray(prev) && prev.length === 1 && prev[0] === "All Cities") ? prev : ["All Cities"]);
             } else {
-                setCity(Array.isArray(externalCity) ? externalCity : [externalCity]);
+                const nextCities = Array.isArray(externalCity)
+                    ? externalCity
+                    : String(externalCity).split(',').map(s => s.trim()).filter(Boolean);
+                setCity(prev => JSON.stringify(prev) === JSON.stringify(nextCities) ? prev : nextCities);
             }
         }
     }, [externalCity]);
+
+    const handleCityChange = useCallback((nextCity) => {
+        setCity(nextCity);
+        onCityChange?.(nextCity);
+    }, [onCityChange]);
+
+    const handleFiltersChange = useCallback((nextFilters) => {
+        setFilters(nextFilters);
+        onFiltersChange?.(nextFilters);
+    }, [onFiltersChange]);
 
     const [filterOptions, setFilterOptions] = useState({
         locations: ['All Cities'],
@@ -1902,21 +1932,55 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
     const [apiTrendData, setApiTrendData] = useState({});
     const [trendLoading, setTrendLoading] = useState(false);
 
+    const activePeriodParam = period && period !== 'Custom' && period !== 'All' ? period : undefined;
+    const catFilterKey = (filters.categories || []).join(',');
+    const brandFilterKey = (filters.brands || []).join(',');
+    const skuFilterKey = (filters.skus || []).join(';;');
+    const kwFilterKey = (filters.keywords || []).join(',');
+    const kwTypeFilterKey = (filters.keywordType || []).join(',');
+
     useEffect(() => {
         const fetchFilterOptions = async () => {
             try {
-                const res = await axiosInstance.get(`/visibility-analysis/filter-options?filterType=cities&channel=${selectedChannel || 'All'}&platform=${selectedPlatform || 'All'}`);
+                const res = await axiosInstance.get('/visibility-analysis/filter-options', {
+                    params: {
+                        filterType: 'cities',
+                        channel: selectedChannel || 'All',
+                        platform: selectedPlatform || 'All',
+                        period: activePeriodParam,
+                        startDate: startDate || undefined,
+                        endDate: endDate || undefined,
+                        format: filters.categories?.length ? filters.categories.join(',') : undefined,
+                        brand: filters.brands?.length ? filters.brands.join(',') : undefined,
+                        sku: filters.skus?.length ? filters.skus[0] : undefined,
+                        keyword: filters.keywords?.length ? filters.keywords.join(',') : undefined,
+                        keywordType: filters.keywordType?.length ? filters.keywordType.join(',') : undefined,
+                    }
+                });
                 if (res.data) {
                     const raw = res.data.options || [];
                     const clean = raw.filter(c => c !== 'Select All' && c !== 'All' && c !== 'All India' && c !== 'All Cities');
                     setFilterOptions(prev => ({ ...prev, locations: ['All Cities', ...clean] }));
+                    setCity(prevCity => {
+                        if (!Array.isArray(prevCity) || prevCity.length === 0 || prevCity.includes('All Cities') || prevCity.includes('All')) {
+                            return prevCity;
+                        }
+                        const valid = prevCity.filter(c => clean.includes(c));
+                        if (valid.length !== prevCity.length) {
+                            const fallback = valid.length > 0 ? valid : ['All Cities'];
+                            onCityChange?.(fallback);
+                            return fallback;
+                        }
+                        return prevCity;
+                    });
                 }
             } catch (err) {
                 console.error('Failed to fetch city options:', err);
             }
         };
         fetchFilterOptions();
-    }, [selectedChannel, selectedPlatform]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedChannel, selectedPlatform, activePeriodParam, startDate, endDate, catFilterKey, brandFilterKey, skuFilterKey, kwFilterKey, kwTypeFilterKey]);
 
     useEffect(() => {
         const fetchCompetitionData = async () => {
@@ -1929,7 +1993,9 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                     format: filters.categories.length > 0 ? filters.categories.join(',') : 'All',
                     brand: filters.brands.length > 0 ? filters.brands.join(',') : 'All',
                     skus: filters.skus.length > 0 ? (filters.skus.length === 1 ? filters.skus[0] : JSON.stringify(filters.skus)) : 'All',
-                    period: period || '1M',
+                    period: activePeriodParam || '1M',
+                    startDate: startDate || undefined,
+                    endDate: endDate || undefined,
                     channel: selectedChannel || 'All',
                     keyword: filters.keywords.length > 0 ? filters.keywords.join(',') : 'All',
                     keywordType: filters.keywordType.length > 0 ? filters.keywordType.join(',') : 'All',
@@ -1983,7 +2049,8 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
             }
         };
         fetchCompetitionData();
-    }, [city, filters.brands, filters.categories, filters.keywords, filters.keywordType, filters.rank, selectedPlatform, period, selectedChannel, compareStart, compareEnd]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [city, filters.brands, filters.categories, filters.skus, filters.keywords, filters.keywordType, filters.rank, selectedPlatform, activePeriodParam, startDate, endDate, selectedChannel, compareStart, compareEnd]);
 
     const selectionCount = filters.categories.length + filters.brands.length + filters.skus.length + filters.keywords.length + filters.keywordType.length + (filters.rank !== 'All' ? 1 : 0);
 
@@ -2109,7 +2176,9 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                     location: getLocationParam(city),
                     format: filters.categories.length > 0 ? filters.categories.join(',') : 'All',
                     dimension: tab,
-                    period: period || '1M',
+                    period: activePeriodParam || '1M',
+                    startDate: startDate || undefined,
+                    endDate: endDate || undefined,
                     timeStep: timeStep,
                     channel: selectedChannel || 'All',
                     keyword: filters.keywords.length > 0 ? filters.keywords.join(',') : 'All',
@@ -2131,18 +2200,8 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
             }
         };
         fetchBrandTrends();
-    }, [viewMode, city, visibleIds, filters.categories, filters.keywords, filters.keywordType, filters.rank, period, timeStep, selectedChannel, tab, compareStart, compareEnd]);
-
-
-
-    const handleBrandSelect = useCallback((brandName) => {
-        if (!brandName) return;
-        setFilters((prev) => ({
-            ...prev,
-            brands: [brandName],
-        }));
-        setTab("sku");
-    }, []);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [viewMode, city, visibleIds, filters.categories, filters.keywords, filters.keywordType, filters.rank, activePeriodParam, startDate, endDate, timeStep, selectedChannel, tab, compareStart, compareEnd]);
 
     return (
         <div className="flex-col bg-slate-50 text-slate-900">
@@ -2159,7 +2218,7 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                     <LocationSelect
                         cities={filterOptions.locations}
                         value={city}
-                        onChange={setCity}
+                        onChange={handleCityChange}
                     />
 
                     <Button variant="outline" size="sm" className="relative bg-white" onClick={() => setFilterDialogOpen(true)}>
@@ -2189,7 +2248,8 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                     setTab(v);
                     setViewMode("table");
                     if (v === "brand") {
-                        setFilters((prev) => ({ ...prev, brands: [] }));
+                        const cleared = { ...filters, brands: [] };
+                        handleFiltersChange(cleared);
                     }
                 }}
                 className="w-full"
@@ -2198,7 +2258,6 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                     <div className="flex items-center gap-3">
                         <TabsList className="bg-slate-100">
                             <TabsTrigger value="brand" className="px-4">Brands</TabsTrigger>
-                            <TabsTrigger value="sku" className="px-4">SKUs</TabsTrigger>
                         </TabsList>
 
                         <button
@@ -2226,7 +2285,6 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                             filters={filters}
                             loading={apiLoading}
                             onDownload={handleDownloadCompetitionExcel}
-                            onBrandSelect={handleBrandSelect}
                         />
                     )}
                     {viewMode === "trend" && <TrendView mode="brand" visibleIds={visibleIds} setVisibleIds={setVisibleIds} allPossibleIds={allPossibleIds} city={city} onBackToTable={() => setViewMode("table")} onSwitchToKpi={() => setViewMode("kpi")} apiTrendData={apiTrendData} trendLoading={trendLoading} />}
@@ -2245,15 +2303,19 @@ const VisibilityPlatformOverviewKpiShowcase = ({ selectedPlatform, period, timeS
                 onClose={() => setFilterDialogOpen(false)}
                 mode={tab}
                 value={filters}
-                onChange={setFilters}
+                onChange={handleFiltersChange}
                 selectedPlatform={selectedPlatform}
                 city={city}
+                period={period}
+                startDate={startDate}
+                endDate={endDate}
             />
 
             <CrossPlatformMatrixModal
                 open={isCrossPlatformOpen}
                 onClose={() => setIsCrossPlatformOpen(false)}
-                initialLevel={tab === 'sku' ? 'sku' : 'brand'}
+                initialLevel="brand"
+                hideSkuTab={true}
                 enableSubCategoryFilter={true}
                 initialFilters={{ categories: filters?.categories || [] }}
                 kpiColumns={VISIBILITY_KPI_COLUMNS}

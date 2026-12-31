@@ -24,7 +24,7 @@ import { HelpOutline as HelpIcon } from "@mui/icons-material";
 import { useHelp } from "../../utils/HelpContext";
 import React, { useRef, useState, useEffect, useMemo } from 'react'
 import dayjs from 'dayjs'
-import { isPrestigeAccount, isPrestigeHiddenKpi } from '../../utils/tenantConfig'
+import { isPrestigeAccount, isPrestigeHiddenKpi, isPidiliteAccount, formatCurrencyInLacs } from '../../utils/tenantConfig'
 
 // ---------- Helpers ----------
 
@@ -165,12 +165,13 @@ function getFallbackPrevValue(valueStr, deltaNum) {
     const prev = num / (1 + deltaNum / 100);
     const hasRupee = String(valueStr).includes('₹');
     const isCr = String(valueStr).toLowerCase().includes('cr');
+    const isLacsPlural = String(valueStr).toLowerCase().includes('lacs');
     const isLac = String(valueStr).toLowerCase().includes('lac') || String(valueStr).toLowerCase().includes('lakh');
     const isK = String(valueStr).toLowerCase().includes('k');
     const isPct = String(valueStr).includes('%');
 
     if (isCr) return `${hasRupee ? '₹' : ''}${prev.toFixed(2)} Cr`;
-    if (isLac) return `${hasRupee ? '₹' : ''}${prev.toFixed(2)} Lac`;
+    if (isLac) return `${hasRupee ? '₹' : ''}${prev.toFixed(2)} ${isLacsPlural ? 'Lacs' : 'Lac'}`;
     if (isK) return `${hasRupee ? '₹' : ''}${Math.round(prev)}K`;
     if (isPct) return `${prev.toFixed(2)}%`;
     if (String(valueStr).includes('.')) {
@@ -1053,12 +1054,16 @@ const DetailedSparklineCard = ({ kpi, loading = false, helpMenu }) => {
                                         return ['N/A', ''];
                                     }
                                     if (typeof value !== 'number') return [value, ''];
-                                    let isCurrency = kpi.title?.toLowerCase().includes('sales') || kpi.title?.toLowerCase().includes('size') || kpi.title?.toLowerCase().includes('(cr)') || kpi.title?.toLowerCase().includes('price') || kpi.title?.toLowerCase().includes('mrp') || kpi.title?.toLowerCase().includes('asp');
+                                    let isCurrency = kpi.title?.toLowerCase().includes('sales') || kpi.title?.toLowerCase().includes('offtake') || kpi.title?.toLowerCase().includes('spend') || kpi.title?.toLowerCase().includes('psl') || kpi.title?.toLowerCase().includes('size') || kpi.title?.toLowerCase().includes('(cr)') || kpi.title?.toLowerCase().includes('price') || kpi.title?.toLowerCase().includes('mrp') || kpi.title?.toLowerCase().includes('asp');
                                     let isPercentage = kpi.title?.includes('%') || kpi.subtitle?.includes('%') || kpi.title?.toLowerCase().includes('share') || kpi.title?.toLowerCase().includes('availability');
                                     let prefix = isCurrency ? '₹ ' : '';
                                     let suffix = isPercentage ? '%' : '';
+                                    const kpiNorm = String(kpi.id || kpi.title || '').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+                                    const useLacsForPidilite = isPidiliteAccount() && ['offtake', 'offtakes', 'spend', 'inorganic_sales', 'inorganic', 'inorg_sales', 'psl', 'avail_card_psl', 'potential_sales_loss', 'sales'].some(t => kpiNorm === t || kpiNorm.includes('psl') || kpiNorm.includes('offtake') || kpiNorm.includes('sales'));
                                     let formatted = (value > 0 && value < 10) ? value.toFixed(2) : value.toFixed(1);
-                                    if (Math.abs(value) >= 10000000) formatted = `${(value / 10000000).toFixed(2)} Cr`;
+                                    if (useLacsForPidilite && Math.abs(value) >= 100000) {
+                                        formatted = formatCurrencyInLacs(value, { prefix: '' });
+                                    } else if (Math.abs(value) >= 10000000) formatted = `${(value / 10000000).toFixed(2)} Cr`;
                                     else if (Math.abs(value) >= 100000) formatted = `${(value / 100000).toFixed(2)} L`;
                                     else if (Math.abs(value) >= 1000) formatted = `${(value / 1000).toFixed(2)} K`;
                                     return [`${prefix}${formatted}${suffix}`, ''];

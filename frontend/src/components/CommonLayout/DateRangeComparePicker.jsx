@@ -121,7 +121,7 @@ export default function DateRangeComparePicker({
 
 
     const [compareOn, setCompareOn] = useState(true);
-    const [compareMode, setCompareMode] = useState("Prev");
+    const [compareMode, setCompareMode] = useState("Month");
 
     const computedCompare = useMemo(() => {
         const range = computeCompareRange(start, end, compareMode);
@@ -167,7 +167,7 @@ export default function DateRangeComparePicker({
 
     useEffect(() => {
         if (compareMode !== "Custom" && !isCompareModeAvailable(compareMode)) {
-            const availableModes = ["Prev", "Month", "Year", "LYSM"].filter(m => isCompareModeAvailable(m));
+            const availableModes = ["Month", "Prev", "Year", "LYSM"].filter(m => isCompareModeAvailable(m));
             if (availableModes.length > 0) {
                 setCompareMode(availableModes[0]);
             } else {
@@ -380,7 +380,7 @@ export default function DateRangeComparePicker({
                         }}>
                             {/* Compare Tabs */}
                             <Box sx={{ display: 'flex', bgcolor: '#f8fafc', borderRadius: 2, p: 0.5, mb: 2.5, border: '1px solid #f1f5f9' }}>
-                                {["Prev", "Month", "Year", "LYSM", "Custom"].map(mode => {
+                                {["Month", "Prev", "Year", "LYSM", "Custom"].map(mode => {
                                     const available = isCompareModeAvailable(mode);
                                     return (
                                         <Box

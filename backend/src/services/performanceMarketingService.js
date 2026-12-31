@@ -3,6 +3,7 @@ import dayjs from 'dayjs';
 import weekOfYear from 'dayjs/plugin/weekOfYear.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn } from '../utils/schemaHelper.js';
+import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
 
 dayjs.extend(weekOfYear);
 
@@ -41,10 +42,19 @@ async function getPmSource() {
  */
 const performanceMarketingService = {
 
-    async getCategories() {
+    async getCategories(filters = {}) {
         try {
             const pmSource = await getPmSource();
-            const query = `SELECT DISTINCT ${pmSource.f.category} as category FROM ${pmSource.table} WHERE category IS NOT NULL AND category != '' ORDER BY category ASC`;
+            const f = pmSource.f;
+            const conds = [`${f.category} IS NOT NULL`, `${f.category} != ''`];
+            if (filters.platform && filters.platform !== 'All') {
+                const platforms = String(filters.platform).split(',').map(p => `'${p.trim().toLowerCase().replace(/'/g, "''")}'`).filter(Boolean);
+                if (platforms.length > 0) conds.push(`lower(${f.platform}) IN (${platforms.join(',')})`);
+            }
+            if (filters.startDate && filters.endDate && /^\d{4}-\d{2}-\d{2}$/.test(filters.startDate) && /^\d{4}-\d{2}-\d{2}$/.test(filters.endDate)) {
+                conds.push(`toDate(${f.date}) BETWEEN '${filters.startDate}' AND '${filters.endDate}'`);
+            }
+            const query = `SELECT DISTINCT ${f.category} as category FROM ${pmSource.table} WHERE ${conds.join(' AND ')} ORDER BY category ASC`;
             const rows = await queryClickHouse(query);
             return rows.map(r => r.category);
         } catch (error) {
@@ -228,11 +238,10 @@ const performanceMarketingService = {
                 const endDate = filters.endDate ? dayjs(filters.endDate) : (filters.maxAllowedDate ? dayjs(filters.maxAllowedDate) : dayjs());
                 const startDate = filters.startDate ? dayjs(filters.startDate) : endDate.subtract(29, 'days');
 
-                // Calculate previous period - based on exact duration
+                // Calculate previous period (explicit compare dates or exact same dates of previous month)
                 const duration = endDate.diff(startDate, 'day') + 1;
-                const prevEndDate = startDate.subtract(1, 'day');
-                const prevStartDate = prevEndDate.subtract(duration - 1, 'day');
-                const prevDuration = duration;
+                const { prevStart: prevStartDate, prevEnd: prevEndDate } = getComparisonPeriodRange(filters, startDate, endDate);
+                const prevDuration = prevEndDate.diff(prevStartDate, 'day') + 1;
 
                 const pmSource = await getPmSource();
                 const f = pmSource.f;
@@ -654,16 +663,22 @@ const performanceMarketingService = {
     /**
      * Get distinct platforms from rb_pm_olap for PM page
      */
-    async getPlatforms() {
-        const cacheKey = 'pm_platforms';
+    async getPlatforms(filters = {}) {
+        const { startDate = null, endDate = null } = filters || {};
+        const cacheKey = generateCacheKey('pm_platforms', { startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 const pmSource = await getPmSource();
+                const f = pmSource.f;
+                const conds = [`${f.platform} IS NOT NULL`];
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    conds.push(`toDate(${f.date}) BETWEEN '${startDate}' AND '${endDate}'`);
+                }
                 console.error("🔍 [Service] Fetching PM platforms...");
                 const query = `
-                    SELECT DISTINCT ${pmSource.f.platform} as Platform 
+                    SELECT DISTINCT ${f.platform} as Platform 
                     FROM ${pmSource.table}
-                    WHERE Platform IS NOT NULL
+                    WHERE ${conds.join(' AND ')}
                     ORDER BY Platform ASC
                 `;
                 const platforms = await queryClickHouse(query);
@@ -681,8 +696,9 @@ const performanceMarketingService = {
      * Get distinct brands from rb_pm_olap, optionally filtered by platform
      * @param {string} platform - Platform to filter by (optional)
      */
-    async getBrands(platform) {
-        const cacheKey = generateCacheKey('pm_brands', { platform });
+    async getBrands(platform, filters = {}) {
+        const { startDate = null, endDate = null } = filters || {};
+        const cacheKey = generateCacheKey('pm_brands', { platform, startDate, endDate });
         return await getCachedOrCompute(cacheKey, async () => {
             try {
                 const pmSource = await getPmSource();
@@ -691,8 +707,11 @@ const performanceMarketingService = {
                 let whereConditions = [`${f.brand} IS NOT NULL AND ${f.brand} != ''`];
 
                 if (platform && platform !== 'All') {
-                    const platforms = platform.split(',').map(p => `'${p.trim()}'`).join(',');
+                    const platforms = platform.split(',').map(p => `'${p.trim().replace(/'/g, "''")}'`).join(',');
                     whereConditions.push(`${f.platform} IN (${platforms})`);
+                }
+                if (startDate && endDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate) && /^\d{4}-\d{2}-\d{2}$/.test(endDate)) {
+                    whereConditions.push(`toDate(${f.date}) BETWEEN '${startDate}' AND '${endDate}'`);
                 }
 
                 const query = `
@@ -955,13 +974,12 @@ const performanceMarketingService = {
                 // Calculate duration of selected range
                 const duration = endDate.diff(startDate, 'day') + 1;
 
-                // M-1: Previous period (same duration, immediately before startDate)
-                const m1EndDate = startDate.subtract(1, 'day');
-                const m1StartDate = m1EndDate.subtract(duration - 1, 'day');
+                // M-1: Previous period (explicit compare dates or exact same dates of previous month)
+                const { prevStart: m1StartDate, prevEnd: m1EndDate } = getComparisonPeriodRange(filters, startDate, endDate);
 
-                // M-2: Period before M-1 (same duration)
-                const m2EndDate = m1StartDate.subtract(1, 'day');
-                const m2StartDate = m2EndDate.subtract(duration - 1, 'day');
+                // M-2: Period before M-1 (exact same dates 1 month prior to M-1)
+                const m2StartDate = m1StartDate.subtract(1, 'month');
+                const m2EndDate = m1EndDate.subtract(1, 'month');
 
                 console.log("📅 Date ranges:", {
                     current: `${startDate.format('YYYY-MM-DD')} to ${endDate.format('YYYY-MM-DD')}`,

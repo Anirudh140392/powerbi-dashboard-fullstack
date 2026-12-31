@@ -156,9 +156,9 @@ export const MarketShareCompetitionFilterOptions = async (req, res) => {
 
 export const MarketShareTopFilterOptions = async (req, res) => {
     try {
-        const { channel } = req.query;
-        console.log("Market Share Top Filter Options request received, channel:", channel);
-        const result = await getMarketShareTopFilterOptions(channel);
+        const { channel, startDate, endDate } = req.query;
+        console.log("Market Share Top Filter Options request received:", { channel, startDate, endDate });
+        const result = await getMarketShareTopFilterOptions(channel, startDate, endDate);
 
         res.json({
             message: "Top filter options fetched successfully",
@@ -231,10 +231,10 @@ export const MarketShareLatestDate = async (req, res) => {
 
 export const MarketShareCascadedFilters = async (req, res) => {
     try {
-        const { platform, channel, category, brand, subCategory } = req.query;
+        const { platform, channel, category, brand, subCategory, subBrand, startDate, endDate } = req.query;
         console.log("Market Share Cascaded Filters request received:", req.query);
 
-        const result = await getMarketShareCascadedFilters(platform, channel, category, brand, subCategory);
+        const result = await getMarketShareCascadedFilters(platform, channel, category, brand, subCategory, subBrand, startDate, endDate);
 
         res.json({
             message: "Cascaded filters fetched successfully",

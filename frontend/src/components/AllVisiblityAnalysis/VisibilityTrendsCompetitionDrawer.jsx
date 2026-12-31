@@ -724,6 +724,21 @@ const SelectedFilterChip = ({ label, value, color = "#3B82F6" }) => (
   </Box>
 );
 
+const SOS_METRIC_IDS = new Set(["overall_sos", "sponsored_sos", "organic_sos"]);
+
+const hasActiveFilterValue = (val) => {
+  if (!val) return false;
+  if (Array.isArray(val)) {
+    const active = val.filter((v) => {
+      const s = String(v).trim().toLowerCase();
+      return s !== "" && s !== "all" && s !== "none";
+    });
+    return active.length > 0;
+  }
+  const str = String(val).trim().toLowerCase();
+  return str !== "" && str !== "all" && str !== "none";
+};
+
 /**
  * ---------------------------------------------------------------------------
  * MAIN COMPONENT
@@ -741,7 +756,7 @@ export default function VisibilityTrendsCompetitionDrawer({
   const { user } = useAuth();
   const isSugarUser = user?.dbName === 'sugar';
 
-  const { platform: globalPlatform, selectedBrand, selectedLocation, selectedCategory, selectedChannel, selectedKeywordType, selectedKeyword, selectedRank, compareStart, compareEnd } = useContext(FilterContext);
+  const { platform: globalPlatform, selectedBrand, selectedLocation, selectedCategory, selectedChannel, selectedKeywordType, selectedKeyword, selectedRank, timeStart, timeEnd, userSetDate, compareStart, compareEnd } = useContext(FilterContext);
 
   const [view, setView] = useState(isSugarUser ? "Trends" : "Trends"); // Default to Trends
   const [isCrossPlatformOpen, setIsCrossPlatformOpen] = useState(false);
@@ -780,8 +795,20 @@ export default function VisibilityTrendsCompetitionDrawer({
   const [skuSearchTerm, setSkuSearchTerm] = useState("");
   const [keywordSearchTerm, setKeywordSearchTerm] = useState("");
 
-  const [customStartDate, setCustomStartDate] = useState(dayjs().subtract(1, 'month'));
-  const [customEndDate, setCustomEndDate] = useState(dayjs());
+  const [customStartDate, setCustomStartDate] = useState(() => timeStart ? dayjs(timeStart) : dayjs().subtract(1, 'month'));
+  const [customEndDate, setCustomEndDate] = useState(() => timeEnd ? dayjs(timeEnd) : dayjs());
+
+  useEffect(() => {
+    if (open && userSetDate && timeStart && timeEnd) {
+      setRange("Custom");
+      setCustomStartDate(dayjs(timeStart));
+      setCustomEndDate(dayjs(timeEnd));
+    }
+  }, [open, userSetDate, timeStart, timeEnd]);
+
+  const activeRangeStartDate = range === "Custom" && customStartDate ? dayjs(customStartDate).format("YYYY-MM-DD") : undefined;
+  const activeRangeEndDate = range === "Custom" && customEndDate ? dayjs(customEndDate).format("YYYY-MM-DD") : undefined;
+  const activePeriodParam = range !== "Custom" ? range : undefined;
 
   const [addSkuOpen, setAddSkuOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] = useState("Blinkit");
@@ -922,9 +949,14 @@ export default function VisibilityTrendsCompetitionDrawer({
       try {
         console.log("[VisibilityTrendsDrawer] Fetching filter options with", drawerFilters);
 
-        // Build params for each filter type, respecting all other currently selected filters
+        // Build params for each filter type, respecting all other currently selected filters + selected DATE
         const getBaseParams = (excludeType) => {
           const p = { channel: selectedChannel || 'All' };
+          if (activePeriodParam) p.period = activePeriodParam;
+          if (activeRangeStartDate && activeRangeEndDate) {
+            p.startDate = activeRangeStartDate;
+            p.endDate = activeRangeEndDate;
+          }
           if (excludeType !== 'platform' && drawerFilters.Platform !== 'All') p.platform = drawerFilters.Platform;
           if (excludeType !== 'format' && drawerFilters.Format !== 'All') p.format = drawerFilters.Format;
           if (excludeType !== 'city' && drawerFilters.City !== 'All' && drawerFilters.City !== 'All India') {
@@ -945,7 +977,15 @@ export default function VisibilityTrendsCompetitionDrawer({
           axiosInstance.get('/visibility-analysis/filter-options', { params: { filterType: 'skus', ...getBaseParams('sku'), ownBrandsOnly: true } }),
           axiosInstance.get('/visibility-analysis/filter-options', { params: { filterType: 'keywordTypes', ...getBaseParams('keywordType') } }),
           axiosInstance.get('/visibility-analysis/filter-options', { params: { filterType: 'keywords', ...getBaseParams('keyword'), ownBrandsOnly: true } }),
-          axiosInstance.get('/visibility-analysis/max-position').catch(err => {
+          axiosInstance.get('/visibility-analysis/max-position', {
+            params: {
+              channel: selectedChannel || 'All',
+              platform: drawerFilters.Platform !== 'All' ? drawerFilters.Platform : undefined,
+              period: activePeriodParam,
+              startDate: activeRangeStartDate,
+              endDate: activeRangeEndDate,
+            }
+          }).catch(err => {
             console.error('[VisibilityTrendsDrawer] Error fetching max-position:', err);
             return { data: { maxPos: 40 } };
           })
@@ -1034,7 +1074,10 @@ export default function VisibilityTrendsCompetitionDrawer({
     drawerFilters.Brand,
     drawerFilters.Keyword_Type,
     drawerFilters.Keyword,
-    drawerFilters.SKU
+    drawerFilters.SKU,
+    activePeriodParam,
+    activeRangeStartDate,
+    activeRangeEndDate
   ]);
 
   // ===================== FETCH TREND DATA =====================
@@ -1099,25 +1142,25 @@ export default function VisibilityTrendsCompetitionDrawer({
     };
   }, [view, range, selectedPlatform, timeStep, allTrendMeta.context.audience, open, drawerFilters, selectedChannel, customStartDate, customEndDate, compareStart, compareEnd]);
 
-  // Clear offtake if keyword filter applied, clear search_rank if keyword filter NOT applied
+  const hasKeywordFilter = hasActiveFilterValue(drawerFilters.Keyword) || hasActiveFilterValue(drawerFilters.Keyword_Type);
+  const hasSkuFilter = hasActiveFilterValue(drawerFilters.SKU);
+
+  // Keep activeMetrics valid when Keyword / SKU filters change:
+  // - When SKU filter is active: disallow SOS metrics, allow Search Rank and Offtake
+  // - When Keyword filter is active: hide Offtake, allow Search Rank
+  // - When neither is active: disallow Search Rank
   useEffect(() => {
-    const isNotAll = (val) => {
-      if (!val) return false;
-      if (Array.isArray(val)) {
-        if (val.length === 0) return false;
-        return !val.some(v => String(v).toLowerCase() === 'all');
-      }
-      return String(val).toLowerCase() !== 'all';
-    };
-
-    const hasKeywordFilter = isNotAll(drawerFilters.Keyword) || isNotAll(drawerFilters.Keyword_Type);
-
-    if (hasKeywordFilter) {
-      setActiveMetrics(prev => prev.filter(m => m !== "offtake"));
-    } else {
-      setActiveMetrics(prev => prev.filter(m => m !== "search_rank"));
-    }
-  }, [drawerFilters.Keyword, drawerFilters.Keyword_Type]);
+    setActiveMetrics((prev) => {
+      const filtered = prev.filter((m) => {
+        if (hasKeywordFilter && m === "offtake") return false;
+        if (hasSkuFilter && SOS_METRIC_IDS.has(m)) return false;
+        if (!hasKeywordFilter && !hasSkuFilter && m === "search_rank") return false;
+        return true;
+      });
+      if (filtered.length > 0) return filtered;
+      return [hasSkuFilter ? "search_rank" : "overall_sos"];
+    });
+  }, [hasKeywordFilter, hasSkuFilter]);
 
   // ===================== FETCH COMPETITION DATA =====================
   // Fetch competition data when drawer opens (not just when Competition view is selected)
@@ -1566,7 +1609,9 @@ export default function VisibilityTrendsCompetitionDrawer({
           />
           <SelectedFilterChip
             label="Date"
-            value={range}
+            value={range === "Custom" && activeRangeStartDate && activeRangeEndDate
+              ? `${dayjs(activeRangeStartDate).format("DD MMM YY")} - ${dayjs(activeRangeEndDate).format("DD MMM YY")}`
+              : range}
           />
 
           {/* Clear All Drawer Filters */}
@@ -1724,22 +1769,13 @@ export default function VisibilityTrendsCompetitionDrawer({
               >
                 <Box display="flex" gap={1.5} flexWrap="wrap">
                   {trendMeta.metrics.map((m) => {
-                    const isNotAll = (val) => {
-                      if (!val) return false;
-                      if (Array.isArray(val)) {
-                        if (val.length === 0) return false;
-                        return !val.some(v => String(v).toLowerCase() === 'all');
-                      }
-                      return String(val).toLowerCase() !== 'all';
-                    };
-
-                    const hasKeywordFilter = isNotAll(drawerFilters.Keyword) || isNotAll(drawerFilters.Keyword_Type);
-
                     if ((hasKeywordFilter && m.id === "offtake") || (isPrestigeAccount() && (isPrestigeHiddenKpi(m.id) || isPrestigeHiddenKpi(m.label)))) {
                       return null;
                     }
 
-                    const isDisabled = !hasKeywordFilter && m.id === "search_rank";
+                    const isDisabled =
+                      (hasSkuFilter && SOS_METRIC_IDS.has(m.id)) ||
+                      (!hasKeywordFilter && !hasSkuFilter && m.id === "search_rank");
 
                     return (
                       <MetricChip
@@ -1748,13 +1784,14 @@ export default function VisibilityTrendsCompetitionDrawer({
                         color={m.color}
                         active={activeMetrics.includes(m.id) && !isDisabled}
                         disabled={isDisabled}
-                        onClick={() =>
+                        onClick={() => {
+                          if (isDisabled) return;
                           setActiveMetrics((prev) =>
                             prev.includes(m.id)
                               ? prev.filter((x) => x !== m.id)
                               : [...prev, m.id]
-                          )
-                        }
+                          );
+                        }}
                       />
                     );
                   })}
@@ -1818,20 +1855,78 @@ export default function VisibilityTrendsCompetitionDrawer({
 
         {/* COMPETITION VIEW */}
         {view === "Competition" && (
-          <VisibilityPlatformOverviewKpiShowcase
-            selectedPlatform={drawerFilters.Platform !== 'All' ? drawerFilters.Platform : (selectedColumn || selectedPlatform || 'All')}
-            period={range === "Custom" ? "1M" : range}
-            timeStep={timeStep}
-            externalCity={drawerFilters.City === 'All' ? 'All India' : drawerFilters.City}
-            externalFilters={{
-              categories: drawerFilters.Format !== 'All' ? [drawerFilters.Format] : [],
-              brands: drawerFilters.Brand !== 'All' ? [drawerFilters.Brand] : [],
-              skus: drawerFilters.SKU !== 'All' ? [drawerFilters.SKU] : [],
-              keywords: drawerFilters.Keyword !== 'All' ? [drawerFilters.Keyword] : [],
-              keywordType: drawerFilters.Keyword_Type !== 'All' ? [drawerFilters.Keyword_Type] : [],
-              rank: drawerFilters.Rank || 'All'
-            }}
-          />
+          <Box display="flex" flexDirection="column" gap={1.5}>
+            <Box display="flex" alignItems="center" justifyContent="flex-end" gap={1.5} flexWrap="wrap">
+              <Typography variant="caption" sx={{ color: '#64748B', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Date
+              </Typography>
+              <PillToggleGroup value={range} onChange={setRange} options={trendMeta.rangeOptions} />
+              {range === "Custom" && (
+                <Box display="flex" gap={1}>
+                  <DatePicker
+                    value={customStartDate}
+                    onChange={(newValue) => setCustomStartDate(newValue)}
+                    slotProps={{ textField: { size: 'small', sx: { width: 110, '& .MuiInputBase-root': { fontSize: '0.75rem', height: '28px', borderRadius: '999px', backgroundColor: '#F3F4F6', '& fieldset': { border: 'none' } } } } }}
+                    format="DD/MM/YY"
+                  />
+                  <DatePicker
+                    value={customEndDate}
+                    onChange={(newValue) => setCustomEndDate(newValue)}
+                    slotProps={{ textField: { size: 'small', sx: { width: 110, '& .MuiInputBase-root': { fontSize: '0.75rem', height: '28px', borderRadius: '999px', backgroundColor: '#F3F4F6', '& fieldset': { border: 'none' } } } } }}
+                    format="DD/MM/YY"
+                  />
+                </Box>
+              )}
+            </Box>
+
+            <VisibilityPlatformOverviewKpiShowcase
+              selectedPlatform={drawerFilters.Platform !== 'All' ? drawerFilters.Platform : (selectedColumn || selectedPlatform || 'All')}
+              period={range}
+              startDate={activeRangeStartDate}
+              endDate={activeRangeEndDate}
+              timeStep={timeStep}
+              externalCity={drawerFilters.City === 'All' ? 'All India' : drawerFilters.City}
+              externalFilters={{
+                Format: drawerFilters.Format,
+                Brand: drawerFilters.Brand,
+                SKU: drawerFilters.SKU,
+                Keyword: drawerFilters.Keyword,
+                Keyword_Type: drawerFilters.Keyword_Type,
+                rank: drawerFilters.rank || 'All'
+              }}
+              onCityChange={(nextCity) => {
+                const normalizedCity = (!nextCity || (Array.isArray(nextCity) && (nextCity.length === 0 || nextCity.includes('All Cities') || nextCity.includes('All') || nextCity.includes('All India'))))
+                  ? 'All'
+                  : (Array.isArray(nextCity) ? nextCity.join(', ') : nextCity);
+                setDrawerFilters(prev => prev.City === normalizedCity ? prev : { ...prev, City: normalizedCity });
+              }}
+              onFiltersChange={(nextFilters) => {
+                const toDrawerVal = (arr, sep = ', ') => (Array.isArray(arr) && arr.length > 0 ? arr.join(sep) : 'All');
+                setDrawerFilters(prev => {
+                  const updated = {
+                    ...prev,
+                    Format: toDrawerVal(nextFilters?.categories),
+                    Brand: toDrawerVal(nextFilters?.brands),
+                    SKU: toDrawerVal(nextFilters?.skus, ';;'),
+                    Keyword: toDrawerVal(nextFilters?.keywords),
+                    Keyword_Type: toDrawerVal(nextFilters?.keywordType),
+                    rank: nextFilters?.rank || 'All',
+                  };
+                  if (
+                    prev.Format === updated.Format &&
+                    prev.Brand === updated.Brand &&
+                    prev.SKU === updated.SKU &&
+                    prev.Keyword === updated.Keyword &&
+                    prev.Keyword_Type === updated.Keyword_Type &&
+                    prev.rank === updated.rank
+                  ) {
+                    return prev;
+                  }
+                  return updated;
+                });
+              }}
+            />
+          </Box>
         )}
 
         {/* COMPARE SKUs VIEW */}
@@ -2354,7 +2449,8 @@ export default function VisibilityTrendsCompetitionDrawer({
         <CrossPlatformMatrixModal
           open={isCrossPlatformOpen}
           onClose={() => setIsCrossPlatformOpen(false)}
-          initialLevel={compTab === "SKUs" ? "sku" : "brand"}
+          initialLevel="brand"
+          hideSkuTab={true}
           enableSubCategoryFilter={true}
           initialFilters={{
             ...(drawerFilters?.Format && drawerFilters.Format !== "All"

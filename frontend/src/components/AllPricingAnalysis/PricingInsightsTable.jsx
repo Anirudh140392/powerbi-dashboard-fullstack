@@ -45,7 +45,7 @@ function TrendPill({ value }) {
                 : "bg-emerald-50 text-emerald-600 border-emerald-100 hover:bg-emerald-100"
         )}>
             {isDown ? <ArrowDownRight size={14} strokeWidth={2} /> : <ArrowUpRight size={14} strokeWidth={2} />}
-            {Math.abs(value).toFixed(1)}%
+            {value > 0 ? "+" : value < 0 ? "-" : ""}{Math.abs(value).toFixed(1)}%
         </div>
     );
 }
@@ -98,13 +98,13 @@ const PricingInsightsTable = ({ sku, onClose, insightType }) => {
     }, [sortedData, page, rowsPerPage]);
 
     const handleExportCSV = () => {
-        const headers = ["City", "Current Discount %", "Change %", "OSA %", "Offtake"];
+        const headers = ["City", "Current Discount %", "Discount Change %", "OSA %", "Offtake"];
         const csvRows = [
             headers.join(","),
             ...sortedData.map(item => [
                 `"${item.name}"`,
                 item.discount.toFixed(1),
-                item.change.toFixed(1),
+                (item.discountChange ?? -item.change).toFixed(1),
                 (item.osa || 0).toFixed(1),
                 (item.offtakes || 0).toLocaleString(),
             ].join(","))
@@ -218,7 +218,7 @@ const PricingInsightsTable = ({ sku, onClose, insightType }) => {
                                                 <Typography sx={{ fontSize: '12px', fontWeight: 600, color: '#1e293b' }}>
                                                     {row.discount.toFixed(1)}%
                                                 </Typography>
-                                                <TrendPill value={row.change} />
+                                                <TrendPill value={row.discountChange ?? -row.change} />
                                             </Stack>
                                         </TableCell>
                                         <TableCell align="center">

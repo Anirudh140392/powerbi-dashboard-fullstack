@@ -1,4 +1,4 @@
-import React, { useState, useContext, useEffect, useCallback } from "react";
+import React, { useState, useContext, useEffect, useCallback, useRef } from "react";
 import dayjs from "dayjs";
 import {
   Box,
@@ -245,8 +245,78 @@ const DarkTooltip = ({ active, payload, labelKey = "label" }) => {
   );
 };
 
+const parseFiscalYearBounds = (fyStr) => {
+  const match = String(fyStr || "").trim().match(/^(?:fy\s*)?(\d{2,4})\s*-\s*(\d{2,4})$/i);
+  if (!match) return null;
+
+  let startYear = parseInt(match[1], 10);
+  if (startYear < 100) startYear += 2000;
+
+  let endYear = parseInt(match[2], 10);
+  if (endYear < 100) {
+    const century = Math.floor(startYear / 100) * 100;
+    endYear += century;
+    if (endYear < startYear) endYear += 100;
+  }
+
+  return {
+    startYear,
+    endYear,
+    start: dayjs(`${startYear}-04-01`),
+    end: dayjs(`${endYear}-03-31`),
+  };
+};
+
+const getQuarterRangeInFy = (fyBounds, quarterStr) => {
+  const q = String(quarterStr || "").trim().toUpperCase();
+  const { startYear, endYear } = fyBounds;
+  if (q === "Q1") return { start: dayjs(`${startYear}-04-01`), end: dayjs(`${startYear}-06-30`) };
+  if (q === "Q2") return { start: dayjs(`${startYear}-07-01`), end: dayjs(`${startYear}-09-30`) };
+  if (q === "Q3") return { start: dayjs(`${startYear}-10-01`), end: dayjs(`${startYear}-12-31`) };
+  if (q === "Q4") return { start: dayjs(`${endYear}-01-01`), end: dayjs(`${endYear}-03-31`) };
+  return null;
+};
+
+const computeDateRangeForFyQuarter = (fiscalYears = [], quarters = [], minDate = null, maxDate = null) => {
+  if (fiscalYears.length > 0) {
+    const ranges = [];
+    for (const fy of fiscalYears) {
+      const bounds = parseFiscalYearBounds(fy);
+      if (!bounds) continue;
+      if (quarters.length > 0) {
+        for (const q of quarters) {
+          const qr = getQuarterRangeInFy(bounds, q);
+          if (qr) ranges.push(qr);
+        }
+      } else {
+        ranges.push({ start: bounds.start, end: bounds.end });
+      }
+    }
+    if (ranges.length === 0) return null;
+
+    let minStart = ranges[0].start;
+    let maxEnd = ranges[0].end;
+    for (const r of ranges) {
+      if (r.start.isBefore(minStart)) minStart = r.start;
+      if (r.end.isAfter(maxEnd)) maxEnd = r.end;
+    }
+
+    if (minDate && minStart.isBefore(minDate)) minStart = minDate;
+    if (maxDate && maxEnd.isAfter(maxDate)) maxEnd = maxDate;
+    if (minStart.isAfter(maxEnd)) return null;
+    return [minStart, maxEnd];
+  }
+
+  // Quarter selected without Fiscal Year: span full available history so matching quarters across years are included
+  if (quarters.length > 0 && minDate && maxDate) {
+    return [minDate, maxDate];
+  }
+
+  return null;
+};
+
 // ── Main component ────────────────────────────────────────────────────────────
-export default function SecondarySummaryOverview() {
+export default function SecondarySummaryOverview({ onFiltersChange }) {
   const { openHelpWithMenu } = useHelp();
   const filterCtx = useContext(FilterContext) || {};
   const {
@@ -257,13 +327,22 @@ export default function SecondarySummaryOverview() {
     activeGranularity, setActiveGranularity,
   } = filterCtx;
 
+  const defaultDatesRef = useRef(null);
+  const preFyDatesRef = useRef(null);
+
   useEffect(() => {
     fetchSecondaryLatestDate().then((res) => {
       if (res?.success) {
         if (res.minDate) setMinDate(dayjs(res.minDate));
         if (res.maxDate) setMaxDate(dayjs(res.maxDate));
+        if (res.defaultStartDate && res.defaultEndDate) {
+          defaultDatesRef.current = {
+            start: dayjs(res.defaultStartDate),
+            end: dayjs(res.defaultEndDate),
+          };
+        }
       }
-    }).catch(() => {});
+    }).catch(() => { });
   }, []);
 
   const [salesMetric, setSalesMetric] = useState("MRP");
@@ -275,6 +354,10 @@ export default function SecondarySummaryOverview() {
     seller: [], platformName: [], brand: [], subBrand: [],
     sku: [], sapCode: [], fiscalYear: [], quarter: [],
   });
+
+  useEffect(() => {
+    onFiltersChange?.(filters);
+  }, [filters, onFiltersChange]);
 
   const applyGranularity = (granularity) => {
     setActiveGranularity(granularity);
@@ -306,7 +389,7 @@ export default function SecondarySummaryOverview() {
   useEffect(() => {
     fetchSecondaryFilterOptions(buildParams()).then((res) => {
       if (res?.success && res.data) setFilterOptions(res.data);
-    }).catch(() => {});
+    }).catch(() => { });
   }, [filters, timeStart, timeEnd]);
 
   // Fetch all chart data
@@ -323,10 +406,42 @@ export default function SecondarySummaryOverview() {
       if (q?.success) setQuarterData(q.data);
       if (b?.success) setBrandsData(b.data);
       if (t?.success) setTimelineData(t.data);
-    }).catch(() => {}).finally(() => setLoadingCharts(false));
+    }).catch(() => { }).finally(() => setLoadingCharts(false));
   }, [filters, timeStart, timeEnd, salesMetric, activeGranularity]);
 
-  const setFilter = (key, val) => setFilters((p) => ({ ...p, [key]: val }));
+  const restoreDefaultDateRange = useCallback(() => {
+    const fallback = preFyDatesRef.current || defaultDatesRef.current;
+    preFyDatesRef.current = null;
+    if (fallback?.start && fallback?.end && setTimeStart && setTimeEnd) {
+      setTimeStart(fallback.start);
+      setTimeEnd(fallback.end);
+      setUserSetDate?.(false);
+    }
+  }, [setTimeStart, setTimeEnd, setUserSetDate]);
+
+  const setFilter = (key, val) => {
+    setFilters((prev) => {
+      const next = { ...prev, [key]: val };
+      if (key === "fiscalYear" || key === "quarter") {
+        const hadPeriodFilter = prev.fiscalYear.length > 0 || prev.quarter.length > 0;
+        const hasPeriodFilter = next.fiscalYear.length > 0 || next.quarter.length > 0;
+
+        if (hasPeriodFilter) {
+          if (!hadPeriodFilter && timeStart && timeEnd) {
+            preFyDatesRef.current = { start: timeStart, end: timeEnd };
+          }
+          const range = computeDateRangeForFyQuarter(next.fiscalYear, next.quarter, minDate, maxDate);
+          if (range && setTimeStart && setTimeEnd) {
+            setTimeStart(range[0]);
+            setTimeEnd(range[1]);
+          }
+        } else if (hadPeriodFilter) {
+          restoreDefaultDateRange();
+        }
+      }
+      return next;
+    });
+  };
 
   const FILTERS = [
     { key: "seller", label: "Seller" },
@@ -368,7 +483,11 @@ export default function SecondarySummaryOverview() {
             )}
             <Box sx={{ ml: "auto", display: "flex", alignItems: "center", gap: 1 }}>
               {activeFilterCount > 0 && (
-                <Button size="small" onClick={() => setFilters({ seller: [], platformName: [], brand: [], subBrand: [], sku: [], sapCode: [], fiscalYear: [], quarter: [] })}
+                <Button size="small" onClick={() => {
+                  const hadPeriodFilter = filters.fiscalYear.length > 0 || filters.quarter.length > 0;
+                  setFilters({ seller: [], platformName: [], brand: [], subBrand: [], sku: [], sapCode: [], fiscalYear: [], quarter: [] });
+                  if (hadPeriodFilter) restoreDefaultDateRange();
+                }}
                   sx={{ fontSize: "0.60rem", fontWeight: 700, color: "#ef4444", textTransform: "none", minWidth: 0, p: "0 4px" }}>
                   Clear all
                 </Button>
@@ -506,7 +625,7 @@ export default function SecondarySummaryOverview() {
                 {sellerData.items.slice(0, 5).map((item, i) => {
                   const pct = sellerData.totalRaw > 0 ? ((item.value / sellerData.totalRaw) * 100).toFixed(1) : 0;
                   return (
-                    <Box 
+                    <Box
                       key={item.name}
                       sx={{
                         display: "flex", alignItems: "center", justifyContent: "space-between",
@@ -514,19 +633,19 @@ export default function SecondarySummaryOverview() {
                         border: "1px solid rgba(0,0,0,0.04)",
                         backgroundColor: i === 0 ? "#f8fafc" : "#fff",
                         transition: "all 0.2s",
-                        "&:hover": { 
+                        "&:hover": {
                           backgroundColor: "#f8fafc",
                           boxShadow: "0 2px 8px rgba(0,0,0,0.06)"
                         },
                       }}>
                       <Box sx={{ display: "flex", alignItems: "center", gap: 1.2, flex: 1, minWidth: 0 }}>
-                        <Box sx={{ 
-                          width: 24, 
-                          height: 24, 
-                          borderRadius: 1.5, 
+                        <Box sx={{
+                          width: 24,
+                          height: 24,
+                          borderRadius: 1.5,
                           backgroundColor: i === 0 ? "#1e293b" : "#f1f5f9",
-                          display: "flex", 
-                          alignItems: "center", 
+                          display: "flex",
+                          alignItems: "center",
                           justifyContent: "center",
                           flexShrink: 0
                         }}>
@@ -592,7 +711,7 @@ export default function SecondarySummaryOverview() {
                 </Box>
 
                 {brandsData.items.map((item, idx) => (
-                  <Box 
+                  <Box
                     key={item.name}
                     sx={{
                       display: "flex", alignItems: "center", gap: 1.2,
@@ -600,7 +719,7 @@ export default function SecondarySummaryOverview() {
                       border: "1px solid rgba(0,0,0,0.04)",
                       backgroundColor: idx === 0 ? "#f8fafc" : "#fff",
                       transition: "all 0.2s",
-                      "&:hover": { 
+                      "&:hover": {
                         backgroundColor: "#f8fafc",
                         boxShadow: "0 2px 8px rgba(0,0,0,0.06)"
                       },

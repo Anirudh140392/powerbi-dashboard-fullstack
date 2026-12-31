@@ -104,3 +104,22 @@ export const applyQcDateFilter = (filters = {}, req) => {
 
     return filters;
 };
+
+/**
+ * Compute default previous period range: exact same dates in the previous calendar month
+ * (e.g., 2026-12-01..2026-12-10 -> 2026-11-01..2026-11-10).
+ * If explicit compareStartDate & compareEndDate are provided on filters, return those instead.
+ */
+export const getComparisonPeriodRange = (filters, startDate, endDate) => {
+    if (filters?.compareStartDate && filters?.compareEndDate) {
+        const cs = dayjs(filters.compareStartDate);
+        const ce = dayjs(filters.compareEndDate);
+        if (cs.isValid() && ce.isValid()) {
+            return { prevStart: cs, prevEnd: ce };
+        }
+    }
+    return {
+        prevStart: dayjs(startDate).subtract(1, 'month'),
+        prevEnd: dayjs(endDate).subtract(1, 'month'),
+    };
+};

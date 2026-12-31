@@ -8,6 +8,7 @@ import {
     getSecondaryQuarterWise,
     getSecondaryTopBrands,
     getSecondarySalesTimeline,
+    getSecondaryPlatformTrend,
 } from '../services/secondarySalesService.js';
 
 const extractFilters = (query) => ({
@@ -108,6 +109,22 @@ export const getSecondarySalesTimelineHandler = async (req, res) => {
         res.json({ success: true, data });
     } catch (error) {
         console.error('[getSecondarySalesTimelineHandler] Error:', error.message);
+        res.status(500).json({ success: false, error: 'Internal Server Error', details: error.message });
+    }
+};
+
+/**
+ * GET /api/secondary-sales/platform-trend
+ */
+export const getSecondaryPlatformTrendHandler = async (req, res) => {
+    try {
+        const filters = extractFilters(req.query);
+        const metricType = req.query.metricType || 'MRP';
+        const granularity = req.query.granularity || 'monthly';
+        const data = await getSecondaryPlatformTrend(filters, metricType, granularity);
+        res.json({ success: true, data });
+    } catch (error) {
+        console.error('[getSecondaryPlatformTrendHandler] Error:', error.message);
         res.status(500).json({ success: false, error: 'Internal Server Error', details: error.message });
     }
 };

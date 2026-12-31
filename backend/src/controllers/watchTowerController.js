@@ -85,10 +85,28 @@ export const getLatestAvailableMonth = async (req, res) => {
     }
 };
 
+const extractDateRangeParams = (req) => {
+    const hasStart = Boolean(req.query.startDate);
+    const hasEnd = Boolean(req.query.endDate);
+    const dated = applyQcDateFilter({
+        startDate: req.query.startDate || null,
+        endDate: req.query.endDate || null,
+    }, req);
+    if (!hasStart && !hasEnd) {
+        return { startDate: null, endDate: null, maxAllowedDate: dated.maxAllowedDate };
+    }
+    return {
+        startDate: hasStart ? (dated.startDate || null) : null,
+        endDate: dated.endDate || null,
+        maxAllowedDate: dated.maxAllowedDate,
+    };
+};
+
 export const getPlatforms = async (req, res) => {
     try {
         const { channel } = req.query;
-        const platforms = await watchTowerService.getPlatforms(channel);
+        const dateFilters = extractDateRangeParams(req);
+        const platforms = await watchTowerService.getPlatforms(channel, dateFilters);
         res.json(platforms);
     } catch (error) {
         console.error('Error fetching platforms:', error);
@@ -128,7 +146,8 @@ export const getPlatformMetadata = async (req, res) => {
 
 export const getChannels = async (req, res) => {
     try {
-        const channels = await watchTowerService.getChannels();
+        const dateFilters = extractDateRangeParams(req);
+        const channels = await watchTowerService.getChannels(dateFilters);
         res.json(channels);
     } catch (error) {
         console.error('Error fetching channels:', error);
@@ -139,7 +158,8 @@ export const getChannels = async (req, res) => {
 export const getPdpPlatforms = async (req, res) => {
     try {
         const { channel } = req.query;
-        const platforms = await watchTowerService.getPdpPlatforms(channel);
+        const dateFilters = extractDateRangeParams(req);
+        const platforms = await watchTowerService.getPdpPlatforms(channel, dateFilters);
         res.json(platforms);
     } catch (error) {
         console.error('Error fetching PDP platforms:', error);
@@ -149,7 +169,8 @@ export const getPdpPlatforms = async (req, res) => {
 
 export const getPdpChannels = async (req, res) => {
     try {
-        const channels = await watchTowerService.getChannels();
+        const dateFilters = extractDateRangeParams(req);
+        const channels = await watchTowerService.getChannels(dateFilters);
         res.json(channels);
     } catch (error) {
         console.error('Error fetching PDP channels:', error);
@@ -179,7 +200,8 @@ export const getBrands = async (req, res) => {
         const { platform, includeCompetitors } = req.query;
         // Convert string 'true' to boolean true
         const shouldIncludeCompetitors = includeCompetitors === 'true';
-        const brands = await watchTowerService.getBrands(platform, shouldIncludeCompetitors);
+        const dateFilters = extractDateRangeParams(req);
+        const brands = await watchTowerService.getBrands(platform, shouldIncludeCompetitors, dateFilters);
         res.json(brands);
     } catch (error) {
         console.error('Error fetching brands:', error);
@@ -203,7 +225,8 @@ export const getLocations = async (req, res) => {
         const { platform, brand, includeCompetitors } = req.query;
         // Convert string 'true' to boolean true
         const shouldIncludeCompetitors = includeCompetitors === 'true';
-        const locations = await watchTowerService.getLocations(platform, brand, shouldIncludeCompetitors);
+        const dateFilters = extractDateRangeParams(req);
+        const locations = await watchTowerService.getLocations(platform, brand, shouldIncludeCompetitors, dateFilters);
         res.json(locations);
     } catch (error) {
         console.error('Error fetching locations:', error);
@@ -214,7 +237,8 @@ export const getLocations = async (req, res) => {
 export const getBrandCategories = async (req, res) => {
     try {
         const { platform } = req.query;
-        const categories = await watchTowerService.getBrandCategories(platform);
+        const dateFilters = extractDateRangeParams(req);
+        const categories = await watchTowerService.getBrandCategories(platform, dateFilters);
         res.json(categories);
     } catch (error) {
         console.error('Error fetching brand categories:', error);
@@ -647,9 +671,11 @@ export const getProducts = async (req, res) => {
  */
 export const getProductsWithSap = async (req, res) => {
     try {
-        const filters = applyQcDateFilter({ ...req.query }, req);
-        const { platform, brand, category, subBrand, sub_brand, msl, period, startDate, endDate, maxAllowedDate } = filters;
-        const products = await watchTowerService.getProductsWithSap({ platform, brand, category, subBrand: subBrand || sub_brand, msl, period, startDate, endDate, maxAllowedDate });
+        const dateFilters = extractDateRangeParams(req);
+        const { platform, brand, category, subBrand, sub_brand, msl, period } = req.query;
+        const products = await watchTowerService.getProductsWithSap({
+            platform, brand, category, subBrand: subBrand || sub_brand, msl, period, ...dateFilters
+        });
         res.json(products);
     } catch (error) {
         console.error('[getProductsWithSap] Error:', error);
@@ -663,10 +689,12 @@ export const getProductsWithSap = async (req, res) => {
  */
 export const getSubBrands = async (req, res) => {
     try {
-        const filters = applyQcDateFilter({ ...req.query }, req);
-        const { platform, brand, category, resellerName, period, startDate, endDate, maxAllowedDate } = filters;
+        const dateFilters = extractDateRangeParams(req);
+        const { platform, brand, category, resellerName, period } = req.query;
         const dbName = req.user?.dbName?.toLowerCase();
-        const subBrands = await watchTowerService.getSubBrands({ platform, brand, category, resellerName, period, startDate, endDate, maxAllowedDate, dbName });
+        const subBrands = await watchTowerService.getSubBrands({
+            platform, brand, category, resellerName, period, ...dateFilters, dbName
+        });
         res.json(subBrands);
     } catch (error) {
         console.error('[getSubBrands] Error:', error);
@@ -680,7 +708,8 @@ export const getSubBrands = async (req, res) => {
  */
 export const getProductCategories = async (req, res) => {
     try {
-        const filters = { ...req.query };
+        const dateFilters = extractDateRangeParams(req);
+        const filters = { ...req.query, ...dateFilters };
         const productCategories = await watchTowerService.getProductCategories(filters);
         res.json(productCategories);
     } catch (error) {
@@ -717,17 +746,20 @@ export const getMaxDatesAll = async (req, res) => {
 
 export const getWatchTowerCascadedFilters = async (req, res) => {
     try {
-        const filters = applyQcDateFilter({ ...req.query }, req);
-        const { channel, platform, category, brand, location, startDate, endDate, sapCode } = filters;
+        const dateFilters = extractDateRangeParams(req);
+        const { channel, platform, category, brand, state, location, sapCode, subBrand } = req.query;
         const data = await watchTowerService.getWatchTowerCascadedFilters({
             channel: channel || 'All',
             platform: platform || 'All',
             category: category || 'All',
             brand: brand || 'All',
+            state: state || 'All',
             location: location || 'All',
-            startDate: startDate || null,
-            endDate: endDate || null,
-            sapCode: sapCode || 'All'
+            startDate: dateFilters.startDate,
+            endDate: dateFilters.endDate,
+            maxAllowedDate: dateFilters.maxAllowedDate,
+            sapCode: sapCode || 'All',
+            subBrand: subBrand || 'All'
         });
         res.json(data);
     } catch (error) {
@@ -739,7 +771,8 @@ export const getWatchTowerCascadedFilters = async (req, res) => {
 export const getMsls = async (req, res) => {
     try {
         const dbName = req.user?.dbName?.toLowerCase();
-        const data = await watchTowerService.getMsls({ ...req.query, dbName });
+        const dateFilters = extractDateRangeParams(req);
+        const data = await watchTowerService.getMsls({ ...req.query, ...dateFilters, dbName });
         res.json(data);
     } catch (error) {
         console.error('[getMsls] Error in controller:', error);
