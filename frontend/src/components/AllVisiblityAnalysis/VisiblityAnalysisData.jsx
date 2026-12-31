@@ -901,6 +901,7 @@ const VisiblityAnalysisData = ({
 
     const ICON_MAP = {
       'Overall SOS': PieChart,
+      'Wt. Overall SOS': PieChart,
       'Overall SOV': Volume2,
       'Sponsored SOS': Target,
       'Organic SOS': TrendingUp,
@@ -908,6 +909,7 @@ const VisiblityAnalysisData = ({
 
     const KPI_INFO_TOOLTIPS = {
       'Overall SOS': "The proportion of a brand’s product visibility within the top search results, including both organic and sponsored placements.",
+      'Wt. Overall SOS': "For each keyword, we add the brand’s rank shares across organic and sponsored results, then average across cities and days. Keywords with more searches carry more weight.",
       'Overall SOS (Share of Search)': "The proportion of a brand’s product visibility within the top search results, including both organic and sponsored placements.",
       'Overall SOV': "The proportion of a brand’s search visibility weighted by position and search volume (Share of Voice).",
       'Sponsored SOS': "The proportion of a brand’s product visibility within sponsored or paid placements in search results.",

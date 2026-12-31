@@ -100,7 +100,7 @@ const BrandLogo = ({ name, src, className, imgClassName }) => {
 };
 
 const getStatusText = (delta) => {
-    if (!delta) return "text-slate-500";
+    if (!delta || delta.dir === 'flat') return "text-slate-500";
     return delta.dir === 'up' ? "text-emerald-500" : "text-rose-500";
 };
 
@@ -137,7 +137,6 @@ const kpiLabels = {
     mktShareAsp: 'Mkt Share on ASP',
     conversion: 'Conversion',
     shareOfVolume: 'SOS',
-    overall_sov: 'Overall SOV',
     ad_sov: 'Ad SOS',
     organic_sov: 'Organic SOS',
     inorgSales: 'Inorganic Sales',
@@ -149,6 +148,8 @@ const kpiLabels = {
     deliveryTime: 'Delivery Time',
     aov: 'AOV'
 };
+
+const WEIGHTED_OVERALL_SOS = 'Wt Overall SOS';
 
 // Map backend KPI title → frontend kpiKey
 const BACKEND_TITLE_TO_KEY = {
@@ -178,6 +179,7 @@ const BACKEND_TITLE_TO_KEY = {
     'SOS': 'shareOfVolume',
     'Share of Search': 'shareOfVolume',
     'Overall SOV': 'overall_sov',
+    [WEIGHTED_OVERALL_SOS]: 'overall_sov',
     'Overall Sov': 'overall_sov',
     'overall_sov': 'overall_sov',
     'SOV': 'overall_sov',
@@ -262,7 +264,7 @@ const mapApiEntityToFrontend = (apiEntity, dimension) => {
                     value: dimension === 'brand' || col.platform ? (col.value ?? 'N/A') : (col.value || '0'),
                     rawVal: col.rawVal ?? col.rawValue ?? null,
                     meta: col.meta || null,
-                    delta: dimension === 'brand' || col.platform ? brandDelta(col.change?.text) : {
+                    delta: dimension === 'brand' || col.platform || col.title === WEIGHTED_OVERALL_SOS ? brandDelta(col.change?.text) : {
                         value: changeText.replace(/^[+-]/, ''),
                         dir: isPositive ? 'up' : 'down'
                     }
@@ -476,6 +478,11 @@ const PlatformOverviewNew = ({
     const [collapsedByTab, setCollapsedByTab] = useState({})
     const [layoutsByTab, setLayoutsByTab] = useState({})
     const [dimension, setDimension] = useState('platform')
+    const [apiData, setApiData] = useState({})
+    const useWeightedSos = dimension === 'platform' && (
+        apiData.platform?.[0]?.columns?.some(col => col.title === WEIGHTED_OVERALL_SOS)
+        ?? safeLower(sessionStorage.getItem('activeWorkspaceDb') || user?.dbName).includes('marico')
+    )
     const comparisonTab = ['brand', 'location', 'month', 'category'].includes(dimension)
     const brandPlatforms = platformSelections[dimension] || platformSelections.brand
     const setComparisonPlatforms = values => setPlatformSelections(prev => ({ ...prev, [dimension]: values }))
@@ -676,6 +683,9 @@ const PlatformOverviewNew = ({
         }
         if (dimension === 'platform') {
             baseKpis = baseKpis.filter(k => k.key !== 'deliveryTime');
+            if (useWeightedSos) {
+                baseKpis = baseKpis.map(k => k.key === 'overall_sov' ? { ...k, label: WEIGHTED_OVERALL_SOS } : k);
+            }
         }
 
         if (isEcom) {
@@ -720,7 +730,7 @@ const PlatformOverviewNew = ({
         }
         if (dimension === 'brand') return baseKpis.filter(k => k.key !== 'categorySize' && k.key !== 'marketShare');
         return baseKpis;
-    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, isMarico, chosenBrandPlatforms]);
+    }, [dimension, activePlatformFilter, skuPlatformFilter, isEcom, isQuick, isSkuQcom, isPidilite, isPrestige, isDrl, isMarico, chosenBrandPlatforms, useWeightedSos]);
 
     const defaultKpiKeys = useMemo(() => {
         let base = [...BASE_DEFAULT_KPI_KEYS];
@@ -801,7 +811,6 @@ const PlatformOverviewNew = ({
     const navigate = useNavigate()
     const [currentPage, setCurrentPage] = useState(1)
     const pageSize = 50
-    const [apiData, setApiData] = useState({})
     const [apiLoading, setApiLoading] = useState(true)
     const [apiError, setApiError] = useState(null)
     const [isRetrying, setIsRetrying] = useState(false)
@@ -1776,6 +1785,7 @@ const PlatformOverviewNew = ({
                                                 const isNA = !cell || cell?.value === 'N/A' || cell?.value === undefined
                                                 const textColor = isNA ? 'text-slate-400' : getStatusText(cell?.delta)
                                                 const isUp = cell?.delta?.dir === 'up'
+                                                const neutral = !cell?.delta || cell.delta.dir === 'flat'
                                                 const hoverVal = getFullDisplayValue(kpi.key, cell)
 
                                                 return (
@@ -1787,17 +1797,17 @@ const PlatformOverviewNew = ({
                                                             'w-full h-full px-3 rounded-xl text-center transition-all duration-200 relative overflow-hidden',
                                                             'bg-gradient-to-br from-white to-slate-50',
                                                             'border',
-                                                            isNA ? 'border-slate-100 cursor-not-allowed opacity-80' : isUp ? 'border-emerald-100' : 'border-rose-100',
+                                                            isNA ? 'border-slate-100 cursor-not-allowed opacity-80' : neutral ? 'border-slate-100' : isUp ? 'border-emerald-100' : 'border-rose-100',
                                                             'shadow-[0_4px_16px_rgba(0,0,0,0.06)]',
                                                             !isNA && 'hover:shadow-[0_8px_32px_rgba(0,0,0,0.12)] hover:-translate-y-1 active:scale-[0.98]',
                                                             cardSize.minW, cardSize.py
                                                         )}
-                                                        title={isNA ? `${kpi.label}: N/A (Data Not Available)` : `${kpi.label}: ${hoverVal} (${cell?.delta?.dir === 'up' ? '▲' : '▼'} ${cell?.delta?.value})`}
+                                                        title={isNA ? `${kpi.label}: N/A (Data Not Available)` : neutral ? `${kpi.label}: ${hoverVal}` : `${kpi.label}: ${hoverVal} (${isUp ? '▲' : '▼'} ${cell.delta.value})`}
                                                         whileHover={isNA ? {} : { scale: 1.02 }}
                                                         whileTap={isNA ? {} : { scale: 0.98 }}
                                                     >
                                                         {/* Subtle glow effect */}
-                                                        {!isNA && (
+                                                        {!isNA && !neutral && (
                                                             <div className={cn(
                                                                 'absolute inset-0 opacity-10 rounded-xl',
                                                                 isUp ? 'bg-gradient-to-br from-emerald-100 to-transparent' : 'bg-gradient-to-br from-rose-100 to-transparent'
@@ -1807,11 +1817,11 @@ const PlatformOverviewNew = ({
                                                             {isNA ? 'N/A' : cell?.value}
                                                         </div>
                                                         <div className={cn('font-bold flex items-center justify-center gap-0.5 mt-0.5 relative z-10', textColor, cardSize.delta)}>
-                                                            {isNA ? (
+                                                            {isNA || !cell?.delta ? (
                                                                 <span className="opacity-60">-</span>
                                                             ) : (
                                                                 <>
-                                                                    <span className="opacity-80">{isUp ? '↑' : '↓'}</span>
+                                                                    {!neutral && <span className="opacity-80">{isUp ? '↑' : '↓'}</span>}
                                                                     <span>{cell?.delta?.value?.replace(/[+-]/, '')}</span>
                                                                 </>
                                                             )}

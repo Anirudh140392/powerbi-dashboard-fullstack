@@ -1,5 +1,6 @@
 import dayjs from 'dayjs';
-import { queryClickHouse, getCurrentDbName } from '../config/clickhouse.js';
+import { ownSearchBrands, weightedSosQuery, rollUpWeightedSos, rollUpWeightedOverview } from './weightedSos.js';
+import { queryClickHouse, getCurrentDbName, isMaricoDb } from '../config/clickhouse.js';
 import { getCachedOrCompute, generateCacheKey, CACHE_TTL } from '../utils/cacheHelper.js';
 import { getTableColumns, resolveColumn } from '../utils/schemaHelper.js';
 import { getComparisonPeriodRange } from '../helper/qcDateHelper.js';
@@ -164,6 +165,21 @@ function buildCHCondition(value, column, options = {}) {
     return `${column} IN (${list.map(v => `'${escapeCH(v)}'`).join(', ')})`;
 }
 
+async function getWeightedSearchTerms({ where, brand, drilldown = false, overview = false, includeTrend = false }) {
+    const columns = await getTableColumns('rb_kw_olap');
+    const match = isAllValue(brand) ? `lower(brand) IN (${ownSearchBrands})` : buildCHCondition(brand, 'brand');
+    const query = weightedSosQuery({ columns, where, match, overview, includeTrend });
+    if (!query) return null;
+
+    try {
+        const rows = await queryClickHouse(query, {}, { readonly: 1 });
+        return overview ? rollUpWeightedOverview(rows) : rollUpWeightedSos(rows, drilldown);
+    } catch (error) {
+        console.warn('[VisibilityService] Weighted SOS query failed:', error.message);
+        return null;
+    }
+}
+
 // Match each search listing once so repeated keyword appearances cannot multiply PDP observations.
 async function getKeywordSkuWeightedMetrics({ skuSearchWhere, dateFrom, dateTo, location, brand }) {
     const columns = await getTableColumns('rb_pdp_olap');
@@ -318,7 +334,9 @@ async function resolveKwTableForSov(dateFrom, dateTo, options = {}) {
     return { kwTable, hasWeightedImp };
 }
 
-async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, location = null, keyword = null, keywordType = null, category = null, channel = null, rank = null, sovTableInfo = null) {
+async function calculateAllSOS({ start: dateFrom, end: dateTo }, filters, sovTableInfo, includeTrend = false) {
+    const { platform, brand, location, keyword, keywordType, channel, rank } = filters;
+    const category = filters.category || filters.format;
     try {
         const platformCondition = buildCHCondition(platform, 'platform_name');
         // Skip channel condition when a specific platform is selected (platform takes precedence)
@@ -351,6 +369,15 @@ async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, 
             ? `ROUND(sumIf(toFloat64OrZero(toString(weighted_impressions)), ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(toFloat64OrZero(toString(weighted_impressions)), 1=1${rankCondition}), 0), 2) AS overall_sov,`
             : `null AS overall_sov,`;
 
+        const where = `DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+              AND ${platformCondition}
+              AND ${channelCondition}
+              AND ${locationCondition}
+              AND ${keywordCondition}
+              AND ${keywordTypeCondition}
+              AND ${excludeCondition}
+              AND ${categoryCondition}`;
+
         const query = `
             SELECT 
                 ROUND(sumIf(overall, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(overall, 1=1${rankCondition}), 0), 2) AS overall_sos,
@@ -359,18 +386,16 @@ async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, 
                 ROUND(sumIf(organic, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(organic, 1=1${rankCondition}), 0), 2) AS organic_sos,
                 sum(overall) as total_overall_count
             FROM ${kwTable}
-            WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-              AND ${platformCondition}
-              AND ${channelCondition}
-              AND ${locationCondition}
-              AND ${keywordCondition}
-              AND ${keywordTypeCondition}
-              AND ${excludeCondition}
-              AND ${categoryCondition}
+            WHERE ${where}
         `;
 
         console.log(`[calculateAllSOS] Final Query:\n${query}`);
-        let result = await queryClickHouse(query);
+        let [result, weighted] = await Promise.all([
+            queryClickHouse(query),
+            isMaricoDb() ? getWeightedSearchTerms({
+                where: where + rankCondition, brand, overview: true, includeTrend
+            }) : null
+        ]);
 
         const totalOverallCount = Number(result[0]?.total_overall_count) || 0;
         if (kwTable !== 'rb_kw_olap' && totalOverallCount === 0) {
@@ -398,14 +423,7 @@ async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, 
                     ROUND(sumIf(organic, ${brandSOSCondition}${rankCondition}) * 100.0 / nullIf(sumIf(organic, 1=1${rankCondition}), 0), 2) AS organic_sos,
                     sum(overall) as total_overall_count
                 FROM rb_kw_olap
-                WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                  AND ${platformCondition}
-                  AND ${channelCondition}
-                  AND ${locationCondition}
-                  AND ${keywordCondition}
-                  AND ${keywordTypeCondition}
-                  AND ${excludeCondition}
-                  AND ${categoryCondition}
+                WHERE ${where}
             `;
             result = await queryClickHouse(fallbackQuery);
         }
@@ -416,6 +434,7 @@ async function calculateAllSOS(dateFrom, dateTo, platform = null, brand = null, 
         return {
             overall: Number(result[0]?.overall_sos) || 0,
             sov: parsedSov,
+            weighted,
             sponsored: Number(result[0]?.sponsored_sos) || 0,
             organic: Number(result[0]?.organic_sos) || 0
         };
@@ -678,32 +697,32 @@ async function getVisibilityOverviewData(filters = {}) {
             resolveKwTableForSov(dateRanges.previous.start, dateRanges.previous.end)
         ]);
 
-        // OPTIMIZED: Only 3 database queries instead of 9
-        // 1. Current period SOS (all 4 types in 1 query)
-        // 2. Previous period SOS (all 4 types in 1 query)
-        // 3. Sparkline trends (all 4 types in 1 query)
-        // Fetch trend data for the SELECTED range to display weekly points
+        const useWeightedSos = isMaricoDb();
         const [currentSOS, prevSOS, trends] = await Promise.all([
-            calculateAllSOS(dateRanges.current.start, dateRanges.current.end, platform, filters.brand, filters.location, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank, currentSovInfo),
-            calculateAllSOS(dateRanges.previous.start, dateRanges.previous.end, platform, filters.brand, filters.location, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank, prevSovInfo),
+            calculateAllSOS(dateRanges.current, filters, currentSovInfo, true),
+            calculateAllSOS(dateRanges.previous, filters, prevSovInfo),
             getAllSOSTrends(null, platform, filters.brand, filters.location, dateRanges.current.start, dateRanges.current.end, filters.keyword, filters.keywordType, filters.category || filters.format, filters.channel, filters.rank, currentSovInfo)
         ]);
 
-        // Use daily trends directly for the sparkline graphs
-        const dailyTrends = {
-            overall: trends.overall || { dates: [], values: [] },
-            sov: trends.sov || { dates: [], values: [] },
-            sponsored: trends.sponsored || { dates: [], values: [] },
-            organic: trends.organic || { dates: [], values: [] }
+        const weightedTrend = currentSOS.weighted?.trend ?? [];
+        const weightedMetric = useWeightedSos ? {
+            title: "Wt. Overall SOS",
+            sub: "Share of shelf weighted by rank and keyword search volume",
+            value: currentSOS.weighted?.value,
+            previous: prevSOS.weighted?.value,
+            dates: weightedTrend.map(point => dayjs(point.date).format('DD MMM YYYY')),
+            values: weightedTrend.map(point => point.value)
+        } : {
+            title: "Overall SOV",
+            sub: "Share of voice weighted by search position",
+            value: currentSOS.sov,
+            previous: prevSOS.sov,
+            dates: trends.sov.dates,
+            values: trends.sov.values
         };
 
-        console.log(`[VisibilityService] Calculated SOS Metrics: Overall=${currentSOS.overall.toFixed(1)}%, SOV=${currentSOS.sov != null ? currentSOS.sov.toFixed(1) : 'null'}%, Sponsored=${currentSOS.sponsored.toFixed(1)}%, Organic=${currentSOS.organic.toFixed(1)}%`);
-        console.log('[VisibilityService] Trends Received:', !!trends);
-
         const overallChange = formatPPChange(currentSOS.overall, prevSOS.overall);
-        const sovChange = (currentSOS.sov != null && prevSOS.sov != null)
-            ? formatPPChange(currentSOS.sov, prevSOS.sov)
-            : { text: "—", color: "gray" };
+        const weightedChange = formatPPChange(weightedMetric.value, weightedMetric.previous);
         const sponsoredChange = formatPPChange(currentSOS.sponsored, prevSOS.sponsored);
         const organicChange = formatPPChange(currentSOS.organic, prevSOS.organic);
 
@@ -719,27 +738,27 @@ async function getVisibilityOverviewData(filters = {}) {
                     extra: "",
                     extraChange: "",
                     extraChangeColor: "green",
-                    months: dailyTrends.overall.dates,
-                    dates: dailyTrends.overall.dates,
+                    months: trends.overall.dates,
+                    dates: trends.overall.dates,
                     startDate: dateRanges.current.start,
                     endDate: dateRanges.current.end,
-                    sparklineData: dailyTrends.overall.values
+                    sparklineData: trends.overall.values
                 },
                 {
-                    title: "Overall SOV",
-                    value: currentSOS.sov != null ? `${currentSOS.sov.toFixed(1)}%` : "—",
-                    sub: "Share of voice weighted by search position",
-                    change: sovChange.text,
-                    changeColor: sovChange.color,
+                    title: weightedMetric.title,
+                    value: weightedMetric.value != null ? `${weightedMetric.value.toFixed(1)}%` : "—",
+                    sub: weightedMetric.sub,
+                    change: weightedChange.text,
+                    changeColor: weightedChange.color,
                     prevText: "vs Previous Period",
                     extra: "",
                     extraChange: "",
                     extraChangeColor: "green",
-                    months: dailyTrends.sov.dates,
-                    dates: dailyTrends.sov.dates,
+                    months: weightedMetric.dates,
+                    dates: weightedMetric.dates,
                     startDate: dateRanges.current.start,
                     endDate: dateRanges.current.end,
-                    sparklineData: currentSOS.sov != null ? dailyTrends.sov.values : []
+                    sparklineData: weightedMetric.value != null ? weightedMetric.values : []
                 },
                 {
                     title: "Sponsored SOS",
@@ -751,11 +770,11 @@ async function getVisibilityOverviewData(filters = {}) {
                     extra: "",
                     extraChange: "",
                     extraChangeColor: "red",
-                    months: dailyTrends.sponsored.dates,
-                    dates: dailyTrends.sponsored.dates,
+                    months: trends.sponsored.dates,
+                    dates: trends.sponsored.dates,
                     startDate: dateRanges.current.start,
                     endDate: dateRanges.current.end,
-                    sparklineData: dailyTrends.sponsored.values
+                    sparklineData: trends.sponsored.values
                 },
                 {
                     title: "Organic SOS",
@@ -767,11 +786,11 @@ async function getVisibilityOverviewData(filters = {}) {
                     extra: "",
                     extraChange: "",
                     extraChangeColor: "green",
-                    months: dailyTrends.organic.dates,
-                    dates: dailyTrends.organic.dates,
+                    months: trends.organic.dates,
+                    dates: trends.organic.dates,
                     startDate: dateRanges.current.start,
                     endDate: dateRanges.current.end,
-                    sparklineData: dailyTrends.organic.values
+                    sparklineData: trends.organic.values
                 }
             ];
 
@@ -4120,7 +4139,7 @@ class VisibilityService {
 
              const dimColumn = viewMode === 'keyword' ? 'keyword' : (viewMode === 'brand' ? 'brand_name_th' : 'keyword_search_product');
             // Use own brand names from rb_pdp_olap (Comp_flag=0) instead of flag=1
-            const ownBrandSubquery = `SELECT DISTINCT lower(Brand) FROM rb_pdp_olap WHERE Comp_flag = 0 AND Brand IS NOT NULL AND Brand != '' AND lower(Brand) NOT IN ('other', 'others')`;
+            const ownBrandSubquery = ownSearchBrands;
             const numeratorCondition = (sku && sku !== 'All')
                 ? `lowerUTF8(t1.keyword_search_product) = lowerUTF8('${escapeCH(sku)}')`
                 : ((brand && brand !== 'All') || viewMode === 'brand' || viewMode === 'sku') ? '1=1' : `lower(t1.brand) IN (${ownBrandSubquery})`;
@@ -4146,6 +4165,8 @@ class VisibilityService {
                     ],
                 }));
             }
+
+            const weightedView = viewMode === 'keyword' && isMaricoDb(targetDb) && isAllValue(sku);
 
             const runSearchTermsQueries = async (activeTable, activeWeightedImp) => {
                 const colsRes = await queryClickHouse(`SELECT name FROM system.columns WHERE database = '${targetDb}' AND table = '${activeTable}'`);
@@ -4386,7 +4407,7 @@ class VisibilityService {
                                 ` : ''}
 
                                 count(*) as impressions_keyword,
-                                ${searchVolumeSelect.replace(/volume_search_distribution/g, 't1.volume_search_distribution').replace(/volume_search/g, 't1.volume_search').replace(/search_volume_percentage/g, 't1.search_volume_percentage')} as search_volume,
+                                ${searchVolumeSelect.replace(/\b(volume_search_distribution|volume_search|search_volume_percentage)\b/g, 't1.$1')} as search_volume,
                                 COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 5, t1.DATE, NULL)) as top_5_days,
                                 COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 10, t1.DATE, NULL)) as top_10_days,
                                 COUNT(DISTINCT IF((${numeratorCondition}) AND toInt32(t1.POSITION) > 0 AND toInt32(t1.POSITION) <= 20, t1.DATE, NULL)) as top_20_days,
@@ -4805,6 +4826,20 @@ class VisibilityService {
                 }
             }
 
+            if (weightedView) {
+                const where = `DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                    AND ${platformCondition} AND ${channelCondition} AND ${locationCondition}
+                    AND ${categoryCondition} AND ${globalKeywordTypeCondition}
+                    AND ${localKeywordTypeCondition} AND ${keywordCondition} ${rankCondition}`;
+                const weighted = await getWeightedSearchTerms({ where, brand });
+                if (weighted) {
+                    for (const item of items) Object.assign(item, weighted.keywords.get(item.name.toLowerCase()));
+                    if (summary) {
+                        Object.assign(summary, weighted.summary);
+                        for (const loc of summary.locations) Object.assign(loc, weighted.cities.get(loc.city.toLowerCase()));
+                    }
+                }
+            }
             return { items, mode: viewMode, summary };
         } catch (error) {
             console.error('[VisibilityService] Error in getSearchTermsPerformance:', error);
@@ -4908,6 +4943,20 @@ class VisibilityService {
                 }));
             }
 
+            const weightedView = viewMode === 'keyword' && isMaricoDb(targetDb) && isAllValue(sku);
+            const keywordFilters = weightedView ? `
+                AND ${buildCHCondition(location, 'location_name')}
+                AND ${buildCHCondition(category, 'keyword_category', { isCategory: true })}
+                AND ${buildCHCondition(keywordType, 'keyword_type')}
+                AND ${buildCHCondition(keywordTypeFilter, 'keyword_type')}` : '';
+            const where = `DATE BETWEEN '${dateFrom}' AND '${dateTo}'
+                      AND ${platformCondition}
+                      AND ${channelCondition}
+                      AND ${keywordWhereCondition}
+                      AND ${rankCondition}
+                      AND ${locationTypeFilter}
+                      AND location_name IS NOT NULL AND location_name != '' AND lower(location_name) NOT IN ('other', 'others')`;
+
             const runDrilldownQuery = async (activeTable, activeWeightedImp) => {
                 let volColSelect = 'null AS search_volume';
                 try {
@@ -4961,13 +5010,7 @@ class VisibilityService {
                         COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 10, DATE, NULL)) AS top_10_days,
                         COUNT(DISTINCT IF((${numCondition}) AND toInt32(POSITION) > 0 AND toInt32(POSITION) <= 20, DATE, NULL)) AS top_20_days
                     FROM ${activeTable}
-                    WHERE DATE BETWEEN '${dateFrom}' AND '${dateTo}'
-                      AND ${platformCondition}
-                      AND ${channelCondition}
-                      AND ${keywordWhereCondition}
-                      AND ${rankCondition}
-                      AND ${locationTypeFilter}
-                      AND location_name IS NOT NULL AND location_name != '' AND lower(location_name) NOT IN ('other', 'others')
+                    WHERE ${where}
                     GROUP BY city
                     HAVING den_overall > 0
                     ORDER BY overall_sos DESC
@@ -5025,6 +5068,9 @@ class VisibilityService {
                 }
             }
 
+            const weighted = weightedView
+                ? await getWeightedSearchTerms({ where: where + keywordFilters, brand, drilldown: true })
+                : null;
             return {
                 locations: results.map(row => ({
                     city: row.city,
@@ -5041,7 +5087,8 @@ class VisibilityService {
                     top5Days: Number(row.top_5_days) || 0,
                     top10Days: Number(row.top_10_days) || 0,
                     top20Days: Number(row.top_20_days) || 0,
-                    offtakeShare: row.offtake_share != null ? Number(row.offtake_share) : null
+                    offtakeShare: row.offtake_share != null ? Number(row.offtake_share) : null,
+                    ...weighted?.cities.get(row.city.toLowerCase())
                 }))
             };
         } catch (error) {
