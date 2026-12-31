@@ -14,7 +14,7 @@ const ALL_KPIS = [
   { id: "overallSOV", label: "Overall SOV", group: "SOV", description: "Share of Voice based on weighted impressions", keywordOnly: true },
   { id: "organicSOS", label: "Organic SOS", group: "SOS", description: "Organic (non-sponsored) Share of Search", hideInSku: true },
   { id: "organicSOV", label: "Organic SOV", group: "SOV", description: "Organic Share of Voice based on weighted impressions", keywordOnly: true },
-  { id: "paidSOS", label: "Paid SOS", group: "SOS", description: "Paid (sponsored) Share of Search", hideInSku: true },
+  { id: "paidSOS", label: "Ad SOS", group: "SOS", description: "Paid (sponsored) Share of Search", hideInSku: true },
   { id: "adSOV", label: "Ad SOV", group: "SOV", description: "Ad (sponsored) Share of Voice based on weighted impressions", keywordOnly: true },
   { id: "adPosition", label: "Ad Position", group: "Position", description: "Average sponsored search ranking position", skuOnly: true },
   { id: "organicPosition", label: "Organic Position", group: "Position", description: "Average organic search ranking position", skuOnly: true },
@@ -22,13 +22,13 @@ const ALL_KPIS = [
 ];
 
 const WEIGHTED_KPIS = [
-  { id: "weightedOverallSOS", label: "Weighted Overall SOS", description: "Product rank share weighted by keyword search volume in the overview." },
-  { id: "weightedAdSOS", label: "Weighted Ad SOS", description: "Rank share from sponsored results." },
-  { id: "weightedOrganicSOS", label: "Weighted Organic SOS", description: "Rank share from organic results." },
+  { id: "weightedOverallSOS", label: "Wt Overall SOS", description: "Product rank share weighted by keyword search volume in the overview." },
+  { id: "weightedOrganicSOS", label: "Wt Organic SOS", description: "Rank share from organic results." },
+  { id: "weightedAdSOS", label: "Wt Ad SOS", description: "Rank share from sponsored results." },
 ].map(kpi => ({ ...kpi, group: "SOS", keywordOnly: true }));
 
 const MARICO_KEYWORD_KPIS = [
-  ...ALL_KPIS.filter(kpi => !["organicSOV", "paidSOS", "adSOV"].includes(kpi.id)),
+  ...ALL_KPIS.filter(kpi => kpi.group !== "SOV" && !kpi.skuOnly),
   ...WEIGHTED_KPIS,
 ];
 const DEFAULT_VISIBLE_KPIS = Object.fromEntries([...ALL_KPIS, ...WEIGHTED_KPIS].map(kpi => [kpi.id, true]));
@@ -354,7 +354,7 @@ const DrilldownModal = ({
       ? ["Keyword", "Ad Position", "Organic Position", "Top 5 Days", "Top 10 Days", "Top 20 Days"]
       : isSkuModal
         ? ["SKU", "Ad Position", "Organic Position"]
-        : ["Keyword", "Ad Position", "Organic Position", "Overall SOS", "Organic SOS", "Paid SOS"];
+        : ["Keyword", "Ad Position", "Organic Position", "Overall SOS", "Organic SOS", "Ad SOS"];
     
     if (showWeightedMetrics) headers.push(...weightedSkuColumns.map(column => column.label));
     const rows = items.map(it => isKeyword ? [
@@ -1220,7 +1220,7 @@ export default function SearchTermsPerformance() {
         `"${(item.name || "").replace(/"/g, '""')}"`,
         ...(isSku ? [`"${item.offtakeShare != null ? Number(item.offtakeShare).toFixed(2) + '%' : '—'}"`] : []),
         ...activeKpis.flatMap(k => {
-          if (k.id === "searchVolume") return [`"${item.searchVolume ?? "—"}"`];
+          if (k.id === "searchVolume") return [`"${item.searchVolume != null ? item.searchVolume : 0}"`];
           if (k.id === "leadingBrand") return [`"${(item.leadingBrand || "").replace(/"/g, '""')}"`];
           if (isShareKpi(k)) return [`"${item[k.id] == null ? "—" : Number(item[k.id]).toFixed(2) + "%"}"`];
           if (k.id === "adPosition") return [`"${item.adPosition || '—'}"`];
@@ -1587,7 +1587,7 @@ export default function SearchTermsPerformance() {
                     <div style={{ textAlign: "center" }}>
                       {(() => {
                         const summarySearchVolume = items.reduce((sum, item) => sum + (item.searchVolume || 0), 0);
-                        const totalVol = weightedView ? summaryData.totalSearchVolume : (summarySearchVolume || summaryData.totalSearchVolume);
+                        const totalVol = summarySearchVolume > 0 ? summarySearchVolume : (summaryData.totalSearchVolume || 0);
                         return (
                           <span style={{ fontSize: 13, fontWeight: 800, color: "#4f46e5", letterSpacing: "-0.01em", fontFamily: "'Inter', sans-serif" }}>
                             {totalVol > 0 ? totalVol.toLocaleString() : "—"}
@@ -1617,8 +1617,8 @@ export default function SearchTermsPerformance() {
                   summaryData.platforms?.some(row => row.weightedOverallSOS == null) && (
                     <div style={{ padding: "8px 24px", background: "#f8faff", color: "#475569", fontSize: 12 }}>
                       {summaryData.weightedOverallSOS == null
-                        ? "Weighted SOS is unavailable for this overview. It requires both rank shares and search volume."
-                        : "Weighted SOS includes only platforms and keywords with rank shares and search volume. Expand the overview to see platform coverage."}
+                        ? "Wt SOS is unavailable for this overview. It requires both rank shares and search volume."
+                        : "Wt SOS includes only platforms and keywords with rank shares and search volume. Expand the overview to see platform coverage."}
                     </div>
                   )}
 
